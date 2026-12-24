@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 
 import type { ChatLaunchHost, ChatLaunchHostOptions } from '#lib/types/chat_launch.js';
 import { getHost } from '$tim/db/host.js';
+import { listManagedHostIds } from '$tim/db/managed_machine.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
@@ -13,6 +14,8 @@ import { getProjectSetupInfo } from './project_hosts.js';
 export const PROJECT_NOT_ON_HOST = 'Project is not on this host';
 export const PROJECT_SETTING_UP = 'Setting up';
 export const PROJECT_SETUP_FAILED = 'Project setup failed';
+
+export const MANAGED_HOST_UNAVAILABLE = 'Reserved for managed launches';
 
 const UNAVAILABLE_REASONS: Record<Exclude<HostState, 'online'>, string> = {
   offline: 'Offline',
@@ -33,8 +36,13 @@ export function listLaunchHosts(
   const serverView = views.find((view) => view.kind === 'server');
   const serverHostId = serverView?.hostId ?? null;
 
+  const managedHostIds = listManagedHostIds(db);
   const hosts = views.map((view): ChatLaunchHost => {
-    const available = view.state === 'online';
+    const managed = managedHostIds.has(view.hostId);
+    const available = view.state === 'online' && !managed;
+    const unavailableReason = managed
+      ? MANAGED_HOST_UNAVAILABLE
+      : UNAVAILABLE_REASONS[view.state as Exclude<HostState, 'online'>];
     const location =
       project && view.kind === 'runner'
         ? getProjectHostLocation(db, project.id, view.hostId)
@@ -53,7 +61,7 @@ export function listLaunchHosts(
       const requiredHost = getHost(db, policy.hostId);
       projectUnavailableReason = `Project requires host ${requiredHost?.name ?? policy.hostId}`;
     } else if (!available) {
-      projectUnavailableReason = UNAVAILABLE_REASONS[view.state as Exclude<HostState, 'online'>];
+      projectUnavailableReason = unavailableReason;
     } else if (location?.state === 'setting_up') {
       projectUnavailableReason = PROJECT_SETTING_UP;
     } else if (location?.state === 'failed') {
@@ -67,9 +75,7 @@ export function listLaunchHosts(
       name: view.name,
       kind: view.kind,
       available,
-      ...(!available
-        ? { unavailableReason: UNAVAILABLE_REASONS[view.state as Exclude<HostState, 'online'>] }
-        : {}),
+      ...(!available ? { unavailableReason } : {}),
       projectAvailable: available && hasProject && !requiredElsewhere,
       ...(projectUnavailableReason ? { projectUnavailableReason } : {}),
       ...(location ? { locationState: location.state } : {}),

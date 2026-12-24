@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. The server does not call these functions or start the queue yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. The server uses these parts for [managed project chats](#managed-project-chats). It does not use managed machines for other launches yet. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -255,7 +255,7 @@ The message of a `SpritesApiError` has only our own text, the HTTP status, and t
 
 ### Runner build and installation
 
-The server makes the tim CLI for a managed machine from its own sources, so that the machine and the server have the same code. `installRunner()` in `src/lib/server/ephemeral/runner_install.ts` does this. It does not [enroll](#tailnet-and-runner-enrollment) a runner, and it does not change the phase of the machine. The server does not call it yet. The machine must be awake.
+The server makes the tim CLI for a managed machine from its own sources, so that the machine and the server have the same code. `installRunner()` in `src/lib/server/ephemeral/runner_install.ts` does this. It does not [enroll](#tailnet-and-runner-enrollment) a runner, and it does not change the phase of the machine. The machine must be awake.
 
 **Server prerequisites**
 
@@ -293,7 +293,7 @@ The machine needs `/bin/bash`. The Claude executor also needs Bun on `PATH`, bec
 
 ### Tailnet and runner enrollment
 
-`enrollRunner()` in `src/lib/server/ephemeral/runner_enrollment.ts` makes an installed machine a connected runner host. The caller must wake the machine and call `installRunner()` first. The server does not call `enrollRunner()` yet.
+`enrollRunner()` in `src/lib/server/ephemeral/runner_enrollment.ts` makes an installed machine a connected runner host. The caller must wake the machine and call `installRunner()` first.
 
 #### Tailscale setup
 
@@ -498,7 +498,7 @@ managedMachines:
 
 ### Launch queue
 
-`ManagedLaunchQueue` in `src/lib/server/ephemeral/launch_queue.ts` is the queue and dispatcher of the launches of one provider. All state is in the [registry](database.md#managed-machines). The class has no worker yet, so `src/hooks.server.ts` does not create or start it.
+`ManagedLaunchQueue` in `src/lib/server/ephemeral/launch_queue.ts` is the queue and dispatcher of the launches of one provider. All state is in the [registry](database.md#managed-machines). `src/hooks.server.ts` creates and starts it as a part of [managed project chats](#managed-project-chats).
 
 `enqueue()` stores the request and returns at once with the request ID, state, place in the queue, machine ID, delivery status, and last error. It does not wait for the machine. A repeated request ID returns the present status. `getStatus()` gives the same data later. Before `start()`, requests are only stored.
 
@@ -531,14 +531,57 @@ The launch is `unknown` before the call. Thus after a crash, `assigned` shows th
 | `running`   | The launch started. The job and session IDs are stored when they are known.                    |
 | `unknown`   | The outcome of the dispatch is not certain. The launch keeps its machine and slot.             |
 | `failed`    | Nothing started: the request was refused, the preparation failed, or the launch did not start. |
-| `completed` | The launch ended. A later part of tim sets this state.                                         |
+| `completed` | The process of the launch ended. The delivery of its results is separate.                      |
 | `cancelled` | The request was cancelled in the queue.                                                        |
 
-When a launch that has a machine fails, its delivery status is `not_required`, and its machine becomes `needs_attention` with the error. The machine keeps its slot, because the resource can exist. No automatic cleanup exists yet.
+When a launch that has a machine fails, its delivery status is `not_required`, and the error is on its machine:
+
+- A machine that never had a dispatched launch becomes `destroying`, and the server [removes it](#cleanup-after-a-failed-setup). This applies when the preparation or the eligibility check fails and the machine has no other launch.
+- Other machines become `needs_attention`: a reused machine, and each machine after a failure of the dispatch. Such a machine can have work. It keeps its slot.
 
 **Recovery.** `start()` and `reconcile()` continue the launches that have no work in progress. An `assigned` launch repeats the eligibility check and the preparation. An `unknown` launch goes only to `inspect()`, and the dispatcher never sends it again. A `running` launch does not change. Call `reconcile()` also after a connection returns.
 
+A result that arrives later (after the launch timeout, or after a server restart) is applied only when the launch is `unknown`, and only when it comes from the host of the machine. `complete()` records the exit of a `running` launch: the launch becomes `completed`, its delivery stays `pending`, and the machine becomes `finishing`.
+
 The queue runs at `start()`, after each new, cancelled, or failed request, and after `setMachinePhase()`. Change the phase of a machine for a release, a sleep, or a deletion with this method, so that a waiting request can start. After `stop()`, the dispatcher claims nothing and sends nothing new.
+
+### Managed project chats
+
+A server request can start a repository project chat on a managed machine: a trunk chat, or a chat on the branch of a pull request. The remote function `startChatOnHost` accepts `provider`, `prNumber`, and `chatId`. **No component of the web interface sends a provider yet.** Launches of plan actions on managed machines are not supported: the worker refuses them.
+
+**Limit:** the delivery of the results is not implemented. Thus after a chat ends, its machine stays `finishing` with delivery `pending`. It uses a slot, and the server does not reuse, sleep, or delete it.
+
+**Settings.** `managedMachines` needs `provider`, `providers.sprites`, `runnerUrl`, `tailscale`, and the credentials of the executor. When the service cannot start (for example, a token is missing), the server starts, writes the error to its log, and refuses managed chats with the status 400. The service reads the config only when the web server starts, so restart the server after you correct the settings.
+
+**Request.** `launchChat()` (`src/lib/server/chat_launch.ts`) checks the request before it queues it. A refusal has the status 400, creates no queue row, and calls no provider. It refuses a directory chat, a `hostId` together with a provider, an unknown project, a project that a machine cannot clone, a provider that is not enabled or available, a `required` host policy, a prompt that is too long, and an unknown pull request. `prNumber` and `chatId` are valid only with a provider. A normal chat of a pull request uses the PR action.
+
+The result is `{ status: 'queued', chatId, hostId: null }` at once. The chat ID is the ID of the queue request and of the launch. A repeated request with the same chat ID and content starts nothing again. The query `getManagedChat` gives the state, the place in the queue, the last error, the delivery status, the machine phase, and the session connection ID.
+
+**Worker** (`ephemeral/managed_chat_worker.ts`). The preparation creates or wakes the machine, takes the keep-awake lease, [installs](#runner-build-and-installation) and [enrolls](#tailnet-and-runner-enrollment) the runner, and [prepares the project](#project-preparation) with the executor of the request. All of this is outside the launch timeout. The base branch is the trunk also for a pull request chat: `tim chat` checks out the branch itself, and a fork has no branch on origin.
+
+The dispatch sends one normal chat launch spec to the host of the machine. A project target can have a `pullRequest`: the chat then runs on its branch, and the session is shown for the pull request. A chat with a parent or with session access gets its `launched_chat` record immediately before the send, with the host of the machine.
+
+When the host refuses the chat, the error of the launch has the text of the host without the known credentials. After a server restart, these credentials are not known, so the error is a fixed text.
+
+**Publication.** `tim chat` commits and pushes by the [same rules](multi-workspace-workflow.md) as on other hosts. It does not do this for a trunk chat or for a pull request from a fork, and an agent can change the branch during a chat. Thus the end of a chat does not show that its work was published.
+
+**Exit** (`ephemeral/managed_launch_service.ts`). A session is evidence of a launch only when it has the chat ID and runs on the host of the machine. The launch completes when one of these is true:
+
+- The launch has jobs, and none of them is `running`. A `tim chat` process records no job, so a chat ends by one of the other rules.
+- No session of the launch is active, and no process on the machine has `TIM_LAUNCH_REQUEST_ID=<id>` in its initial environment (`/proc/*/environ`). A failed check is not an exit.
+- The launch response reports that the process already exited.
+
+A disconnect, an offline host, a `session_sync` without the session, or a launch timeout is not an exit. It only causes a check. An `unknown` launch without evidence of a start is not completed, because the request can still be in transit. A background process that an agent leaves running keeps the variable, so the launch stays `running`.
+
+**Waiting for the user.** A pause of the user releases nothing. A periodic check (each minute) renews the keep-awake lease of each machine with an `assigned`, `running`, or `unknown` launch. It wakes a sleeping machine first. It also checks the exit of running launches and inspects uncertain launches.
+
+#### Cleanup after a failed setup
+
+For a machine in `destroying`, the service [retires the runner](#retirement) (which revokes the host token) and deletes the provider resource. When the provider confirms that it is absent, the machine becomes `destroyed` and its slot is free. Else it stays `destroying`, and the periodic check tries again, also after a restart. The error of the launch stays the setup error.
+
+#### Reserved hosts
+
+The host of a managed machine that is not `destroyed` belongs to its launches. Other chats, plan and PR actions, automatic runs, and the setup or creation of a project on it are refused. The host list shows it as unavailable with the reason "Reserved for managed launches".
 
 ## Configure the runner
 
@@ -1495,6 +1538,7 @@ sudo loginctl enable-linger "$USER"
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
 - Launch queue of managed machines, in `src/lib/server/ephemeral/`: `launch_queue.ts` (`ManagedLaunchQueue`, the worker interface), `launch_eligibility.ts`, and `clone_refusal.ts` (project checks, shared with the preparation)
+- Managed project chats, in the same directory: `managed_launch_service.ts` (`ManagedLaunchService`: exits, leases, and removal of machines) and `managed_chat_worker.ts` (preparation and dispatch); the checks of a request: `launchChat()` in `src/lib/server/chat_launch.ts`; reserved hosts: `requireUnmanagedHost()` in `src/lib/server/launch_host.ts`
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`
 - GitHub access of managed machines: `getProjectRepositoryToken()` in `src/common/github/app_auth.ts`, `src/lib/server/runner_github_api.ts` (server); `src/tim/runner/managed_github.ts` (token provider of the machine), `src/common/github/token_provider.ts` and `credentials.ts` (provider registry and presence check), `src/tim/runner/github_setup.ts` (machine setup), `src/tim/commands/runner_github.ts` (commands); tests with a local GitHub in `src/lib/test-utils/fake_github.ts`

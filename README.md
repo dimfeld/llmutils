@@ -699,7 +699,7 @@ Another machine, such as a laptop, can connect to the web server as a host. The 
 2. On the laptop, run the printed `tim runner configure --server ... --host-id ... --token ...` command.
 3. On the laptop, run `tim runner`. It reconnects automatically after sleep or a network loss.
 
-**Managed machines** (not active yet). The server builds the tim CLI for them from its own sources. Build the web app from a clean git checkout, and keep that checkout on the server. See [Runner build and installation](docs/runner.md#runner-build-and-installation).
+**Runner builds of managed machines.** The server builds the tim CLI for them from its own sources. Build the web app from a clean git checkout, and keep that checkout on the server. See [Runner build and installation](docs/runner.md#runner-build-and-installation).
 
 **Run work on a host.** The plan and PR pages of the web interface have a **Host** field. Generate, Run Agent, review, proof, and the other actions start on the selected host, and the host policy sets the default. Code moves between hosts only through `origin`. When a host does not answer a launch, the page shows it as unknown and blocks a second run. Check the host, then use **Clear launch**. See [`docs/runner.md`](docs/runner.md#plan-and-pr-actions).
 
@@ -718,7 +718,7 @@ See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the detail
 
 **GitHub access of managed machines.** Git, `gh`, and tim on a managed machine get short-lived GitHub App tokens for the repository of the project from the server. The App private key stays on the server, and no personal token is used. See [GitHub access](docs/runner.md#github-access).
 
-**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, has an adapter for Sprites 2, can [prepare](docs/runner.md#project-preparation) the agents and the project checkout of a machine, and can install and [enroll](docs/runner.md#tailnet-and-runner-enrollment) a runner over Tailscale. The server does not call these functions yet, so it does not create machines. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
+**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, has an adapter for Sprites 2, can [prepare](docs/runner.md#project-preparation) the agents and the project checkout of a machine, and can install and [enroll](docs/runner.md#tailnet-and-runner-enrollment) a runner over Tailscale. A server request can start a repository [project chat on a managed machine](docs/runner.md#managed-project-chats). The web interface has no provider choice yet, and the delivery of results is not implemented, so a machine stays in `finishing` after a chat. Other launches do not use managed machines yet. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
 
 The server supplies only the credentials and files that the global config names:
 

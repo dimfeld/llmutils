@@ -14,7 +14,7 @@ import { getStackActivity } from '#lib/server/stack_sessions.js';
 import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
 import { getSessionManager } from '#lib/server/session_context.js';
 import { launchPlanAction, type PlanDetailResult } from '#lib/server/plan_launch.js';
-import { launchPrAction } from '#lib/server/pr_tim_launch.js';
+import { getLinkedPlanIssueUrls, launchPrAction } from '#lib/server/pr_tim_launch.js';
 import { isChangesRequested } from '$common/github/review_requests.js';
 import { isCiFixEligibleForUsername } from '#lib/server/ci_fix_eligibility.js';
 import { loadIgnoredCheckPatterns } from '#lib/server/ci_ignored_checks.js';
@@ -29,7 +29,6 @@ import { getPlanByUuid } from '$tim/db/plan.js';
 import { isReopenableCompletedStatus } from '$tim/plans/plan_state_utils.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/schemas.js';
 import {
-  getLinkedPlansByPrUrl,
   getPrStatusForPlan,
   type PrReviewThreadCommentRow,
   type PrReviewThreadDetail,
@@ -522,19 +521,6 @@ export const startPrReviewGuide = command(
       action: () => ({ type: 'review-guide', ...(guideOnly !== undefined ? { guideOnly } : {}) }),
     })
 );
-
-/**
- * Collect the issue tracker URLs of every plan that is linked to the PR. A plan without issues
- * uses its parent plan's issues.
- */
-function getLinkedPlanIssueUrls(db: Database, prUrl: string): string[] {
-  const canonicalPrUrl = tryCanonicalizePrUrl(prUrl);
-  if (!canonicalPrUrl) {
-    return [];
-  }
-  const linkedPlans = getLinkedPlansByPrUrl(db, [canonicalPrUrl]).get(canonicalPrUrl) ?? [];
-  return [...new Set(linkedPlans.flatMap((linkedPlan) => linkedPlan.issueUrls ?? []))];
-}
 
 export const startPrChat = command(
   prLaunchSchema.extend({

@@ -164,6 +164,11 @@ export function buildPlanActionCommand(
   }
 }
 
+/** The base environment of a PR chat. */
+export function buildPrChatEnv(prUrl: string): Record<string, string> {
+  return { ...HIDE_PLAN_DETAILS_ENV, [TIM_LINKED_PR_URL_ENV]: prUrl };
+}
+
 /**
  * The arguments and base environment of a PR chat. The session page values come from
  * `buildPrChatSessionEnv()`.
@@ -195,7 +200,7 @@ export function buildPrChatCommand(
     targetLabel: `pr ${prUrl}`,
     planId: null,
     args,
-    envOverrides: { ...HIDE_PLAN_DETAILS_ENV, [TIM_LINKED_PR_URL_ENV]: prUrl },
+    envOverrides: buildPrChatEnv(prUrl),
   };
 }
 

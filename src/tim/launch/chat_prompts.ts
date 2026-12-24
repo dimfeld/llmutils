@@ -43,7 +43,8 @@ export function buildPlanChatPrompt(planId: number, initialPrompt?: string): str
 export function buildPrChatPrompt(
   prUrl: string,
   initialPrompt?: string,
-  issueUrls: readonly string[] = []
+  issueUrls: readonly string[] = [],
+  options?: ChatPromptOptions
 ): string {
   const uniqueIssueUrls = [...new Set(issueUrls.map((url) => url.trim()).filter(Boolean))];
   const issueContext =
@@ -52,7 +53,8 @@ export function buildPrChatPrompt(
       : '';
   return buildChatPrompt(
     `This chat is about pull request ${prUrl}. Answer the user's questions using the repository context as needed. You may use gh to read the pull request's diff and description or read any stored tim review guide for this PR if that additional context would help, but do not assume that either is needed.${issueContext} Do not change files unless the user explicitly asks you to.`,
-    initialPrompt
+    initialPrompt,
+    options
   );
 }
 
@@ -62,6 +64,17 @@ export function buildTrunkChatPrompt(initialPrompt?: string, options?: ChatPromp
     initialPrompt,
     options
   );
+}
+
+/** The first message of a repository chat: on trunk, or on the branch of a pull request. */
+export function buildRepositoryChatPrompt(
+  initialPrompt: string | undefined,
+  pullRequest: { url: string; issueUrls?: readonly string[] } | undefined,
+  options?: ChatPromptOptions
+): string {
+  return pullRequest
+    ? buildPrChatPrompt(pullRequest.url, initialPrompt, pullRequest.issueUrls, options)
+    : buildTrunkChatPrompt(initialPrompt, options);
 }
 
 /** The first message of a chat in the directory of a directory project, which has no Git repository. */

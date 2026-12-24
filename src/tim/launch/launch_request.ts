@@ -16,12 +16,19 @@ import {
   TIM_LAUNCH_REQUEST_ID_ENV,
   TIM_PROJECT_REPOSITORY_ID_ENV,
 } from '../session_environment.js';
-import { buildPlanActionCommand, buildPrActionCommand } from './action_command.js';
+import {
+  buildPlanActionCommand,
+  buildPrActionCommand,
+  buildPrChatEnv,
+  buildPrChatSessionEnv,
+} from './action_command.js';
 import {
   CHAT_LAUNCH_EXECUTORS,
+  chatPullRequestSchema,
   planActionLaunchSpecSchema,
   prActionLaunchSpecSchema,
   type ActionLaunchSpec,
+  type ChatPullRequest,
 } from './action_spec.js';
 import { validateActionLaunch } from './action_validation.js';
 import { LaunchError, resolveLaunchDirectory } from './launch_directory.js';
@@ -40,6 +47,8 @@ export const chatLaunchTargetSchema = z.discriminatedUnion('type', [
     repositoryId: z.string().min(1),
     path: z.string().min(1).optional(),
     projectKind: z.enum(['repository', 'directory']).optional(),
+    /** Run the chat on the branch of this pull request, and show it for that pull request. */
+    pullRequest: chatPullRequestSchema.optional(),
   }),
   /** A chat in this directory, with no workspace setup. */
   z.object({ type: z.literal('directory'), path: z.string().min(1) }),
@@ -146,7 +155,11 @@ export function buildChatLaunchArgs(
   projectKind?: ProjectKind | null
 ): string[] {
   if (spec.target.type === 'project') {
-    return buildProjectChatArgs({ ...spec, projectKind });
+    return buildProjectChatArgs({
+      ...spec,
+      projectKind,
+      pullRequest: spec.target.pullRequest,
+    });
   }
   const args = ['chat', spec.prompt, '--executor', spec.executor, '--project-chat-id', spec.chatId];
   if (spec.model !== undefined) args.push('--model', spec.model);
@@ -154,6 +167,14 @@ export function buildChatLaunchArgs(
   if (spec.sessionTools) args.push('--session-tools', spec.sessionTools);
   args.push('--no-terminal-input');
   return args;
+}
+
+/** The environment values that show a chat session for its pull request. */
+function buildPrChatLinkEnv(pullRequest: ChatPullRequest): Record<string, string> {
+  return {
+    ...buildPrChatEnv(pullRequest.url),
+    ...buildPrChatSessionEnv({ prNumber: pullRequest.number, prTitle: pullRequest.title }),
+  };
 }
 
 export interface ResolvedLaunchTarget {
@@ -281,6 +302,9 @@ export async function executeLaunch(
       [TIM_LAUNCH_REQUEST_ID_ENV]: spec.chatId,
       ...(spec.target.type === 'project'
         ? { [TIM_PROJECT_REPOSITORY_ID_ENV]: spec.target.repositoryId }
+        : {}),
+      ...(spec.target.type === 'project' && spec.target.pullRequest
+        ? buildPrChatLinkEnv(spec.target.pullRequest)
         : {}),
     },
     logPrefix: options.logPrefix,

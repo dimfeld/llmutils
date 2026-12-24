@@ -187,6 +187,35 @@ describe('tim/launch/launch_request', () => {
     });
   });
 
+  describe('pull request chat', () => {
+    const pullRequest = {
+      number: 7,
+      headBranch: 'feature',
+      url: 'https://github.com/o/a/pull/7',
+      title: 'Add a feature',
+    };
+
+    test('runs on the branch and links the session to the pull request', async () => {
+      const spec = chatSpec({
+        target: { type: 'project', repositoryId: 'r', path: '/tmp', pullRequest },
+      });
+      await executeLaunch(spec, db, { spawn });
+
+      const [options] = spawn.mock.calls[0];
+      expect(options.args).toEqual(
+        expect.arrayContaining(['--branch', 'feature', '--pr-number', '7'])
+      );
+      expect(options.envOverrides).toEqual({
+        TIM_LAUNCH_REQUEST_ID: chatId,
+        TIM_PROJECT_REPOSITORY_ID: 'r',
+        TIM_HIDE_PLAN_DETAILS: '1',
+        TIM_LINKED_PR_URL: pullRequest.url,
+        TIM_LINKED_PR_NUMBER: '7',
+        TIM_LINKED_PR_TITLE: 'Add a feature',
+      });
+    });
+  });
+
   describe('schema', () => {
     test('strips unknown fields such as argv and environment values', () => {
       const parsed = launchSpecSchema.parse({

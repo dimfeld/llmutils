@@ -14,7 +14,7 @@ import { getCloneRefusal } from './clone_refusal.js';
 export function getManagedLaunchRefusal(
   db: Database,
   config: TimConfig,
-  launch: ManagedLaunch
+  launch: Pick<ManagedLaunch, 'provider' | 'project_id' | 'target'>
 ): string | null {
   if (config.managedMachines?.provider !== launch.provider) {
     return `The managed machine provider ${launch.provider} is not enabled`;

@@ -831,7 +831,7 @@ Migration v110 added the registry of [managed machines](runner.md#managed-machin
 
 **History**: The rows stay after a machine is destroyed and after its project, plan, job, or host is removed. `project_id` uses `ON DELETE SET NULL`. `host_id`, `plan_uuid`, `job_uuid`, and `session_id` have no foreign key. Nothing cascades to these tables, and a project delete does not count their rows.
 
-**Secrets**: `target_json` and `request_json` have strict schemas, so an unknown key (for example `token`) is rejected. Do not store environment variables or tokens. `last_error` of both tables is a safe message that the caller prepared. Do not store provider text before you remove secrets from it.
+**Secrets**: `target_json` and `request_json` have strict schemas, so an unknown key (for example `token`) is rejected. A `project_chat` target can have the data of a pull request (`pullRequest`: number, head branch, URL, and optional title and issue URLs). Without it, the chat runs on trunk. Do not store environment variables or tokens. `last_error` of both tables is a safe message that the caller prepared. Do not store provider text before you remove secrets from it.
 
 **Rules**:
 

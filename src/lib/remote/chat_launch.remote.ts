@@ -1,5 +1,6 @@
 import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
+import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
 import {
@@ -8,22 +9,38 @@ import {
   listHostDirectories as listHostDirectoriesOnHost,
   type ChatLaunchDeps,
   type HostDirectoryList,
+  type LaunchChatRequest,
 } from '#lib/server/chat_launch.js';
 import { listLaunchHosts } from '#lib/server/chat_launch_hosts.js';
+import { getManagedChatStatus } from '#lib/server/ephemeral/managed_launch_service.js';
+import { getLinkedPlanIssueUrls } from '#lib/server/pr_tim_launch.js';
 import { getServerContext } from '#lib/server/init.js';
 import {
   loadChatExecutorOptionsForProject,
   loadChatPromptsForProject,
 } from '#lib/server/plans_browser.js';
-import { getRemoteLaunchClient, getRunnerHub } from '#lib/server/session_context.js';
+import {
+  getManagedLaunchService,
+  getRemoteLaunchClient,
+  getRunnerHub,
+} from '#lib/server/session_context.js';
+import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
+import { MANAGED_MACHINE_PROVIDERS } from '$tim/configSchema.js';
 import { listHosts } from '$tim/db/host.js';
+import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 import { SESSION_ACCESS_LEVELS } from '$tim/db/launched_chat.js';
 import { listRecentDirectories } from '$tim/db/recent_directory.js';
 import { CHAT_LAUNCH_EXECUTORS } from '$tim/launch/launch_request.js';
 
 async function launchDeps(): Promise<ChatLaunchDeps> {
-  const { db } = await getServerContext();
-  return { db, hub: getRunnerHub(), remoteLaunchClient: getRemoteLaunchClient() };
+  const { db, config } = await getServerContext();
+  return {
+    db,
+    config,
+    hub: getRunnerHub(),
+    remoteLaunchClient: getRemoteLaunchClient(),
+    managedLaunches: getManagedLaunchService(),
+  };
 }
 
 /**
@@ -45,10 +62,41 @@ export const getChatLaunchOptions = query(
 
 const hostIdSchema = z.string().min(1).nullable();
 
+/** The stored data of a pull request of the project, for a chat on its branch. */
+function requireChatPullRequest(
+  db: Database,
+  projectId: number | undefined,
+  prNumber: number
+): NonNullable<LaunchChatRequest['pullRequest']> {
+  const status =
+    projectId === undefined
+      ? undefined
+      : getPrStatusByProjectAndNumber(db, projectId, prNumber)?.status;
+  const url = status && tryCanonicalizePrUrl(status.pr_url);
+  if (!status?.head_branch || !url) error(400, `Pull request ${prNumber} is not known.`);
+  const issueUrls = getLinkedPlanIssueUrls(db, url);
+  return {
+    number: prNumber,
+    headBranch: status.head_branch,
+    url,
+    ...(status.title ? { title: status.title } : {}),
+    ...(issueUrls.length > 0 ? { issueUrls } : {}),
+  };
+}
+
+/** The status of a chat on a managed machine. Null for an unknown chat ID. */
+export const getManagedChat = query(z.object({ chatId: z.uuid() }), async ({ chatId }) => {
+  const { db } = await getServerContext();
+  return getManagedChatStatus(db, chatId);
+});
+
 /**
  * Start a project chat or a directory chat on the server or on a connected runner host.
  * `sessionAccess` permits the chat to use the session tools. No component of the web interface
  * sends it. A caller cannot select a parent session: only the session tools set it.
+ *
+ * With `provider`, the chat runs on a managed machine and the result is `queued`. No component of
+ * the web interface sends it yet.
  */
 export const startChatOnHost = command(
   z.object({
@@ -60,12 +108,24 @@ export const startChatOnHost = command(
     initialPrompt: z.string().max(100_000).optional(),
     title: z.string().trim().max(200).optional(),
     sessionAccess: z.enum(SESSION_ACCESS_LEVELS).optional(),
+    provider: z.enum(MANAGED_MACHINE_PROVIDERS).optional(),
+    /** The pull request of the project for the chat. Only with `provider`. */
+    prNumber: z.number().int().positive().optional(),
+    /** Makes a repeated request idempotent. Only with `provider`. */
+    chatId: z.uuid().optional(),
   }),
-  async ({ sessionAccess, ...request }) => {
+  async ({ sessionAccess, prNumber, ...request }) => {
     try {
+      const deps = await launchDeps();
       return await launchChat(
-        { ...request, ...(sessionAccess ? { origin: { sessionAccess } } : {}) },
-        await launchDeps()
+        {
+          ...request,
+          ...(sessionAccess ? { origin: { sessionAccess } } : {}),
+          ...(prNumber === undefined
+            ? {}
+            : { pullRequest: requireChatPullRequest(deps.db, request.projectId, prNumber) }),
+        },
+        deps
       );
     } catch (err) {
       if (err instanceof ChatLaunchError) error(err.status, err.message);

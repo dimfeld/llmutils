@@ -29,6 +29,15 @@ export const chatOptions = {
   returnTo: z.string().max(2000).optional(),
 };
 
+/** The pull request of a repository chat. */
+export const chatPullRequestSchema = z.object({
+  number: z.number().int().positive(),
+  headBranch: z.string().min(1),
+  url: z.string().min(1),
+  title: z.string().optional(),
+});
+export type ChatPullRequest = z.infer<typeof chatPullRequestSchema>;
+
 const prFixOptions = {
   /** End without user input, and record the items that need a decision of the user. */
   unattended: z.boolean(),

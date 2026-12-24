@@ -12,7 +12,7 @@ import { getProjectById, type Project } from '$tim/db/project.js';
 import { isLocalRepositoryId } from '$tim/db/project_location.js';
 import type { HostDirectoryInfo } from '$tim/projects/host_directory.js';
 
-import { LaunchHostError, resolveLaunchHostRow } from './launch_host.js';
+import { getManagedHostRefusal, LaunchHostError, resolveLaunchHostRow } from './launch_host.js';
 import { toLocationView } from './project_hosts.js';
 import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RunnerHub } from './runner_hub.js';
@@ -120,6 +120,12 @@ export function validateSetup(
   return { project, host: resolved.host, client: deps.client };
 }
 
+/** The server sets up a managed machine itself, so the user cannot. */
+function requireUserSetup(db: Database, hostId: string): void {
+  const refusal = getManagedHostRefusal(db, hostId);
+  if (refusal) throw new ProjectHostSetupError(refusal);
+}
+
 /** Only the host can expand `~`, so the server accepts it and does not change it. */
 function validateHostPath(input: string): string {
   const trimmed = input.trim();
@@ -189,6 +195,7 @@ export async function useExistingDirectory(
   deps: ProjectHostSetupDeps,
   input: ProjectHostTarget & { path: string; create?: boolean }
 ): Promise<ProjectHostSetupResult> {
+  requireUserSetup(db, input.hostId);
   const context = validateSetup(db, deps, input);
   const requestedPath = validateHostPath(input.path);
   const create = input.create === true && context.project.kind === 'directory';
@@ -222,6 +229,7 @@ export async function cloneOnHost(
   deps: ProjectHostSetupDeps,
   input: ProjectHostTarget & { targetPath?: string }
 ): Promise<ProjectHostSetupResult> {
+  requireUserSetup(db, input.hostId);
   const context = validateSetup(db, deps, input);
   const { project } = context;
   if (project.kind === 'directory') {

@@ -2,6 +2,7 @@
  * A fake managed machine for tests: a Sprite of `FakeSprites` whose commands run as real processes
  * with their own HOME and a restricted PATH, so that they cannot use the programs of this machine.
  */
+import { $ } from 'bun';
 import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -193,4 +194,75 @@ export async function writeGuestRunnerConfig(
     file,
     JSON.stringify({ runner: { ...runner, name: runner.hostId, managed: true } })
   );
+}
+
+export const FAKE_TAILNET_TAG = 'tag:tim-runner';
+
+/** Keeps its state in FAKE_TS_DIR. */
+export const FAKE_TAILSCALED = `#!/bin/sh
+env >"$FAKE_TS_DIR/daemon-env"
+echo $$ >"$FAKE_TS_DIR/daemon.pid"
+exec sleep 600
+`;
+
+/** `refuse-up` in FAKE_TS_DIR makes the join fail, with the key in its output. */
+export const FAKE_TAILSCALE = `#!/bin/sh
+shift
+command=$1
+shift
+kill -0 "$(cat "$FAKE_TS_DIR/daemon.pid" 2>/dev/null)" 2>/dev/null || exit 1
+case $command in
+  status)
+    cat "$FAKE_TS_DIR/status.json" 2>/dev/null || echo '{"BackendState":"NeedsLogin"}' ;;
+  up)
+    echo "$*" >>"$FAKE_TS_DIR/up-args"
+    for argument; do
+      case $argument in --auth-key=file:*) key=$(cat "\${argument#--auth-key=file:}") ;; esac
+    done
+    echo "$key" >>"$FAKE_TS_DIR/keys"
+    if [ -e "$FAKE_TS_DIR/refuse-up" ]; then echo "invalid key: $key" >&2; exit 1; fi
+    echo '{"BackendState":"Running","Self":{"Online":true,"Tags":["${FAKE_TAILNET_TAG}"]}}' >"$FAKE_TS_DIR/status.json" ;;
+esac
+`;
+
+export interface FakeOrigin {
+  /** The clone that pushes to origin. */
+  author: string;
+  /** Commits the files and pushes them to a branch of origin. */
+  push: (files: Record<string, string>, branch?: string) => Promise<void>;
+}
+
+/**
+ * A bare origin with a `main` branch for a `git@example.test:owner/repo.git` remote. A fake SSH
+ * transport gives real Git transport with a remote that is not a server path.
+ */
+export async function createFakeOrigin(guest: ManagedGuest): Promise<FakeOrigin> {
+  const remotes = path.join(guest.directory, 'remotes');
+  const origin = path.join(remotes, 'owner/repo.git');
+  const author = path.join(guest.directory, 'author');
+  const git = (...args: string[]): Promise<unknown> =>
+    $`git -c user.name=Test -c user.email=test@example.test ${args}`.cwd(author).quiet();
+  await $`git init --bare --initial-branch=main ${origin}`.quiet();
+  await $`git clone ${origin} ${author}`.quiet();
+  await git('checkout', '-b', 'main');
+  await writeExecutable(
+    path.join(guest.binDir, 'fake-ssh'),
+    `#!/bin/sh\nfor last; do :; done\ncd '${remotes}' && eval "git \${last#git-}"\n`
+  );
+  await fs.writeFile(
+    path.join(guest.home, '.gitconfig'),
+    `[core]\n\tsshCommand = ${guest.binDir}/fake-ssh\n[ssh]\n\tvariant = simple\n`
+  );
+  return {
+    author,
+    push: async (files, branch = 'main') => {
+      for (const [name, content] of Object.entries(files)) {
+        await fs.mkdir(path.dirname(path.join(author, name)), { recursive: true });
+        await fs.writeFile(path.join(author, name), content);
+      }
+      await git('add', '-A');
+      await git('commit', '-m', 'change', '--allow-empty');
+      await git('push', 'origin', `HEAD:${branch}`);
+    },
+  };
 }

@@ -29,7 +29,7 @@ import {
   type SourceHost,
 } from '$tim/projects/source_facts.js';
 
-import { LaunchHostError, resolveLaunchHostRow } from './launch_host.js';
+import { LaunchHostError, requireUnmanagedHost, resolveLaunchHostRow } from './launch_host.js';
 import type { ProjectHostSetupDeps } from './project_host_setup.js';
 
 export interface DetectProjectOnHostInput {
@@ -57,6 +57,7 @@ function requireRunnerHost(db: Database, deps: ProjectHostSetupDeps, hostId: str
   if (resolved.kind === 'server') {
     throw new ProjectCreateRefusedError(`Host ${hostId || 'server'} is not a runner host.`);
   }
+  requireUnmanagedHost(db, hostId);
   return resolved.host;
 }
 

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import * as z from 'zod/v4';
 
 import { MANAGED_MACHINE_PROVIDERS, type ManagedMachineProvider } from '../configSchema.js';
-import { chatOptions, planIdentitySchema } from '../launch/action_spec.js';
+import { chatOptions, chatPullRequestSchema, planIdentitySchema } from '../launch/action_spec.js';
 import { getHost } from './host.js';
 import { SESSION_ACCESS_LEVELS } from './launched_chat.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
@@ -61,7 +61,17 @@ const SQL_BLOCKING_LAUNCH = `(${SQL_ACTIVE_LAUNCH} OR delivery_status IN ('pendi
 
 // The stored JSON has only these keys, so that environment values and tokens cannot get into it.
 export const managedLaunchTargetSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('project_chat') }),
+  z.strictObject({
+    kind: z.literal('project_chat'),
+    /** A chat without a pull request runs on trunk. */
+    pullRequest: z
+      .strictObject({
+        ...chatPullRequestSchema.shape,
+        /** The issue tracker URLs of the linked plans, for the first message. */
+        issueUrls: z.array(z.string()).optional(),
+      })
+      .optional(),
+  }),
   z.strictObject({
     kind: z.literal('plan'),
     planUuid: planIdentitySchema.shape.planUuid,

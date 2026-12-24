@@ -99,7 +99,10 @@ function addMachine(projectId: number): ManagedMachine {
   });
 }
 
-function makeQueue(config: TimConfig = CONFIG): ManagedLaunchQueue {
+function makeQueue(
+  config: TimConfig = CONFIG,
+  removeMachine?: (machineId: string) => void
+): ManagedLaunchQueue {
   worker = new FakeWorker();
   queue = new ManagedLaunchQueue({
     db,
@@ -108,6 +111,7 @@ function makeQueue(config: TimConfig = CONFIG): ManagedLaunchQueue {
     ownerId: OWNER,
     registerMachine: addMachine,
     worker,
+    removeMachine,
   });
   queue.start();
   return queue;
@@ -610,4 +614,60 @@ describe('dispatch and recovery', () => {
       expect(machineOf('one').phase).toBe(expected === 'failed' ? 'needs_attention' : 'online');
     }
   );
+});
+
+describe('removal of a new machine and the exit', () => {
+  let removed: string[];
+
+  beforeEach(() => {
+    removed = [];
+    queue.stop();
+    makeQueue(CONFIG, (machineId) => removed.push(machineId));
+  });
+
+  test('removes a machine without a dispatched launch after a failed preparation', async () => {
+    enqueue('one', projects.a);
+    await settle();
+    call(worker.prepares, 'one').reject(new Error('No setup'));
+    await settle();
+
+    expect(status('one')).toMatchObject({ state: 'failed', lastError: 'No setup' });
+    expect(machineOf('one').phase).toBe('destroying');
+    expect(removed).toEqual([status('one').machineId]);
+  });
+
+  test('keeps the machine after a failed dispatch, and a reused machine', async () => {
+    enqueue('one', projects.a);
+    await settle();
+    call(worker.prepares, 'one').resolve();
+    await settle();
+    call(worker.dispatches, 'one').resolve({ status: 'not_started', error: 'No tim' });
+    await settle();
+    expect(machineOf('one').phase).toBe('needs_attention');
+
+    enqueue('two', projects.b);
+    await run('two');
+    release(complete('two'));
+    enqueue('three', projects.b);
+    await settle();
+    call(worker.prepares, 'three').reject(new Error('No setup'));
+    await settle();
+    expect(machineOf('three').phase).toBe('needs_attention');
+    expect(removed).toEqual([]);
+  });
+
+  test('a launch that already exited is completed, and its delivery is pending', async () => {
+    enqueue('one', projects.a);
+    await settle();
+    call(worker.prepares, 'one').resolve();
+    await settle();
+    call(worker.dispatches, 'one').resolve({ status: 'started', ended: true });
+    await settle();
+
+    expect(status('one')).toMatchObject({ state: 'completed', deliveryStatus: 'pending' });
+    expect(machineOf('one').phase).toBe('finishing');
+    // A repeated exit changes nothing.
+    queue.complete('one');
+    expect(status('one').state).toBe('completed');
+  });
 });

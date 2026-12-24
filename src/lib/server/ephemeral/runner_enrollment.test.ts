@@ -18,12 +18,13 @@ import {
   FakeSprites,
   type FakeSprite,
 } from './fake_sprites.test-helpers.js';
+import { FAKE_TAILNET_TAG, FAKE_TAILSCALE, FAKE_TAILSCALED } from './managed_guest.test-helpers.js';
 import { enrollRunner, retireRunner, type EnrollRunnerInput } from './runner_enrollment.js';
 import { SpritesAdapter } from './sprites_adapter.js';
 import { SpritesClient } from './sprites_client.js';
 import { ensureTailnetMembership, type TailnetOptions } from './tailnet_join.js';
 
-const TAG = 'tag:tim-runner';
+const TAG = FAKE_TAILNET_TAG;
 const CLIENT_SECRET = 'ts-client-secret';
 const ACCESS_TOKEN = 'ts-access-token';
 const REVISION = 'a'.repeat(40);
@@ -55,31 +56,6 @@ const GUEST_TOOLS = [
   'tr',
   'uname',
 ];
-
-const FAKE_TAILSCALED = `#!/bin/sh
-env >"$FAKE_TS_DIR/daemon-env"
-echo $$ >"$FAKE_TS_DIR/daemon.pid"
-exec sleep 600
-`;
-
-const FAKE_TAILSCALE = `#!/bin/sh
-shift
-command=$1
-shift
-kill -0 "$(cat "$FAKE_TS_DIR/daemon.pid" 2>/dev/null)" 2>/dev/null || exit 1
-case $command in
-  status)
-    cat "$FAKE_TS_DIR/status.json" 2>/dev/null || echo '{"BackendState":"NeedsLogin"}' ;;
-  up)
-    echo "$*" >>"$FAKE_TS_DIR/up-args"
-    for argument; do
-      case $argument in --auth-key=file:*) key=$(cat "\${argument#--auth-key=file:}") ;; esac
-    done
-    echo "$key" >>"$FAKE_TS_DIR/keys"
-    if [ -e "$FAKE_TS_DIR/refuse-up" ]; then echo "invalid key: $key" >&2; exit 1; fi
-    echo '{"BackendState":"Running","Self":{"Online":true,"Tags":["${TAG}"]}}' >"$FAKE_TS_DIR/status.json" ;;
-esac
-`;
 
 interface Machine {
   id: string;

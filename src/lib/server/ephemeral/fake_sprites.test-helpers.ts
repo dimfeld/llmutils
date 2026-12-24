@@ -59,6 +59,9 @@ export class FakeSprites {
   /** Drops an upload connection after this number of content bytes. */
   dropUploadAfter: number | null = null;
 
+  /** The environment of the commands of each new Sprite. */
+  defaultEnv?: Record<string, string>;
+
   private nextId = 1;
   private readonly server: Bun.Server<ExecSocketData>;
 
@@ -89,6 +92,7 @@ export class FakeSprites {
       labels: [],
       status: 'running',
       backend: this.backend,
+      env: this.defaultEnv,
       ...sprite,
     };
     this.sprites.set(added.name, added);

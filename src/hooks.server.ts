@@ -42,6 +42,8 @@ import {
   getScheduledTaskRunner,
   getSessionToolService,
   getChildSessionNotices,
+  getManagedLaunchService,
+  setManagedLaunchService,
   getRemoteLaunchClient,
   getRunnerHub,
   getSessionDiscoveryClient,
@@ -81,6 +83,7 @@ import { SessionManager } from '#lib/server/session_manager.js';
 import { ChildSessionNotices } from '#lib/server/child_session_notices.js';
 import { SessionToolService } from '#lib/server/session_tools.js';
 import { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
+import { createManagedLaunchService } from '#lib/server/ephemeral/managed_launch_service.js';
 import {
   loadLaunchReservations,
   settleLaunch,
@@ -149,6 +152,7 @@ function registerCurrentShutdownHandlers(): void {
     // Before discovery, which disconnects each session when it stops. The sessions still run.
     getChildSessionNotices()?.stop();
     getSessionToolService()?.stop();
+    getManagedLaunchService()?.stop();
     getSessionDiscoveryClient()?.stop();
     getRunnerHub()?.stop();
     getWebSocketServerHandle()?.stop();
@@ -323,8 +327,10 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
       }
     },
     {
-      onSessionSync: (hostId, sessionIds) =>
-        getChildSessionNotices()?.hostSynced(hostId, sessionIds),
+      onSessionSync: (hostId, sessionIds) => {
+        getChildSessionNotices()?.hostSynced(hostId, sessionIds);
+        getManagedLaunchService()?.handleSessionSync();
+      },
     }
   );
   hub.setSessionHandler(relay);
@@ -337,6 +343,7 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
         ?.handleLaunchResult(hostId, requestId, result)
         .catch(console.error);
       getDraftPreparationRunner()?.handleLaunchResult(hostId, requestId, result);
+      getManagedLaunchService()?.applyRemoteResult(hostId, requestId, result);
     },
   });
   hub.setLaunchHandler(launchClient);
@@ -394,6 +401,35 @@ function ensureChildSessionNotices(db: Database): boolean {
   return true;
 }
 
+/**
+ * Needs the session manager and the runner hub. A config that cannot run managed launches does not
+ * stop the server.
+ */
+async function ensureManagedLaunchService(db: Database, config: TimConfig): Promise<boolean> {
+  const hub = getRunnerHub();
+  const client = getRemoteLaunchClient();
+  if (getManagedLaunchService() || !config.managedMachines?.provider || !hub || !client) {
+    return false;
+  }
+  try {
+    const service = await createManagedLaunchService({
+      db,
+      config,
+      hub,
+      client,
+      manager: getSessionManager(),
+      onLocationsChanged: (hostId) => getSessionManager().emitHostUpdated(hostId),
+      onDispatched: (hostId) => getChildSessionNotices()?.sessionStarted(hostId),
+    });
+    service.start();
+    setManagedLaunchService(service);
+    return true;
+  } catch (error) {
+    console.error('[managed_launch] Managed launches are not available', error);
+    return false;
+  }
+}
+
 function ensureOperationLogPruner(db: Database): boolean {
   if (getOperationLogPruner()) return false;
   setOperationLogPruner(startOperationLogPruner({ db }));
@@ -418,6 +454,7 @@ export const init: ServerInit = async () => {
     await ensureRunnerHub(db, config);
     ensureSessionToolService(db);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
+    await ensureManagedLaunchService(db, config);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
     const existingPoller = getWebhookPoller();
@@ -474,6 +511,7 @@ export const init: ServerInit = async () => {
     await ensureRunnerHub(db, config);
     ensureSessionToolService(db);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
+    await ensureManagedLaunchService(db, config);
     if (!existingSlackNotifier && shouldStartSlackNotifier(config)) {
       const slackNotifier = startSlackNotifier(db, config);
       if (slackNotifier) {
@@ -510,6 +548,7 @@ export const init: ServerInit = async () => {
     runnerHub: false,
     sessionToolService: false,
     childSessionNotices: false,
+    managedLaunchService: false,
   };
 
   const initPromise = (async () => {
@@ -608,6 +647,7 @@ export const init: ServerInit = async () => {
     // Before discovery, so that they see each session that connects.
     createdResources.childSessionNotices = ensureChildSessionNotices(db);
     createdResources.sessionToolService = ensureSessionToolService(db);
+    createdResources.managedLaunchService = await ensureManagedLaunchService(db, config);
 
     await discoveryClient.start();
     getChildSessionNotices()?.localDiscoveryComplete();
@@ -624,6 +664,10 @@ export const init: ServerInit = async () => {
     if (createdResources.sessionToolService) {
       getSessionToolService()?.stop();
       setSessionToolService(null);
+    }
+    if (createdResources.managedLaunchService) {
+      getManagedLaunchService()?.stop();
+      setManagedLaunchService(null);
     }
     if (createdResources.autoRunScheduler) {
       getAutoRunScheduler()?.stop();

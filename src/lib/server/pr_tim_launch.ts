@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import type { Database } from 'bun:sqlite';
 
 import { tryCanonicalizePrUrl } from '$common/github/identifiers.js';
 import {
@@ -8,8 +9,20 @@ import {
   type LaunchStarted,
 } from '#lib/server/action_launch.js';
 import { getServerContext } from '#lib/server/init.js';
-import { getPrStatusByProjectAndNumber, type PrStatusDetail } from '$tim/db/pr_status.js';
+import {
+  getLinkedPlansByPrUrl,
+  getPrStatusByProjectAndNumber,
+  type PrStatusDetail,
+} from '$tim/db/pr_status.js';
 import type { PrAction } from '$tim/launch/action_spec.js';
+
+/** The issue tracker URLs of the plans that are linked to a PR. */
+export function getLinkedPlanIssueUrls(db: Database, prUrl: string): string[] {
+  const canonicalPrUrl = tryCanonicalizePrUrl(prUrl);
+  if (!canonicalPrUrl) return [];
+  const linkedPlans = getLinkedPlansByPrUrl(db, [canonicalPrUrl]).get(canonicalPrUrl) ?? [];
+  return [...new Set(linkedPlans.flatMap((linkedPlan) => linkedPlan.issueUrls ?? []))];
+}
 
 export type PrTimCommandLaunchResult =
   | (LaunchStarted & { prUrl: string })

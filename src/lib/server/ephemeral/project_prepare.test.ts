@@ -12,9 +12,11 @@ import { addLocationsFromReport, getProjectHostLocation } from '$tim/db/project_
 import { recordWorkspace } from '$tim/db/workspace.js';
 import { getWorkspaceLock } from '$tim/db/workspace_lock.js';
 import {
+  createFakeOrigin,
   createManagedGuest,
   writeExecutable,
   writeGuestRunnerConfig,
+  type FakeOrigin,
   type ManagedGuest,
 } from './managed_guest.test-helpers.js';
 import {
@@ -24,28 +26,15 @@ import {
 } from './project_prepare.js';
 
 const REPOSITORY_ID = 'example.test__owner__repo';
-/** A fake SSH transport gives real Git transport with a remote that is not a server path. */
 const REMOTE_URL = 'git@example.test:owner/repo.git';
 
 let guest: ManagedGuest;
 let server: RunnerTestServer;
 let runner: Subprocess;
-/** The bare origin, and a clone that pushes changes to it. */
-let origin: string;
-let author: string;
+let origin: FakeOrigin;
 
-const git = (...args: string[]): Promise<unknown> =>
-  $`git -c user.name=Test -c user.email=test@example.test ${args}`.cwd(author).quiet();
-
-async function push(files: Record<string, string>, branch: string = 'main'): Promise<void> {
-  for (const [name, content] of Object.entries(files)) {
-    await fs.mkdir(path.dirname(path.join(author, name)), { recursive: true });
-    await fs.writeFile(path.join(author, name), content);
-  }
-  await git('add', '-A');
-  await git('commit', '-m', 'change', '--allow-empty');
-  await git('push', 'origin', `HEAD:${branch}`);
-}
+const push = (files: Record<string, string>, branch?: string): Promise<void> =>
+  origin.push(files, branch);
 
 const projectConfig = (script: string): Record<string, string> => ({
   '.tim/config/tim.yml': `managedMachineSetupScript: ${script}\n`,
@@ -92,21 +81,8 @@ describe.skipIf(process.platform !== 'linux')('prepareManagedMachine', { timeout
     guest = await createManagedGuest(REPOSITORY_ID, REMOTE_URL);
     await guest.installFakeTools();
 
-    const remotes = path.join(guest.directory, 'remotes');
-    origin = path.join(remotes, 'owner/repo.git');
-    author = path.join(guest.directory, 'author');
-    await $`git init --bare --initial-branch=main ${origin}`.quiet();
-    await $`git clone ${origin} ${author}`.quiet();
-    await git('checkout', '-b', 'main');
+    origin = await createFakeOrigin(guest);
     await push({ 'setup.sh': script('first'), ...projectConfig('setup.sh') });
-    await writeExecutable(
-      path.join(guest.binDir, 'fake-ssh'),
-      `#!/bin/sh\nfor last; do :; done\ncd '${remotes}' && eval "git \${last#git-}"\n`
-    );
-    await fs.writeFile(
-      path.join(guest.home, '.gitconfig'),
-      `[core]\n\tsshCommand = ${guest.binDir}/fake-ssh\n[ssh]\n\tvariant = simple\n`
-    );
 
     server = new RunnerTestServer(guest.db);
     const token = server.addHost(guest.resourceName);
@@ -251,7 +227,10 @@ describe.skipIf(process.platform !== 'linux')('prepareManagedMachine', { timeout
     'refuses the script path %s',
     async (configured) => {
       await writeExecutable(path.join(guest.directory, 'outside.sh'), '#!/bin/sh\n');
-      await fs.symlink(path.join(guest.directory, 'outside.sh'), path.join(author, 'link.sh'));
+      await fs.symlink(
+        path.join(guest.directory, 'outside.sh'),
+        path.join(origin.author, 'link.sh')
+      );
       await push(projectConfig(configured));
 
       await expect(prepare()).rejects.toThrow(/managedMachineSetupScript|repository/);

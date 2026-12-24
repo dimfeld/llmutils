@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
 import { getHost, listHosts, type HostRow } from '$tim/db/host.js';
+import { getManagedMachineByHostId } from '$tim/db/managed_machine.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getProjectById, type Project, type ProjectKind } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
@@ -15,7 +16,8 @@ export type LaunchHostErrorCode =
   | 'host_revoked'
   | 'host_offline'
   | 'project_not_on_host'
-  | 'server_only';
+  | 'server_only'
+  | 'host_managed';
 
 export class LaunchHostError extends Error {
   constructor(
@@ -60,6 +62,19 @@ export function resolveLaunchHostRow(
     throw new LaunchHostError(`Host ${host.name} is offline.`, 'host_offline');
   }
   return { kind: 'runner', host };
+}
+
+/** Why the user cannot use the host of a managed machine, or null for another host. */
+export function getManagedHostRefusal(db: Database, hostId: string): string | null {
+  if (!getManagedMachineByHostId(db, hostId)) return null;
+  const name = getHost(db, hostId)?.name ?? hostId;
+  return `Host ${name} is a managed machine. It is reserved for its managed launches.`;
+}
+
+/** Throws `LaunchHostError` for the host of a managed machine that is not destroyed. */
+export function requireUnmanagedHost(db: Database, hostId: string): void {
+  const refusal = getManagedHostRefusal(db, hostId);
+  if (refusal) throw new LaunchHostError(refusal, 'host_managed');
 }
 
 function projectDisplayName(project: Project): string {
@@ -148,6 +163,7 @@ export function selectLaunchHost(
     );
   }
 
+  if (effectiveHostId) requireUnmanagedHost(db, effectiveHostId);
   const resolved = resolveLaunchHostRow(db, hub, effectiveHostId);
   const projectKind = project.kind ?? 'repository';
   if (resolved.kind === 'server') {

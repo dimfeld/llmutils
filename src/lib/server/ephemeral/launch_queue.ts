@@ -17,6 +17,7 @@ import {
   getManagedLaunchQueuePosition,
   getManagedMachine,
   listManagedLaunchesByState,
+  listManagedLaunchesForMachine,
   setManagedMachineError,
   setManagedMachinePhase,
   updateManagedLaunch,
@@ -37,7 +38,8 @@ export interface ManagedLaunchContext {
 }
 
 export type ManagedDispatchResult =
-  | { status: 'started'; jobUuid?: string; sessionId?: string }
+  /** With `ended`, the process of the launch already exited. */
+  | { status: 'started'; jobUuid?: string; sessionId?: string; ended?: boolean }
   /** It is proved that nothing runs. */
   | { status: 'not_started'; error: string }
   /** Possibly something runs. */
@@ -80,6 +82,11 @@ export interface ManagedLaunchQueueOptions {
   ownerId: string;
   registerMachine: ClaimManagedLaunchOptions['registerMachine'];
   worker: ManagedLaunchWorker;
+  /**
+   * Removes a machine that never had a dispatched launch, after a failure before the dispatch. The
+   * machine is then `destroying`. Without this, the machine becomes `needs_attention`.
+   */
+  removeMachine?: (machineId: string) => void;
 }
 
 function errorMessage(error: unknown): string {
@@ -176,6 +183,45 @@ export class ManagedLaunchQueue {
     return machine;
   }
 
+  /**
+   * Applies a result of the launch that arrived outside of `dispatch()` and `inspect()`. A finished
+   * launch keeps its state.
+   */
+  applyResult(requestId: string, result: ManagedDispatchResult): void {
+    const { db } = this.options;
+    const launch = getManagedLaunch(db, requestId)!;
+    // The launch can finish while the answer is in transit. Then it keeps that state.
+    const uncertain = launch.state === 'unknown';
+    if (result.status === 'started') {
+      updateManagedLaunch(db, requestId, {
+        jobUuid: result.jobUuid,
+        sessionId: result.sessionId,
+        ...(uncertain ? { state: 'running' as const, lastError: null } : {}),
+      });
+      if (result.ended) this.complete(requestId);
+    } else if (uncertain) {
+      if (result.status === 'not_started') {
+        this.fail(launch, result.error, 'needs_attention');
+      } else {
+        updateManagedLaunch(db, requestId, { lastError: result.error });
+      }
+    }
+  }
+
+  /**
+   * Records the exit of a running launch. The delivery stays `pending`, so the machine is not reused,
+   * idle, or deleted before the delivery is confirmed.
+   */
+  complete(requestId: string): void {
+    const { db } = this.options;
+    db.transaction((): void => {
+      const launch = getManagedLaunch(db, requestId)!;
+      if (launch.state !== 'running') return;
+      updateManagedLaunch(db, requestId, { state: 'completed' });
+      setManagedMachinePhase(db, launch.machine_id!, 'finishing');
+    }).immediate();
+  }
+
   private check(launch: ManagedLaunch): string | null {
     return getManagedLaunchRefusal(this.options.db, this.options.config, launch);
   }
@@ -226,7 +272,7 @@ export class ManagedLaunchQueue {
     if (context.launch.state !== 'assigned') return;
     const refusal = this.check(context.launch);
     if (refusal !== null) {
-      this.fail(context.launch, refusal);
+      this.failBeforeDispatch(context.launch, refusal);
       return;
     }
 
@@ -234,7 +280,7 @@ export class ManagedLaunchQueue {
       await worker.prepare(context);
     } catch (error) {
       // After a stop, the launch stays `assigned`, and the next start repeats the preparation.
-      if (!this.stopped) this.fail(context.launch, errorMessage(error));
+      if (!this.stopped) this.failBeforeDispatch(context.launch, errorMessage(error));
       return;
     }
     if (this.stopped) return;
@@ -255,31 +301,24 @@ export class ManagedLaunchQueue {
     );
   }
 
-  private applyResult(requestId: string, result: ManagedDispatchResult): void {
-    const { db } = this.options;
-    const launch = getManagedLaunch(db, requestId)!;
-    // The launch can finish while the answer is in transit. Then it keeps that state.
-    const uncertain = launch.state === 'unknown';
-    if (result.status === 'started') {
-      updateManagedLaunch(db, requestId, {
-        jobUuid: result.jobUuid,
-        sessionId: result.sessionId,
-        ...(uncertain ? { state: 'running' as const, lastError: null } : {}),
-      });
-    } else if (uncertain) {
-      if (result.status === 'not_started') {
-        this.fail(launch, result.error);
-      } else {
-        updateManagedLaunch(db, requestId, { lastError: result.error });
-      }
-    }
+  private failBeforeDispatch(launch: ManagedLaunch, error: string): void {
+    const { db, removeMachine } = this.options;
+    const machineId = launch.machine_id!;
+    // A machine with an earlier launch can have work, so it stays.
+    const remove = removeMachine && listManagedLaunchesForMachine(db, machineId).length === 1;
+    this.fail(launch, error, remove ? 'destroying' : 'needs_attention');
+    if (remove) removeMachine(machineId);
   }
 
   /**
    * Ends a launch that certainly started nothing. The provider resource can exist, so the machine
-   * keeps its slot until someone examines it.
+   * keeps its slot until it is removed or someone examines it.
    */
-  private fail(launch: ManagedLaunch, error: string): void {
+  private fail(
+    launch: ManagedLaunch,
+    error: string,
+    phase: 'destroying' | 'needs_attention'
+  ): void {
     const { db } = this.options;
     const machineId = launch.machine_id!;
     db.transaction((): void => {
@@ -289,7 +328,7 @@ export class ManagedLaunchQueue {
         lastError: error,
       });
       setManagedMachineError(db, machineId, error);
-      setManagedMachinePhase(db, machineId, 'needs_attention');
+      setManagedMachinePhase(db, machineId, phase);
     }).immediate();
     this.runQueue();
   }

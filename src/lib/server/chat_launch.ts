@@ -1,18 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 
+import type { ManagedMachineProvider, TimConfig } from '$tim/configSchema.js';
+
 import type { HostRow } from '$tim/db/host.js';
 import {
   deleteLaunchedChat,
   insertLaunchedChat,
   type SessionAccess,
 } from '$tim/db/launched_chat.js';
+import { getManagedLaunch, type ManagedLaunchTarget } from '$tim/db/managed_machine.js';
 import { getProjectById } from '$tim/db/project.js';
 import { recordRecentDirectory } from '$tim/db/recent_directory.js';
 import {
   SESSION_TOOL_LIMITS,
   type SessionToolSet,
 } from '$tim/executors/shared/session_management_tools.js';
+import type { ChatPullRequest } from '$tim/launch/action_spec.js';
+import { buildRepositoryChatPrompt } from '$tim/launch/chat_prompts.js';
 import {
   CHAT_LAUNCH_EXECUTORS,
   executeLaunch,
@@ -27,9 +32,16 @@ import {
   buildTrunkChatPrompt,
   spawnProjectChatProcess,
 } from './plan_actions.js';
+import { getManagedLaunchRefusal } from './ephemeral/launch_eligibility.js';
+import type { ManagedLaunchService } from './ephemeral/managed_launch_service.js';
 import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RunnerHub } from './runner_hub.js';
-import { LaunchHostError, resolveLaunchHostRow, selectLaunchHost } from './launch_host.js';
+import {
+  LaunchHostError,
+  requireUnmanagedHost,
+  resolveLaunchHostRow,
+  selectLaunchHost,
+} from './launch_host.js';
 
 export type ChatLaunchExecutor = (typeof CHAT_LAUNCH_EXECUTORS)[number];
 
@@ -57,12 +69,25 @@ export interface LaunchChatRequest {
   title?: string;
   /** When set, the chat gets a `launched_chat` record. */
   origin?: ChatLaunchOrigin;
+  /** Run the chat of the project on a managed machine of this provider. */
+  provider?: ManagedMachineProvider;
+  /** Only with `provider`: run the chat on the branch of this pull request. */
+  pullRequest?: ChatPullRequest & { issueUrls?: string[] };
+  /**
+   * Only with `provider`: the chat ID, which is also the ID of the launch request. A repeated
+   * request with the same ID and content does not start a second chat.
+   */
+  chatId?: string;
 }
 
 export interface LaunchChatResult {
-  status: 'started';
+  /** `queued` is a managed launch: the machine is not ready yet. */
+  status: 'started' | 'queued';
   chatId: string;
-  /** The host where the chat runs. Null only when the server host is not registered. */
+  /**
+   * The host where the chat runs. Null when the server host is not registered, and for a `queued`
+   * chat.
+   */
   hostId: string | null;
 }
 
@@ -72,6 +97,10 @@ export interface ChatLaunchDeps {
   remoteLaunchClient: RemoteLaunchClient | null;
   /** Replaces the real process start for launches on the server host, for tests. */
   spawn?: SpawnDetachedTimProcess;
+  /** Null or omitted when this server cannot do managed launches. */
+  managedLaunches?: Pick<ManagedLaunchService, 'enqueueChat'> | null;
+  /** The server config, for the checks of a managed launch. */
+  config?: TimConfig;
 }
 
 /**
@@ -93,7 +122,9 @@ export class ChatLaunchError extends Error {
 }
 
 /** The tools that the chat gets. A chat without an origin gets none. */
-function getSessionToolSet(origin: ChatLaunchOrigin | undefined): SessionToolSet | undefined {
+export function getSessionToolSet(
+  origin: ChatLaunchOrigin | undefined
+): SessionToolSet | undefined {
   if (origin?.sessionAccess) return 'manager';
   return origin?.parentChatId ? 'child' : undefined;
 }
@@ -135,6 +166,16 @@ export async function launchChat(
   const hasProject = request.projectId !== undefined;
   if (hasProject === (directory !== undefined)) {
     throw new ChatLaunchError('Choose either a project or a directory for the chat.', 400);
+  }
+
+  if (request.provider) {
+    return queueManagedChat(request, request.provider, deps);
+  }
+  if (request.pullRequest || request.chatId !== undefined) {
+    throw new ChatLaunchError(
+      'A pull request and a chat ID are only valid for a chat on a managed machine.',
+      400
+    );
   }
 
   const chatId = randomUUID();
@@ -208,6 +249,7 @@ export async function launchChat(
   let resolved: ResolvedHost;
   try {
     resolved = resolveDirectoryHost(request.hostId, deps);
+    if (resolved.kind === 'runner') requireUnmanagedHost(deps.db, resolved.host.host_id);
   } catch (err) {
     if (err instanceof LaunchHostError) throw new ChatLaunchError(err.message, 400);
     throw err;
@@ -243,6 +285,70 @@ export async function launchChat(
     recordRecentDirectory(deps.db, hostId, cwd);
   }
   return { status: 'started', chatId, hostId };
+}
+
+/**
+ * Check a chat for a managed machine and put it in the queue. All checks run before the queue gets
+ * the request, so a refusal creates nothing.
+ */
+function queueManagedChat(
+  request: LaunchChatRequest,
+  provider: ManagedMachineProvider,
+  deps: ChatLaunchDeps
+): LaunchChatResult {
+  const refuse = (message: string): ChatLaunchError => new ChatLaunchError(message, 400);
+  if (request.directory?.trim() || request.projectId === undefined) {
+    throw refuse('A chat on a managed machine needs a project, and cannot have a directory.');
+  }
+  if (request.hostId) {
+    throw refuse('Choose either a host or a managed machine provider.');
+  }
+  const project = getProjectById(deps.db, request.projectId);
+  if (!project) throw refuse(`Project ${request.projectId} does not exist.`);
+  const { managedLaunches, config } = deps;
+  if (!managedLaunches || !config) {
+    throw refuse('Managed launches are not available on this server. See the server log.');
+  }
+
+  const chatId = request.chatId ?? randomUUID();
+  const { pullRequest, origin } = request;
+  // A repeated request keeps the stored data of the pull request, which can change meanwhile.
+  const stored = getManagedLaunch(deps.db, chatId)?.target;
+  const target: ManagedLaunchTarget =
+    stored?.kind === 'project_chat' && stored.pullRequest?.number === pullRequest?.number
+      ? stored
+      : { kind: 'project_chat', ...(pullRequest ? { pullRequest } : {}) };
+  const refusal = getManagedLaunchRefusal(deps.db, config, {
+    provider,
+    project_id: project.id,
+    target,
+  });
+  if (refusal !== null) throw refuse(refusal);
+  assertPromptLength(
+    buildRepositoryChatPrompt(request.initialPrompt, pullRequest, {
+      startedBySession: origin?.parentChatId !== undefined,
+    })
+  );
+
+  try {
+    managedLaunches.enqueueChat({
+      requestId: chatId,
+      projectId: project.id,
+      target,
+      request: {
+        executor: request.executor,
+        model: request.model || undefined,
+        initialPrompt: request.initialPrompt || undefined,
+        title: request.title || undefined,
+        parentChatId: origin?.parentChatId,
+        sessionAccess: origin?.sessionAccess,
+      },
+    });
+  } catch (error) {
+    // The stored content is different, or the request is not valid.
+    throw refuse(error instanceof Error ? error.message : String(error));
+  }
+  return { status: 'queued', chatId, hostId: null };
 }
 
 /**

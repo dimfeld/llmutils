@@ -17,6 +17,7 @@ import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RemoteResultCommandClient } from './remote_result_command.js';
 import type { ChildSessionNotices } from './child_session_notices.js';
 import type { SessionToolService } from './session_tools.js';
+import type { ManagedLaunchService } from './ephemeral/managed_launch_service.js';
 
 export interface WebhookPollerHandle {
   stop: () => void;
@@ -55,6 +56,7 @@ interface SessionContextState {
   remoteResultCommandClient: RemoteResultCommandClient | null;
   sessionToolService: SessionToolService | null;
   childSessionNotices: ChildSessionNotices | null;
+  managedLaunchService: ManagedLaunchService | null;
   initPromise: Promise<SessionManager> | null;
 }
 
@@ -88,6 +90,7 @@ function getState(): SessionContextState {
     remoteResultCommandClient: null,
     sessionToolService: null,
     childSessionNotices: null,
+    managedLaunchService: null,
     initPromise: null,
   };
 
@@ -262,6 +265,15 @@ export function getChildSessionNotices(): ChildSessionNotices | null {
 
 export function setChildSessionNotices(notices: ChildSessionNotices | null): void {
   getState().childSessionNotices = notices;
+}
+
+/** Runs the launches on managed machines. Null when managed machines are not set up. */
+export function getManagedLaunchService(): ManagedLaunchService | null {
+  return getState().managedLaunchService ?? null;
+}
+
+export function setManagedLaunchService(service: ManagedLaunchService | null): void {
+  getState().managedLaunchService = service;
 }
 
 /** Sends launch and directory listing requests to runner hosts. Set together with the hub. */
