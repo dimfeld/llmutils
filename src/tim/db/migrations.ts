@@ -2856,6 +2856,50 @@ const migrations: Migration[] = [
       ALTER TABLE managed_launch ADD COLUMN last_step TEXT;
     `,
   },
+  {
+    version: 113,
+    // Long-lived agent conversations (`src/tim/db/agent_conversation.ts`).
+    up: `
+      CREATE TABLE agent_identity (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('global', 'project')),
+        project_uuid TEXT REFERENCES project(uuid) ON UPDATE CASCADE ON DELETE CASCADE,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        CHECK ((scope = 'global') = (project_uuid IS NULL))
+      );
+      CREATE UNIQUE INDEX agent_identity_global ON agent_identity(scope) WHERE scope = 'global';
+      CREATE UNIQUE INDEX agent_identity_project ON agent_identity(project_uuid);
+
+      CREATE TABLE agent_conversation (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL REFERENCES agent_identity(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('main', 'task')),
+        title TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT,
+        working_directory TEXT NOT NULL,
+        native_id TEXT,
+        chat_id TEXT,
+        bound_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE UNIQUE INDEX agent_conversation_main ON agent_conversation(agent_id)
+        WHERE kind = 'main';
+      CREATE UNIQUE INDEX agent_conversation_chat ON agent_conversation(chat_id)
+        WHERE chat_id IS NOT NULL;
+
+      CREATE TABLE agent_message (
+        conversation_id TEXT NOT NULL REFERENCES agent_conversation(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        source_ref TEXT,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        PRIMARY KEY (conversation_id, seq)
+      );
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

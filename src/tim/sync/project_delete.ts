@@ -18,7 +18,10 @@ export interface ProjectDeleteSummary {
   inboxItems: number;
   proofRuns: number;
   correctionRuns: number;
-  /** Other per-project records: task runs, proposals, findings, triage and shepherd records, and so on. */
+  /**
+   * Other per-project records: task runs, proposals, findings, triage and shepherd records, agent
+   * conversations, and so on.
+   */
   otherRecords: number;
   /** A delete removes only database records. Files on disk are always kept. */
   filesKept: true;
@@ -58,6 +61,21 @@ function countRows(db: Database, sql: string, ...params: SQLQueryBindings[]): nu
 
 function countProjectRows(db: Database, table: string, projectId: number): number {
   return countRows(db, `SELECT COUNT(*) AS count FROM ${table} WHERE project_id = ?`, projectId);
+}
+
+/** Agent conversations have no `project_id`. They belong to the agent identity of the project. */
+function countAgentConversations(db: Database, projectId: number): number {
+  return countRows(
+    db,
+    `
+      SELECT COUNT(*) AS count
+      FROM agent_conversation
+      JOIN agent_identity ON agent_identity.id = agent_conversation.agent_id
+      JOIN project ON project.uuid = agent_identity.project_uuid
+      WHERE project.id = ?
+    `,
+    projectId
+  );
 }
 
 /** IDs of the `pr_status` rows that the plans of the project link to. */
@@ -135,7 +153,7 @@ export function getProjectDeleteSummary(db: Database, project: Project): Project
     correctionRuns: countProjectRows(db, 'correct_run', project.id),
     otherRecords: OTHER_RECORD_TABLES.reduce(
       (total, table) => total + countProjectRows(db, table, project.id),
-      0
+      countAgentConversations(db, project.id)
     ),
     filesKept: true,
   };
