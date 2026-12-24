@@ -1,6 +1,37 @@
 import { $ } from 'bun';
 
 import type { StackedBranch } from '../shepherd_bot/stack.js';
+import { isGitRebaseInProgress } from './rebase_shared.js';
+
+/** Check that an agent completed the rebase and left no conflicts in the branch. */
+export async function verifyPrCreationRebase(
+  workspacePath: string,
+  target: CleanStackRebaseTarget,
+  usingJj: boolean
+): Promise<boolean> {
+  if (usingJj) {
+    const base = `${target.baseBranch}@origin`;
+    const head = quoteJjSymbol(target.headBranch);
+    const result = await $`jj log -r ${`${base} & ::${head}`} --no-graph -T ${'commit_id'}`
+      .cwd(workspacePath)
+      .quiet()
+      .nothrow();
+    if (result.exitCode !== 0 || !result.stdout.toString().trim()) return false;
+    const conflicts =
+      await $`jj log -r ${`conflicts() & (${base}..${head})`} --no-graph -T ${'commit_id'}`
+        .cwd(workspacePath)
+        .quiet()
+        .nothrow();
+    return conflicts.exitCode === 0 && !conflicts.stdout.toString().trim();
+  }
+  if (await isGitRebaseInProgress(workspacePath)) return false;
+  const result =
+    await $`git merge-base --is-ancestor ${`origin/${target.baseBranch}`} ${`refs/heads/${target.headBranch}`}`
+      .cwd(workspacePath)
+      .quiet()
+      .nothrow();
+  return result.exitCode === 0;
+}
 
 export interface CleanStackRebaseTarget {
   headBranch: string;

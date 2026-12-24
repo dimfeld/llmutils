@@ -44,7 +44,7 @@ import { updateProofResultInPr } from '../proof/pr_body_update.js';
 import { setupWorkspace } from '../workspace/workspace_setup.js';
 import { squashPlanBranch } from '../workspace/squash_plan_branch.js';
 import { commitPrWorkspaceChanges, readPrComparison, type PrComparison } from './pr_comparison.js';
-import { tryCleanStackRebase } from './pr_stack_rebase.js';
+import { tryCleanStackRebase, verifyPrCreationRebase } from './pr_stack_rebase.js';
 import { pushWorkspaceRefToRemote } from './workspace.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { resolveSmallTaskExecutor, type SmallTaskExecutorName } from '../small_task_executor.js';
@@ -668,6 +668,51 @@ async function runPrCreationExecutor(
     }
   }
 
+  const smallTaskExecutor = resolveSmallTaskExecutor(options.config, {
+    executor: parseSmallTaskExecutorOverride(options.executor),
+    model: options.model,
+  });
+  const executorName = smallTaskExecutor.executorName;
+  const sharedExecutorOptions: ExecutorCommonOptions = {
+    baseDir: options.baseDir,
+    model: smallTaskExecutor.model,
+    terminalInput: options.terminalInput ?? false,
+    disableInactivityTimeout: true,
+    timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(
+      options.config,
+      options.baseDir,
+      {
+        planId: plan.id,
+        planUuid: plan.uuid,
+        planFilePath: planPath,
+        branch: plan.branch,
+      },
+      options.repoPath ?? options.baseDir
+    ),
+  };
+  const executorOptions =
+    executorName === CLAUDE_CODE_EXECUTOR_NAME
+      ? {
+          allowedTools: [
+            ...new Set([
+              ...((options.config.executors as Record<string, any>)?.[CLAUDE_CODE_EXECUTOR_NAME]
+                ?.allowedTools ?? []),
+              ...CREATE_PR_ALLOWED_BASH_TOOLS,
+            ]),
+          ],
+        }
+      : {};
+  let executor: ReturnType<typeof buildExecutorAndLog> | undefined;
+  const getExecutor = (): ReturnType<typeof buildExecutorAndLog> => {
+    executor ??= buildExecutorAndLog(
+      executorName,
+      sharedExecutorOptions,
+      options.config,
+      executorOptions
+    );
+    return executor;
+  };
+
   const remoteBase = usingJj ? `${baseBranch}@origin` : baseBranch;
   const headRef = usingJj ? JSON.stringify(branch) : `refs/heads/${branch}`;
   const behind = await isBranchBehindRemoteBase(options.baseDir, baseBranch, headRef);
@@ -695,7 +740,34 @@ async function runPrCreationExecutor(
       usingJj
     );
     if (result.status === 'needs_agent') {
-      throw new Error(`Could not rebase "${branch}" onto "${baseBranch}": ${result.reason}`);
+      log(`Starting an agent to resolve the rebase. ${result.reason}.`);
+      const rebaseCommand = usingJj
+        ? previousBaseCommit
+          ? `jj rebase -r '${previousBaseCommit}..${JSON.stringify(branch)}' -d '${baseBranch}@origin' --skip-emptied`
+          : `jj rebase -b '${branch}' -d '${baseBranch}@origin' --skip-emptied`
+        : previousBaseCommit
+          ? `git rebase --onto 'origin/${baseBranch}' '${previousBaseCommit}'`
+          : `git rebase 'origin/${baseBranch}'`;
+      await getExecutor().execute(
+        `Rebase branch ${JSON.stringify(branch)} onto the fetched base ${JSON.stringify(baseBranch)}. The first attempt was restored: ${result.reason}.\n\nRun ${rebaseCommand}, then resolve all conflicts. Examine both sides and preserve their intent. For Git, continue the rebase until it finishes. For jj, check all commits in the rebased branch for conflicts and resolve them. Run checks appropriate to the changes. Do not push or create a PR; the calling command will do that. If you cannot resolve a conflict safely, stop and report it.`,
+        {
+          planId: plan.id != null ? String(plan.id) : (plan.uuid ?? 'pr-create'),
+          planTitle: plan.title || 'Rebase for PR creation',
+          planFilePath: planPath ?? '',
+          executionMode: 'bare',
+        }
+      );
+      if (
+        !(await verifyPrCreationRebase(
+          options.baseDir,
+          { headBranch: branch, baseBranch },
+          usingJj
+        ))
+      ) {
+        throw new Error(
+          `The rebase of "${branch}" onto "${baseBranch}" did not finish successfully.`
+        );
+      }
     }
   }
 
@@ -734,48 +806,7 @@ async function runPrCreationExecutor(
     boardflowLinks,
   });
 
-  const smallTaskExecutor = resolveSmallTaskExecutor(options.config, {
-    executor: parseSmallTaskExecutorOverride(options.executor),
-    model: options.model,
-  });
-  const executorName = smallTaskExecutor.executorName;
-  const sharedExecutorOptions: ExecutorCommonOptions = {
-    baseDir: options.baseDir,
-    model: smallTaskExecutor.model,
-    terminalInput: options.terminalInput ?? false,
-    disableInactivityTimeout: true,
-    timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(
-      options.config,
-      options.baseDir,
-      {
-        planId: plan.id,
-        planUuid: plan.uuid,
-        planFilePath: planPath,
-        branch: plan.branch,
-      },
-      options.repoPath ?? options.baseDir
-    ),
-  };
-  const executorOptions =
-    executorName === CLAUDE_CODE_EXECUTOR_NAME
-      ? {
-          allowedTools: [
-            ...new Set([
-              ...((options.config.executors as Record<string, any>)?.[CLAUDE_CODE_EXECUTOR_NAME]
-                ?.allowedTools ?? []),
-              ...CREATE_PR_ALLOWED_BASH_TOOLS,
-            ]),
-          ],
-        }
-      : {};
-  const executor = buildExecutorAndLog(
-    executorName,
-    sharedExecutorOptions,
-    options.config,
-    executorOptions
-  );
-
-  await executor.execute(prPrompt, {
+  await getExecutor().execute(prPrompt, {
     planId: plan.id != null ? String(plan.id) : (plan.uuid ?? 'pr-create'),
     planTitle: plan.title || 'Create PR',
     planFilePath: planPath ?? '',

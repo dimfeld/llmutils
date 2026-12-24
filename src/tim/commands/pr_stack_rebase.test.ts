@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { ensureLocalJjBookmark } from '../../common/git.js';
 import { commitPrWorkspaceChanges, readPrComparison } from './pr_comparison.js';
-import { tryCleanStackRebase } from './pr_stack_rebase.js';
+import { tryCleanStackRebase, verifyPrCreationRebase } from './pr_stack_rebase.js';
 
 const target = { headBranch: 'feature-x', baseBranch: 'main' };
 const stacked = [{ headBranch: 'feature-y', baseBranch: 'feature-x' }];
@@ -226,4 +226,25 @@ describe.each([false, true])('PR comparison after a rebase (jj = %s)', (usingJj)
       expect(comparison.changedFiles).toMatch(/^A\s+y\.txt$/);
     }
   );
+});
+
+describe('verifyPrCreationRebase', () => {
+  test('checks the Git branch and rejects an unfinished rebase', async () => {
+    await createStackOnOrigin('x.txt');
+    const workspaceDir = await cloneGitWorkspace();
+    expect(await verifyPrCreationRebase(workspaceDir, target, false)).toBe(false);
+    await $`git rebase origin/main`.cwd(workspaceDir).quiet().nothrow();
+    expect(await verifyPrCreationRebase(workspaceDir, target, false)).toBe(false);
+    await $`git rebase --abort`.cwd(workspaceDir).quiet();
+    await $`git rebase -X ours origin/main`.cwd(workspaceDir).quiet();
+    expect(await verifyPrCreationRebase(workspaceDir, target, false)).toBe(true);
+  });
+
+  test('checks conflicts in the rebased jj branch', async () => {
+    await createStackOnOrigin('x.txt');
+    const workspaceDir = await cloneJjWorkspace();
+    expect(await verifyPrCreationRebase(workspaceDir, target, true)).toBe(false);
+    await $`jj rebase -b feature-x -d main@origin`.cwd(workspaceDir).quiet();
+    expect(await verifyPrCreationRebase(workspaceDir, target, true)).toBe(false);
+  });
 });

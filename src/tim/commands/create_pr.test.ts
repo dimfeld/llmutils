@@ -71,6 +71,7 @@ vi.mock('./pr_comparison.js', () => ({
 
 vi.mock('./pr_stack_rebase.js', () => ({
   tryCleanStackRebase: vi.fn(async () => ({ status: 'pushed', branches: [] })),
+  verifyPrCreationRebase: vi.fn(async () => true),
 }));
 
 vi.mock('../workspace/squash_plan_branch.js', () => ({
@@ -135,7 +136,7 @@ import {
 import { buildExecutorAndLog as mockBuildExecutorAndLogFn } from '../executors/index.js';
 import { isBranchBehindRemoteBase } from '../../common/git.js';
 import { readPrComparison } from './pr_comparison.js';
-import { tryCleanStackRebase } from './pr_stack_rebase.js';
+import { tryCleanStackRebase, verifyPrCreationRebase } from './pr_stack_rebase.js';
 import { squashPlanBranch as mockSquashPlanBranchFn } from '../workspace/squash_plan_branch.js';
 import { pushWorkspaceRefToRemote as mockPushWorkspaceRefToRemoteFn } from './workspace.js';
 import {
@@ -1139,7 +1140,7 @@ describe('create_pr command helpers', () => {
       );
     });
 
-    test('stops before squash and PR creation when the rebase conflicts', async () => {
+    test('uses an agent to resolve a rebase conflict before creating the PR', async () => {
       mockNoExistingPr();
       mockGetUsingJj.mockResolvedValue(true);
       vi.mocked(isBranchBehindRemoteBase).mockResolvedValueOnce(true);
@@ -1147,13 +1148,34 @@ describe('create_pr command helpers', () => {
         status: 'needs_agent',
         reason: 'The rebase has conflicts',
       });
+      const execute = vi.fn(async (..._args: unknown[]) => {});
+      mockBuildExecutorAndLog.mockReturnValueOnce({ execute } as any);
+
+      await autoCreatePrForPlan(plan, null, { baseDir: '/tmp', config: {} });
+
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(execute.mock.calls[0][0]).toContain("jj rebase -b 'feature-600'");
+      expect(verifyPrCreationRebase).toHaveBeenCalledWith(
+        '/tmp',
+        { headBranch: 'feature-600', baseBranch: 'main' },
+        true
+      );
+      expect(mockSquashPlanBranch).toHaveBeenCalled();
+    });
+
+    test('stops PR creation when the agent does not complete the rebase', async () => {
+      mockNoExistingPr();
+      vi.mocked(isBranchBehindRemoteBase).mockResolvedValueOnce(true);
+      vi.mocked(tryCleanStackRebase).mockResolvedValueOnce({
+        status: 'needs_agent',
+        reason: 'conflict',
+      });
+      vi.mocked(verifyPrCreationRebase).mockResolvedValueOnce(false);
 
       await expect(
         autoCreatePrForPlan(plan, null, { baseDir: '/tmp', config: {} })
-      ).rejects.toThrow('The rebase has conflicts');
-
+      ).rejects.toThrow('did not finish successfully');
       expect(mockSquashPlanBranch).not.toHaveBeenCalled();
-      expect(mockBuildExecutorAndLog).not.toHaveBeenCalled();
     });
 
     test('does not push when the squash is skipped', async () => {
