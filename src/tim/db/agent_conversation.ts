@@ -41,6 +41,10 @@ export interface AgentConversationRow {
   bound_at: string | null;
   /** 1 from the delivery of a message until the turn ends. */
   turn_in_progress: 0 | 1;
+  /** The reason of the last failure. Null after the next message that is not a failure. */
+  last_error: string | null;
+  /** An archived conversation is read-only history. */
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -67,6 +71,8 @@ export interface AppendAgentMessageInput {
   source: AgentMessageSource;
   sourceRef?: string;
   content: string;
+  /** The message reports a failure of the conversation. */
+  failure?: boolean;
 }
 
 export function getOrCreateGlobalAgent(db: Database): AgentIdentityRow {
@@ -105,8 +111,8 @@ export function getOrCreateProjectAgent(db: Database, projectUuid: string): Agen
 }
 
 /**
- * The main conversation of an agent. The defaults apply only when the conversation is created, so an
- * existing conversation keeps its provider, model, directory, and title.
+ * The main conversation of an agent that is not archived. The defaults apply only when the
+ * conversation is created, so an existing conversation keeps its provider, model, directory, and title.
  */
 export function getOrCreateMainConversation(
   db: Database,
@@ -116,7 +122,8 @@ export function getOrCreateMainConversation(
   return db
     .transaction((): AgentConversationRow => {
       const select = db.prepare<AgentConversationRow, [string]>(
-        "SELECT * FROM agent_conversation WHERE agent_id = ? AND kind = 'main'"
+        `SELECT * FROM agent_conversation
+         WHERE agent_id = ? AND kind = 'main' AND archived_at IS NULL`
       );
       const existing = select.get(agentId);
       if (existing) return existing;
@@ -156,6 +163,30 @@ export function getAgentConversationByChatId(
   return db
     .prepare<AgentConversationRow, [string]>('SELECT * FROM agent_conversation WHERE chat_id = ?')
     .get(chatId);
+}
+
+/** All conversations of an agent, also the archived ones, newest first. */
+export function listAgentConversations(db: Database, agentId: string): AgentConversationRow[] {
+  return db
+    .prepare<AgentConversationRow, [string]>(
+      `SELECT * FROM agent_conversation WHERE agent_id = ?
+       ORDER BY created_at DESC, rowid DESC`
+    )
+    .all(agentId);
+}
+
+/** Keep the conversation as history. Its agent can then get a new main conversation. */
+export function archiveAgentConversation(
+  db: Database,
+  agentId: string,
+  conversationId: string
+): void {
+  requireOwnConversation(db, agentId, conversationId);
+  db.prepare(
+    `UPDATE agent_conversation
+     SET archived_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
+     WHERE id = ? AND archived_at IS NULL`
+  ).run(conversationId);
 }
 
 /** The conversation, only when it belongs to the agent. */
@@ -263,9 +294,11 @@ export function appendAgentMessage(
            RETURNING *`
         )
         .get(conversationId, message.source, message.sourceRef ?? null, message.content)!;
-      db.prepare(`UPDATE agent_conversation SET updated_at = ${SQL_NOW_ISO_UTC} WHERE id = ?`).run(
-        conversationId
-      );
+      db.prepare(
+        `UPDATE agent_conversation
+         SET updated_at = ${SQL_NOW_ISO_UTC}, last_error = ?
+         WHERE id = ?`
+      ).run(message.failure ? message.content : null, conversationId);
       return row;
     })
     .immediate();
@@ -283,6 +316,22 @@ export function listAgentMessages(
       'SELECT * FROM agent_message WHERE conversation_id = ? ORDER BY seq'
     )
     .all(conversationId);
+}
+
+/** The newest messages of a conversation of the agent, in order. */
+export function listNewestAgentMessages(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  limit: number
+): { messages: AgentMessageRow[]; hasEarlier: boolean } {
+  requireOwnConversation(db, agentId, conversationId);
+  const rows = db
+    .prepare<AgentMessageRow, [string, number]>(
+      'SELECT * FROM agent_message WHERE conversation_id = ? ORDER BY seq DESC LIMIT ?'
+    )
+    .all(conversationId, limit + 1);
+  return { messages: rows.slice(0, limit).reverse(), hasEarlier: rows.length > limit };
 }
 
 /** Whether a response of the agent from the session of a chat is stored. */

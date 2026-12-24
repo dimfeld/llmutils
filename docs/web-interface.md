@@ -127,6 +127,12 @@ env -i PATH="$PATH" HOME="$T" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cac
   bun --no-env-file --bun vite dev --port 8194 --strictPort
 ```
 
+## Overseer Page
+
+`/overseer` is a global route. It has no project, so the root layout uses the all-projects view for it, and it does not change the last-project cookie. The header link is `OverseerLink.svelte`. See [agent conversations](agent-conversations.md#web-page).
+
+`MessageBox.svelte` is the text box with the send button. `MessageInput.svelte` (session input) and `AgentConversation.svelte` use it.
+
 ## Review Guide Viewer Pages
 
 Two routes render stored review guides, both backed by the shared `src/lib/components/ReviewGuideView.svelte` presentational component:

@@ -438,6 +438,7 @@ export class SessionManager {
       'rate-limit:updated',
       'host:updated',
       'managed:updated',
+      'agent-conversation:updated',
     ];
 
     for (const eventType of eventTypes) {

@@ -106,7 +106,7 @@ export class TestSession {
     const output: HeadlessMessage = {
       type: 'output',
       seq: ++this.seq,
-      message: { agentName: 'orchestrator', ...message },
+      message: { agentName: 'orchestrator', ...message } as TunnelMessage,
     };
     this.history.push(output);
     if (this.open) this.send(output);

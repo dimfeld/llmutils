@@ -793,4 +793,191 @@ describe('AgentConversationService', () => {
 
     expect(endRequests(launches[0].agent)).toBe(0);
   });
+
+  const state = (conversation: AgentConversationRow) => service.getStatus(conversation.id).state;
+
+  /** Records the conversation ID of each update event. */
+  function watchUpdates(): string[] {
+    const updates: string[] = [];
+    manager.subscribe('agent-conversation:updated', ({ conversationId }) =>
+      updates.push(conversationId)
+    );
+    return updates;
+  }
+
+  /** A failed conversation whose resume did not work. It has one child session. */
+  async function failedResume(): Promise<{
+    conversation: AgentConversationRow;
+    oldChatId: string;
+  }> {
+    const conversation = await startedOverseer();
+    const oldChatId = launches[0].chatId;
+    insertLaunchedChat(db, { chatId: 'child-chat', parentChatId: oldChatId, hostId: null });
+    launches[0].agent.disconnect();
+    changeDeps({ spawn: async () => ({ success: false, error: 'no rollout' }) });
+    await expect(service.sendMessage(conversation.id, 'resume')).rejects.toThrow('no rollout');
+    return { conversation, oldChatId };
+  }
+
+  test('reports the states of a conversation with its live connection', async () => {
+    const conversation = service.getOrCreateOverseer();
+    expect(service.getStatus(conversation.id)).toEqual({ state: 'asleep', connectionId: null });
+
+    await service.sendMessage(conversation.id, 'question');
+    const { agent } = launches[0];
+    expect(service.getStatus(conversation.id)).toEqual({
+      state: 'working',
+      connectionId: agent.connectionId,
+    });
+    agent.prompt('request-1', 'Allow?');
+    expect(state(conversation)).toBe('waiting');
+    agent.answerPrompt('request-1');
+    agent.endTurn('answer');
+    expect(state(conversation)).toBe('idle');
+
+    await service.sendMessage(conversation.id, 'break');
+    agent.endTurn(undefined, false);
+    expect(state(conversation)).toBe('failed');
+    await service.sendMessage(conversation.id, 'try again');
+    expect(state(conversation)).toBe('working');
+    agent.endTurn('better');
+
+    agent.disconnect();
+    expect(service.getStatus(conversation.id)).toEqual({ state: 'asleep', connectionId: null });
+  });
+
+  test('reports starting from the send until the agent starts', async () => {
+    const spawned = Promise.withResolvers<{ success: true }>();
+    changeDeps({ spawn: () => spawned.promise });
+    const conversation = service.getOrCreateOverseer();
+
+    const sent = service.sendMessage(conversation.id, 'question');
+    expect(state(conversation)).toBe('starting');
+    spawned.resolve({ success: true });
+    await sent;
+
+    // The process did not connect yet.
+    expect(state(conversation)).toBe('starting');
+  });
+
+  test('does not report a bound conversation as failed before the local discovery', async () => {
+    const conversation = await startedOverseer();
+    service.stop();
+    launches[0].agent.loseServer();
+    startServer({}, { discovered: false });
+
+    expect(state(conversation)).toBe('starting');
+
+    service.localDiscoveryComplete();
+    await waitUntil(() => state(conversation) === 'asleep');
+  });
+
+  test('emits an update for a new message and for a new state, not for each output', async () => {
+    const updates = watchUpdates();
+    const conversation = await startedOverseer();
+    await service.sendMessage(conversation.id, 'work');
+    const { agent } = launches[0];
+    expect(updates.length).toBeGreaterThan(0);
+    updates.length = 0;
+
+    agent.structured({ type: 'llm_tool_use', toolName: 'shell' });
+    agent.structured({ type: 'llm_tool_use', toolName: 'shell' });
+    expect(updates).toEqual([]);
+
+    agent.prompt('request-1', 'Allow?');
+    expect(updates).toEqual([conversation.id]);
+    agent.answerPrompt('request-1');
+    updates.length = 0;
+    agent.respond('progress');
+    expect(updates).toEqual([conversation.id]);
+    updates.length = 0;
+    agent.endTurn();
+    expect(updates).toEqual([conversation.id]);
+  });
+
+  test('starts a new conversation after a failed resume, and keeps the history', async () => {
+    const { conversation, oldChatId } = await failedResume();
+    expect(service.getStatus(conversation.id)).toEqual({ state: 'failed', connectionId: null });
+    const history = messages(conversation);
+    const updates = watchUpdates();
+
+    const next = await service.startNewConversation(conversation.id);
+
+    expect(updates).toContain(next.id);
+    expect(next.id).not.toBe(conversation.id);
+    expect(next).toMatchObject({ native_id: null, chat_id: null, last_error: null });
+    expect(service.getOrCreateOverseer().id).toBe(next.id);
+    expect(current(conversation).archived_at).not.toBeNull();
+    expect(messages(conversation)).toEqual(history);
+    expect(messages(next)).toEqual([]);
+    expect(state(next)).toBe('asleep');
+    // A second request for the same conversation makes no third one.
+    expect((await service.startNewConversation(conversation.id)).id).toBe(next.id);
+    await expect(service.sendMessage(conversation.id, 'old')).rejects.toThrow('archived');
+    expect(messages(conversation)).toEqual(history);
+
+    changeDeps({});
+    await service.sendMessage(next.id, 'fresh start');
+
+    expect(launches).toHaveLength(2);
+    expect(launches[1].resumeThread).toBeUndefined();
+    expect(getLaunchedChat(db, 'child-chat')?.parent_chat_id).toBe(launches[1].chatId);
+    expect(current(next).chat_id).not.toBe(oldChatId);
+  });
+
+  test('gives the children back when the new conversation does not start', async () => {
+    const { conversation, oldChatId } = await failedResume();
+    const next = await service.startNewConversation(conversation.id);
+
+    await expect(service.sendMessage(next.id, 'fails too')).rejects.toThrow('no rollout');
+
+    expect(getLaunchedChat(db, 'child-chat')?.parent_chat_id).toBe(oldChatId);
+    expect(current(next)).toMatchObject({ chat_id: null, native_id: null });
+    expect(state(next)).toBe('failed');
+
+    // The children are still found through the conversation before.
+    const third = await service.startNewConversation(next.id);
+    changeDeps({});
+    await service.sendMessage(third.id, 'works');
+    expect(getLaunchedChat(db, 'child-chat')?.parent_chat_id).toBe(launches[1].chatId);
+  });
+
+  test('ends a live process before it starts a new conversation', async () => {
+    const conversation = await startedOverseer();
+    await service.sendMessage(conversation.id, 'break');
+    const { agent } = launches[0];
+    agent.endTurn(undefined, false);
+
+    const next = await service.startNewConversation(conversation.id);
+
+    expect(endRequests(agent)).toBe(1);
+    expect(next.id).not.toBe(conversation.id);
+    expect(events(conversation)).toEqual([['event', 'The turn ended without success.']]);
+  });
+
+  test('can leave a process that does not end', async () => {
+    onEndRequest = 'ignore';
+    changeDeps({ idleTimeoutMs: 60, stopTimeoutMs: 40 });
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+    await waitUntil(() => state(conversation) === 'failed');
+
+    const next = await service.startNewConversation(conversation.id);
+    await service.sendMessage(next.id, 'hello');
+
+    expect(agent.receivedTypes()).not.toContain('user_input');
+    expect(launches).toHaveLength(2);
+    expect(launches[1].resumeThread).toBeUndefined();
+  });
+
+  test('refuses a new conversation without a failure', async () => {
+    const conversation = await startedOverseer();
+
+    await expect(service.startNewConversation(conversation.id)).rejects.toThrow(
+      'only after a failure'
+    );
+
+    expect(current(conversation).archived_at).toBeNull();
+    expect(endRequests(launches[0].agent)).toBe(0);
+  });
 });

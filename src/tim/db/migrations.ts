@@ -2907,6 +2907,18 @@ const migrations: Migration[] = [
       ALTER TABLE agent_conversation ADD COLUMN turn_in_progress INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 115,
+    // The failure of an agent conversation, and archived conversations. An agent has one main
+    // conversation that is not archived.
+    up: `
+      ALTER TABLE agent_conversation ADD COLUMN last_error TEXT;
+      ALTER TABLE agent_conversation ADD COLUMN archived_at TEXT;
+      DROP INDEX agent_conversation_main;
+      CREATE UNIQUE INDEX agent_conversation_main ON agent_conversation(agent_id)
+        WHERE kind = 'main' AND archived_at IS NULL;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

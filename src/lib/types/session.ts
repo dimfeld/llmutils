@@ -360,6 +360,7 @@ export interface SessionClientEventMap {
   'rate-limit:updated': RateLimitUpdatedEvent;
   'host:updated': HostUpdatedEvent;
   'managed:updated': Record<string, never>;
+  'agent-conversation:updated': { conversationId: string };
 }
 
 export type SessionClientEventName = keyof SessionClientEventMap;

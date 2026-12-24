@@ -28,6 +28,7 @@
   import InboxIndicator from '#lib/components/InboxIndicator.svelte';
   import { getBoardflowInboxDot } from '#lib/remote/boardflow_inbox.remote.js';
   import RateLimitIndicator from '#lib/components/RateLimitIndicator.svelte';
+  import OverseerLink from '#lib/components/OverseerLink.svelte';
   import NewChatButton from '#lib/components/NewChatButton.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
   import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -48,9 +49,11 @@
   const removeEventListener = registerDismissedSessionCleanup(sessionManager, uiState);
 
   // Use the route param as source of truth; fall back to cookie-based lastProjectId. The New
-  // Project page belongs to no project, so it uses the all-projects view.
+  // Project and Overseer pages belong to no project, so they use the all-projects view.
   let projectId = $derived(
-    page.route.id === '/projects/new' ? 'all' : (page.params.projectId ?? data.lastProjectId)
+    page.route.id === '/projects/new' || page.route.id === '/overseer'
+      ? 'all'
+      : (page.params.projectId ?? data.lastProjectId)
   );
 
   // The kind of the current project decides its tabs. The all-projects view has none.
@@ -263,6 +266,7 @@
         <TabNav {projectId} {projectKind} {showSessionsAttentionDot} {showInboxDot} />
       </div>
       <div class="ml-auto flex shrink-0 items-center gap-1">
+        <OverseerLink />
         <NewChatButton {projectId} />
         <Tooltip.Root>
           <Tooltip.Trigger>
