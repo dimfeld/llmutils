@@ -39,6 +39,8 @@ export interface AgentConversationRow {
   /** The `projectChatId` of the current tim session. */
   chat_id: string | null;
   bound_at: string | null;
+  /** 1 from the delivery of a message until the turn ends. */
+  turn_in_progress: 0 | 1;
   created_at: string;
   updated_at: string;
 }
@@ -217,6 +219,28 @@ export function setAgentConversationChat(
   }).immediate();
 }
 
+export function setAgentConversationTurnInProgress(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  inProgress: boolean
+): void {
+  requireOwnConversation(db, agentId, conversationId);
+  db.prepare('UPDATE agent_conversation SET turn_in_progress = ? WHERE id = ?').run(
+    inProgress ? 1 : 0,
+    conversationId
+  );
+}
+
+/** The conversations that are bound to a tim session. */
+export function listBoundAgentConversations(db: Database): AgentConversationRow[] {
+  return db
+    .prepare<AgentConversationRow, []>(
+      'SELECT * FROM agent_conversation WHERE chat_id IS NOT NULL ORDER BY created_at, id'
+    )
+    .all();
+}
+
 export function appendAgentMessage(
   db: Database,
   agentId: string,
@@ -259,4 +283,65 @@ export function listAgentMessages(
       'SELECT * FROM agent_message WHERE conversation_id = ? ORDER BY seq'
     )
     .all(conversationId);
+}
+
+/** Whether a response of the agent from the session of a chat is stored. */
+export function hasRecordedAgentOutput(
+  db: Database,
+  conversationId: string,
+  chatId: string
+): boolean {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM agent_message
+       WHERE conversation_id = ? AND source = 'agent' AND source_ref LIKE ? || ':%' LIMIT 1`
+    )
+    .get(conversationId, chatId);
+}
+
+/**
+ * A message from the output of a session has the source reference `<chatId>:<seq>`, where `seq` is
+ * the output sequence number. Returns the highest stored `seq` of the chat, or 0.
+ */
+export function getLastRecordedSessionSeq(
+  db: Database,
+  conversationId: string,
+  chatId: string
+): number {
+  const prefix = `${chatId}:`;
+  return db
+    .prepare<{ seq: number }, [string, string]>(
+      `SELECT COALESCE(MAX(CAST(substr(source_ref, length(?2) + 1) AS INTEGER)), 0) AS seq
+       FROM agent_message
+       WHERE conversation_id = ?1 AND substr(source_ref, 1, length(?2)) = ?2`
+    )
+    .get(conversationId, prefix)!.seq;
+}
+
+/** The messages with this source reference, oldest first. */
+export function listAgentMessagesBySourceRef(
+  db: Database,
+  conversationId: string,
+  sourceRef: string
+): AgentMessageRow[] {
+  return db
+    .prepare<AgentMessageRow, [string, string]>(
+      'SELECT * FROM agent_message WHERE conversation_id = ? AND source_ref = ? ORDER BY seq'
+    )
+    .all(conversationId, sourceRef);
+}
+
+export function setAgentMessageSourceRef(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  seq: number,
+  sourceRef: string | null
+): void {
+  requireOwnConversation(db, agentId, conversationId);
+  db.prepare('UPDATE agent_message SET source_ref = ? WHERE conversation_id = ? AND seq = ?').run(
+    sourceRef,
+    conversationId,
+    seq
+  );
 }

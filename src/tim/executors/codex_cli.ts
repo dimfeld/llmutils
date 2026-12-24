@@ -82,6 +82,7 @@ export class CodexCliExecutor implements Executor {
           showImageTool: this.sharedOptions.showImageTool,
           sessionManagementTools: this.sharedOptions.sessionManagementTools,
           readOnly: planInfo.readOnly,
+          persistentThread: this.sharedOptions.persistentThread,
           reasoningLevel:
             planInfo.executionMode === 'planning'
               ? (parsedModel.reasoningLevel ??

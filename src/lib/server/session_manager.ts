@@ -126,6 +126,8 @@ export interface DisplayMessage {
   origin?: OutputOrigin;
   /** Agent or orchestrator that produced this message. */
   agentName?: string;
+  /** A structured message of a child process, such as a subagent. */
+  fromTunnel?: boolean;
   triggersNotification?: boolean;
 }
 
@@ -427,6 +429,7 @@ export function formatTunnelMessage(
           },
           rawType: structured.type,
           agentName: message.agentName,
+          ...(structured.transportSource === 'tunnel' ? { fromTunnel: true } : {}),
           triggersNotification,
         };
       } catch {

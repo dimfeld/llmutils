@@ -41,6 +41,7 @@ import {
   getBoardflowKbRunner,
   getScheduledTaskRunner,
   getSessionToolService,
+  getAgentConversationService,
   getChildSessionNotices,
   getManagedLaunchService,
   setManagedLaunchService,
@@ -68,6 +69,7 @@ import {
   setBoardflowKbRunner,
   setScheduledTaskRunner,
   setSessionToolService,
+  setAgentConversationService,
   setChildSessionNotices,
   setRunnerHub,
   setSessionInitPromise,
@@ -80,6 +82,7 @@ import {
 import { shouldStartSlackNotifier, startSlackNotifier } from '#lib/server/slack_notifier.js';
 import { SessionDiscoveryClient } from '#lib/server/session_discovery.js';
 import { SessionManager } from '#lib/server/session_manager.js';
+import { AgentConversationService } from '#lib/server/agent_conversations.js';
 import { ChildSessionNotices } from '#lib/server/child_session_notices.js';
 import { SessionToolService } from '#lib/server/session_tools.js';
 import { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
@@ -151,6 +154,7 @@ function registerCurrentShutdownHandlers(): void {
     getWebhookPoller()?.stop();
     // Before discovery, which disconnects each session when it stops. The sessions still run.
     getChildSessionNotices()?.stop();
+    getAgentConversationService()?.stop();
     getSessionToolService()?.stop();
     getManagedLaunchService()?.stop();
     getSessionDiscoveryClient()?.stop();
@@ -409,6 +413,19 @@ function ensureChildSessionNotices(db: Database): boolean {
   return true;
 }
 
+/** Needs the session manager and the runner hub. It starts no agent process. */
+function ensureAgentConversationService(db: Database): boolean {
+  if (getAgentConversationService()) return false;
+  const service = new AgentConversationService({
+    db,
+    hub: getRunnerHub(),
+    manager: getSessionManager(),
+  });
+  service.start();
+  setAgentConversationService(service);
+  return true;
+}
+
 /**
  * Needs the session manager and the runner hub. A config that cannot run managed launches does not
  * stop the server.
@@ -464,6 +481,9 @@ export const init: ServerInit = async () => {
     await ensureRunnerHub(db, config);
     ensureSessionToolService(db, config);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
+    if (ensureAgentConversationService(db)) {
+      getAgentConversationService()?.localDiscoveryComplete();
+    }
     await ensureManagedLaunchService(db, config);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
@@ -521,6 +541,9 @@ export const init: ServerInit = async () => {
     await ensureRunnerHub(db, config);
     ensureSessionToolService(db, config);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
+    if (ensureAgentConversationService(db)) {
+      getAgentConversationService()?.localDiscoveryComplete();
+    }
     await ensureManagedLaunchService(db, config);
     if (!existingSlackNotifier && shouldStartSlackNotifier(config)) {
       const slackNotifier = startSlackNotifier(db, config);
@@ -558,6 +581,7 @@ export const init: ServerInit = async () => {
     runnerHub: false,
     sessionToolService: false,
     childSessionNotices: false,
+    agentConversationService: false,
     managedLaunchService: false,
   };
 
@@ -656,11 +680,13 @@ export const init: ServerInit = async () => {
 
     // Before discovery, so that they see each session that connects.
     createdResources.childSessionNotices = ensureChildSessionNotices(db);
+    createdResources.agentConversationService = ensureAgentConversationService(db);
     createdResources.sessionToolService = ensureSessionToolService(db, config);
     createdResources.managedLaunchService = await ensureManagedLaunchService(db, config);
 
     await discoveryClient.start();
     getChildSessionNotices()?.localDiscoveryComplete();
+    getAgentConversationService()?.localDiscoveryComplete();
 
     registerCurrentShutdownHandlers();
 
@@ -670,6 +696,10 @@ export const init: ServerInit = async () => {
     if (createdResources.childSessionNotices) {
       getChildSessionNotices()?.stop();
       setChildSessionNotices(null);
+    }
+    if (createdResources.agentConversationService) {
+      getAgentConversationService()?.stop();
+      setAgentConversationService(null);
     }
     if (createdResources.sessionToolService) {
       getSessionToolService()?.stop();

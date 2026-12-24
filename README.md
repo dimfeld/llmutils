@@ -772,6 +772,10 @@ The server also needs a [GitHub App](docs/runner.md#github-access) for the repos
 
 **Recovery.** **Settings → Hosts** shows the machines, the queue, and recent failures. It has **Retry delivery** and **Retry cleanup** where they are safe. See [delivery](docs/runner.md#delivery), [status, cancel, and retry](docs/runner.md#status-cancel-and-retry), and [a machine that needs attention](docs/runner.md#a-machine-that-needs-attention).
 
+### Overseer agent (server only)
+
+The web server can run a long-lived Codex conversation, the overseer, which works outside any project and manages sessions. It starts when it gets a message, stops after 30 idle minutes, and resumes the same Codex thread later, also after a server restart. The web interface has no controls for it yet. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
+
 ## Session windows
 
 Select **Chat** on a plan, **Chat with plan** on a plan review guide, or **Chat with PR** on a PR or its review guide, to open a chat in a floating window. The window title includes the plan number or PR number, so minimized chats are easy to identify. Select **Open in window** in any session to display it above the current page. When the focus is in a floating window, press `Ctrl+W` (`Cmd+W` on macOS) to close it or `Ctrl+M` (`Cmd+M`) to minimize it. Closing the window does not end the session. In a normal browser tab, the browser keeps `Ctrl+W` and closes the tab, so `Ctrl+W` works only in the installed app.
@@ -1912,4 +1916,5 @@ Claude Code ignores `permissions.allow` entries in a project's `.claude/settings
 - [`docs/proof-generation.md`](docs/proof-generation.md) - proof scenarios and results, the fix loop, currency, manual checks, and PR artifact uploads
 - [`docs/agent-messaging.md`](docs/agent-messaging.md) - central reference for collaborative orchestration: flag, tool sets, agent types, naming, capacity, delivery, lifecycle, workspace coordination, TDD ordering, advisory vs formal review, and the mailbox transport
 - [`docs/agent-manager.md`](docs/agent-manager.md) - the orchestrator-owned agent manager: naming, capacity, start, list, send, and the finish/stop/terminal lifecycle
+- [`docs/agent-conversations.md`](docs/agent-conversations.md) - conversations that the server owns: start on demand, thread resume, idle stop, and the message record
 - [`docs/claude-mcp-bridge.md`](docs/claude-mcp-bridge.md) - the internal `tim` MCP server for Claude: permission approval, role-scoped agent tools, and prompt serialization

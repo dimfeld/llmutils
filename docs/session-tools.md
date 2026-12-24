@@ -52,6 +52,8 @@ A child session never gets an access level from `StartTimSession`. An existing s
 
 Call `launchChat()` with `origin: { sessionAccess: 'children' }` or `'all'`, or call the remote function `startChatOnHost` with `sessionAccess`. `launchChat()` writes the row and installs the tools. No control in the web interface sends `sessionAccess`. Only the session tools set `origin.parentChatId`.
 
+The server also gives a `children` row to each process of an [agent conversation](agent-conversations.md). When a new process replaces an old one, the child sessions move to its chat ID.
+
 ## States
 
 | State          | Meaning                                                            | Accepts a message |

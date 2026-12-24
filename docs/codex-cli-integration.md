@@ -138,6 +138,18 @@ When `ExecutorCommonOptions.noninteractive` is `true`, bare and planning runs de
 each approval request that is not allowed automatically, and log the request. Without
 this, the prompt would wait forever.
 
+### Persistent threads
+
+`CodexStepOptions.persistentThread` (set from `ExecutorCommonOptions.persistentThread`, only in bare mode) keeps a thread that a later process can resume. `tim chat --agent-conversation <role>` sets it for the [agent conversations](agent-conversations.md) of the server, and `--resume-thread <id>` gives the thread. Both options need a directory chat with `--project-chat-id` and the Codex executor. Ordinary chats do not change.
+
+- The runner sends `thread/resume` when `resumeThreadId` is set, and `thread/start` without it. Both get the developer instructions.
+- Both send the sandbox `workspace-write` and the approval policy `on-request`, also when `ALLOW_ALL_TOOLS` is set. A resume without them keeps the old sandbox. The approval handler also ignores `ALLOW_ALL_TOOLS`.
+- The working directory is the given directory, not the root of a Git repository around it.
+- A resume has no `dynamicTools`: Codex restores the tools of `thread/start`. The connection still uses the experimental API, and the runner answers `item/tool/call`.
+- A failed start or resume ends the process with an error that names the thread and the cause. There is no retry without tools, and a failed resume starts no new thread. A resume also fails when Codex returns a different thread ID.
+- The runner reports `agent_session_start` with the thread ID after a start and after a resume, because a resume has no `thread/started` notification.
+- A thread without a turn cannot be resumed (`no rollout found`). Codex compacts a long thread by itself.
+
 ### Runner-owned `EndTimSession` tool
 
 `CodexStepOptions.endSessionTool` (set from `ExecutorCommonOptions.endSessionTool`

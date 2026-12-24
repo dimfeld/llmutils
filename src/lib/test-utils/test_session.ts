@@ -5,6 +5,7 @@ import type {
   HeadlessSessionInfo,
 } from '../../logging/headless_protocol.js';
 import type { StructuredMessage } from '../../logging/structured_messages.js';
+import type { TunnelMessage } from '../../logging/tunnel_protocol.js';
 
 import { waitUntil } from './runner_connection.js';
 
@@ -21,6 +22,8 @@ export interface TestSessionOptions {
   /** The remote host. Without it, the session runs on the server machine. */
   host?: SessionHost;
   repositoryId?: string;
+  /** Called for each message that the server sends. */
+  onReceive?: (message: HeadlessServerMessage, session: TestSession) => void;
 }
 
 /**
@@ -77,13 +80,33 @@ export class TestSession {
   }
 
   structured(message: StructuredInput): void {
+    this.output({
+      type: 'structured',
+      message: { ...message, timestamp: new Date().toISOString() } as StructuredMessage,
+    });
+  }
+
+  /** Output of a subagent, which a child process relays or the session names. */
+  nestedResponse(text: string, from: { agentName: string } | 'child process'): void {
+    const timestamp = new Date().toISOString();
+    this.output({
+      type: 'structured',
+      message: {
+        type: 'llm_response',
+        text,
+        timestamp,
+        ...(from === 'child process' ? { transportSource: 'tunnel' as const } : {}),
+      },
+      ...(from === 'child process' ? {} : from),
+    });
+  }
+
+  private output(message: TunnelMessage): void {
+    // A real root session names its own output like this.
     const output: HeadlessMessage = {
       type: 'output',
       seq: ++this.seq,
-      message: {
-        type: 'structured',
-        message: { ...message, timestamp: new Date().toISOString() } as StructuredMessage,
-      },
+      message: { agentName: 'orchestrator', ...message },
     };
     this.history.push(output);
     if (this.open) this.send(output);
@@ -92,6 +115,11 @@ export class TestSession {
   startAgent(): void {
     this.structured({ type: 'user_terminal_input', content: 'initial prompt' });
     this.structured({ type: 'agent_session_start', executor: 'claude' });
+  }
+
+  /** An error that the process logs. */
+  fail(text: string): void {
+    this.output({ type: 'error', args: [text] });
   }
 
   respond(text: string): void {
@@ -170,5 +198,6 @@ export class TestSession {
         ...(message.sourceName ? { sourceName: message.sourceName } : {}),
       });
     }
+    this.options.onReceive?.(message, this);
   }
 }

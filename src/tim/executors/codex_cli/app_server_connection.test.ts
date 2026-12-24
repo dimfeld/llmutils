@@ -264,6 +264,27 @@ function handleMessage(send, line) {
         return;
       }
 
+      if (message.method === 'thread/resume') {
+        const { threadId } = message.params;
+        if (threadId === 'missing-thread') {
+          send({
+            jsonrpc: '2.0',
+            id: message.id,
+            error: { code: -32600, message: 'no rollout found for thread id ' + threadId },
+          });
+          return;
+        }
+        const returnedId = threadId === 'swapped-thread' ? 'other-thread' : threadId;
+        // A notification of the resumed thread can arrive before the response.
+        send({
+          jsonrpc: '2.0',
+          method: 'item/completed',
+          params: { threadId, item: { type: 'contextCompaction', id: 'compaction-1' } },
+        });
+        send({ jsonrpc: '2.0', id: message.id, result: { thread: { id: returnedId } } });
+        return;
+      }
+
       if (message.method === 'turn/start') {
         const response =
           mode === 'v2-result-shapes'
@@ -472,6 +493,70 @@ describe('CodexAppServerConnection', () => {
     });
 
     await connection.close();
+  });
+
+  describe('threadResume', () => {
+    async function connect(notifications: unknown[] = []): Promise<CodexAppServerConnection> {
+      return await CodexAppServerConnection.create({
+        cwd: mockServer.rootDir,
+        env: buildSpawnEnv({
+          PATH: `${mockServer.rootDir}:${process.env.PATH ?? ''}`,
+          MOCK_REQUEST_LOG: mockServer.requestLogPath,
+          MOCK_CLIENT_RESPONSE_LOG: mockServer.clientResponseLogPath,
+        }),
+        onNotification: (method, params) => notifications.push({ method, params }),
+      });
+    }
+
+    test('resumes the thread and receives its notifications, such as a compaction', async () => {
+      const notifications: unknown[] = [];
+      const connection = await connect(notifications);
+      const params = {
+        threadId: 'saved-thread',
+        cwd: '/dir',
+        sandbox: 'workspace-write' as const,
+        approvalPolicy: 'on-request',
+        developerInstructions: 'instructions',
+        excludeTurns: true,
+      };
+
+      const result = await connection.threadResume(params);
+      await waitForCondition(async () => notifications.length === 1, 2000, 'the compaction');
+
+      expect(result.threadId).toBe('saved-thread');
+      expect(notifications).toEqual([
+        {
+          method: 'item/completed',
+          params: {
+            threadId: 'saved-thread',
+            item: { type: 'contextCompaction', id: 'compaction-1' },
+          },
+        },
+      ]);
+      const requests = await readJsonLines(mockServer.requestLogPath);
+      expect(requests.filter((request) => request.method === 'thread/resume')).toEqual([
+        expect.objectContaining({ params }),
+      ]);
+      await connection.close();
+    });
+
+    test('rejects a missing thread with the cause from Codex', async () => {
+      const connection = await connect();
+
+      await expect(connection.threadResume({ threadId: 'missing-thread' })).rejects.toThrow(
+        'no rollout found for thread id missing-thread'
+      );
+      await connection.close();
+    });
+
+    test('rejects a different thread', async () => {
+      const connection = await connect();
+
+      await expect(connection.threadResume({ threadId: 'swapped-thread' })).rejects.toThrow(
+        'thread/resume returned thread other-thread instead of swapped-thread'
+      );
+      await connection.close();
+    });
   });
 
   test('opts into experimental dynamic tools only when requested', async () => {

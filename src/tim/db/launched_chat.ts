@@ -115,6 +115,14 @@ export function listRunningLaunchedChats(db: Database): LaunchedChatRow[] {
     .map(toRow);
 }
 
+/** Give the child chats of one chat to a different chat, which then controls them. */
+export function moveChildLaunchedChats(db: Database, fromChatId: string, toChatId: string): void {
+  db.prepare('UPDATE launched_chat SET parent_chat_id = ? WHERE parent_chat_id = ?').run(
+    toChatId,
+    fromChatId
+  );
+}
+
 export function deleteLaunchedChat(db: Database, chatId: string): void {
   db.prepare('DELETE FROM launched_chat WHERE chat_id = ?').run(chatId);
 }

@@ -1,0 +1,796 @@
+import { Database } from 'bun:sqlite';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import {
+  getAgentConversation,
+  getOrCreateMainConversation,
+  getOrCreateGlobalAgent,
+  listAgentMessages,
+  type AgentConversationRow,
+} from '$tim/db/agent_conversation.js';
+import { getLaunchedChat, insertLaunchedChat } from '$tim/db/launched_chat.js';
+import {
+  cancelManagedLaunch,
+  enqueueManagedLaunch,
+  getManagedLaunch,
+} from '$tim/db/managed_machine.js';
+import { runMigrations } from '$tim/db/migrations.js';
+import { getOrCreateProject } from '$tim/db/project.js';
+import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
+import type { SpawnDetachedTimProcessOptions } from '$tim/launch/spawn_process.js';
+import { removeSessionInfoFile, writeSessionInfoFile } from '$tim/session_server/runtime_dir.js';
+
+import { waitUntil } from '../test-utils/runner_connection.js';
+import { TestSession, type TestSessionOptions } from '../test-utils/test_session.js';
+import {
+  AgentConversationService,
+  type AgentConversationServiceDeps,
+} from './agent_conversations.js';
+import { SessionManager } from './session_manager.js';
+import {
+  estimateDisplayMessageBytes,
+  getInactiveSessionRetentionPolicy,
+} from './session_retention.js';
+
+/** An agent process that the injected spawn "starts": it connects and begins its first turn. */
+interface Launch {
+  options: SpawnDetachedTimProcessOptions;
+  chatId: string;
+  prompt: string;
+  resumeThread: string | undefined;
+  agent: TestSession;
+}
+
+describe('AgentConversationService', () => {
+  let tempDir: string;
+  let db: Database;
+  let manager: SessionManager;
+  let service: AgentConversationService;
+  let launches: Launch[];
+  /** What a process does when the server asks it to end. */
+  let onEndRequest: 'exit' | 'ignore';
+  let connectionCount: number;
+  const managers: SessionManager[] = [];
+  const services: AgentConversationService[] = [];
+  const processes: Array<ReturnType<typeof Bun.spawn>> = [];
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-conversations-test-'));
+    process.env.XDG_CACHE_HOME = path.join(tempDir, 'cache');
+    process.env.XDG_DATA_HOME = path.join(tempDir, 'data');
+    db = new Database(':memory:');
+    db.run('PRAGMA foreign_keys = ON');
+    runMigrations(db);
+    launches = [];
+    onEndRequest = 'exit';
+    connectionCount = 0;
+    startServer();
+  });
+
+  afterEach(async () => {
+    for (const each of services.splice(0)) each.stop();
+    for (const each of managers.splice(0)) each.stop();
+    for (const proc of processes.splice(0)) {
+      proc.kill();
+      await proc.exited;
+      removeSessionInfoFile(proc.pid);
+    }
+    db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    process.env.XDG_CACHE_HOME = originalEnv.XDG_CACHE_HOME;
+    process.env.XDG_DATA_HOME = originalEnv.XDG_DATA_HOME;
+    if (originalEnv.XDG_CACHE_HOME === undefined) delete process.env.XDG_CACHE_HOME;
+    if (originalEnv.XDG_DATA_HOME === undefined) delete process.env.XDG_DATA_HOME;
+  });
+
+  function agentSession(chatId: string, options: TestSessionOptions = {}): TestSession {
+    return new TestSession(manager, `connection-${++connectionCount}`, {
+      chatId,
+      onReceive: (message, session) => {
+        if (message.type === 'end_session' && onEndRequest === 'exit') session.disconnect();
+      },
+      ...options,
+    });
+  }
+
+  function argument(args: string[], name: string): string | undefined {
+    const index = args.indexOf(name);
+    return index === -1 ? undefined : args[index + 1];
+  }
+
+  async function spawnAgent(options: SpawnDetachedTimProcessOptions) {
+    const chatId = argument(options.args, '--project-chat-id')!;
+    const resumeThread = argument(options.args, '--resume-thread');
+    const prompt = options.args.at(-1)!;
+    const agent = agentSession(chatId);
+    agent.structured({ type: 'user_terminal_input', content: prompt });
+    agent.structured({
+      type: 'agent_session_start',
+      executor: 'codex',
+      threadId: resumeThread ?? `thread-${launches.length + 1}`,
+    });
+    launches.push({ options, chatId, prompt, resumeThread, agent });
+    return { success: true as const };
+  }
+
+  /** A new server: a new session manager and a new service. */
+  function startServer(
+    deps: Partial<AgentConversationServiceDeps> = {},
+    options: { discovered?: boolean } = {}
+  ): void {
+    manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
+    managers.push(manager);
+    service = new AgentConversationService({
+      db,
+      manager,
+      hub: null,
+      spawn: spawnAgent,
+      pollMs: 5,
+      recheckMs: 20,
+      readyTimeoutMs: 500,
+      stopTimeoutMs: 200,
+      ...deps,
+    });
+    services.push(service);
+    service.start();
+    if (options.discovered !== false) service.localDiscoveryComplete();
+  }
+
+  function restartServer(
+    deps: Partial<AgentConversationServiceDeps> = {},
+    options: { discovered?: boolean } = {}
+  ): void {
+    service.stop();
+    for (const launch of launches) launch.agent.loseServer();
+    startServer(deps, options);
+  }
+
+  function changeDeps(deps: Partial<AgentConversationServiceDeps>): void {
+    service.stop();
+    startServer(deps);
+  }
+
+  /** A process that runs, with the session info file that a chat writes. */
+  function liveProcess(chatId: string): () => Promise<void> {
+    const proc = Bun.spawn(['sleep', '60']);
+    processes.push(proc);
+    writeSessionInfoFile({
+      sessionId: `session-${proc.pid}`,
+      pid: proc.pid,
+      port: 1,
+      command: 'chat',
+      projectChatId: chatId,
+      startedAt: new Date().toISOString(),
+    });
+    return async () => {
+      proc.kill();
+      await proc.exited;
+    };
+  }
+
+  const current = (conversation: AgentConversationRow) =>
+    getAgentConversation(db, conversation.id)!;
+  const messages = (conversation: AgentConversationRow) =>
+    listAgentMessages(db, conversation.agent_id, conversation.id).map(
+      (message) => [message.source, message.content] as const
+    );
+  const events = (conversation: AgentConversationRow) =>
+    messages(conversation).filter(([source]) => source === 'event');
+  const endRequests = (agent: TestSession) =>
+    agent.receivedTypes().filter((type) => type === 'end_session').length;
+
+  /** An overseer whose first turn is complete. */
+  async function startedOverseer(): Promise<AgentConversationRow> {
+    const conversation = service.getOrCreateOverseer();
+    await service.sendMessage(conversation.id, 'first question');
+    launches[0].agent.endTurn('first answer');
+    return conversation;
+  }
+
+  test('starts the overseer on the first message, without a project or terminal', async () => {
+    const conversation = service.getOrCreateOverseer();
+    expect(service.getOrCreateOverseer().id).toBe(conversation.id);
+    expect(launches).toHaveLength(0);
+    const directory = path.join(tempDir, 'data', 'tim', 'agents', 'overseer');
+    expect(conversation.working_directory).toBe(directory);
+    expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+
+    await service.sendMessage(conversation.id, '-v is a message');
+
+    expect(launches).toHaveLength(1);
+    const { options, chatId, agent } = launches[0];
+    expect(options.cwd).toBe(directory);
+    expect(options.args).toEqual([
+      'chat',
+      '--executor',
+      'codex',
+      '--project-chat-id',
+      chatId,
+      '--title',
+      'Overseer',
+      '--session-tools',
+      'manager',
+      '--no-terminal-input',
+      '--agent-conversation',
+      'overseer',
+      '--',
+      '-v is a message',
+    ]);
+    expect(getLaunchedChat(db, chatId)).toMatchObject({
+      session_access: 'children',
+      parent_chat_id: null,
+    });
+    // A thread without a turn cannot be resumed.
+    expect(current(conversation)).toMatchObject({ chat_id: chatId, native_id: null });
+    expect(current(conversation).turn_in_progress).toBe(1);
+
+    agent.structured({ type: 'llm_response', text: 'the answer' });
+    agent.endTurn();
+
+    expect(current(conversation)).toMatchObject({ native_id: 'thread-1', turn_in_progress: 0 });
+    expect(messages(conversation)).toEqual([
+      ['user', '-v is a message'],
+      ['agent', 'the answer'],
+    ]);
+  });
+
+  test('refuses the claude provider and an empty or long message', async () => {
+    const claude = getOrCreateMainConversation(db, getOrCreateGlobalAgent(db).id, {
+      title: 'Overseer',
+      provider: 'claude',
+      model: null,
+      workingDirectory: tempDir,
+    });
+    await expect(service.sendMessage(claude.id, 'hello')).rejects.toThrow(
+      'do not support the provider claude'
+    );
+    db.run("UPDATE agent_conversation SET provider = 'codex'");
+    await expect(service.sendMessage(claude.id, '  ')).rejects.toThrow('needs text');
+    await expect(
+      service.sendMessage(claude.id, 'x'.repeat(SESSION_TOOL_LIMITS.messageCharacters + 1))
+    ).rejects.toThrow('at most');
+    expect(launches).toHaveLength(0);
+    expect(messages(claude)).toEqual([]);
+  });
+
+  test('uses one process for two messages at the same time, and keeps their order', async () => {
+    const conversation = service.getOrCreateOverseer();
+
+    await Promise.all([
+      service.sendMessage(conversation.id, 'one'),
+      service.sendMessage(conversation.id, 'two'),
+    ]);
+
+    expect(launches).toHaveLength(1);
+    expect(launches[0].prompt).toBe('one');
+    expect(
+      launches[0].agent.received.flatMap((message) =>
+        message.type === 'user_input' ? [message.content] : []
+      )
+    ).toEqual(['two']);
+    expect(messages(conversation)).toEqual([
+      ['user', 'one'],
+      ['user', 'two'],
+    ]);
+  });
+
+  test('waits for the local discovery before it starts a process', async () => {
+    service.stop();
+    startServer({}, { discovered: false });
+    const conversation = service.getOrCreateOverseer();
+
+    const sent = service.sendMessage(conversation.id, 'early');
+    await Bun.sleep(50);
+    expect(launches).toHaveLength(0);
+    service.localDiscoveryComplete();
+    await sent;
+
+    expect(launches).toHaveLength(1);
+  });
+
+  test('stores input of the Sessions page one time, and notices as events', async () => {
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+
+    agent.userInput('typed in the browser');
+    agent.structured({
+      type: 'user_terminal_input',
+      content: 'a child ended',
+      source: 'session',
+      sourceName: 'child',
+    });
+    agent.connect();
+
+    expect(messages(conversation)).toEqual([
+      ['user', 'first question'],
+      ['agent', 'first answer'],
+      ['user', 'typed in the browser'],
+      ['event', 'a child ended'],
+    ]);
+  });
+
+  test('does not store the output of nested agents', async () => {
+    const conversation = await startedOverseer();
+
+    launches[0].agent.nestedResponse('from a named agent', { agentName: 'implementer' });
+    launches[0].agent.nestedResponse('from a subagent', 'child process');
+
+    expect(messages(conversation)).toHaveLength(2);
+  });
+
+  test('stores a replay after a reconnect without duplicates', async () => {
+    const conversation = await startedOverseer();
+    await service.sendMessage(conversation.id, 'second question');
+    launches[0].agent.endTurn('second answer');
+    const before = messages(conversation);
+
+    launches[0].agent.connect();
+    launches[0].agent.connect();
+
+    expect(before).toHaveLength(4);
+    expect(messages(conversation)).toEqual(before);
+  });
+
+  test('is not affected when a browser disconnects', async () => {
+    const conversation = await startedOverseer();
+    manager.registerSSESubscriber();
+    manager.unregisterSSESubscriber();
+
+    await service.sendMessage(conversation.id, 'still there?');
+
+    expect(launches).toHaveLength(1);
+    expect(endRequests(launches[0].agent)).toBe(0);
+  });
+
+  test('finds a live process after a restart and stores the missed reply one time', async () => {
+    const conversation = await startedOverseer();
+    const { agent, chatId } = launches[0];
+    await service.sendMessage(conversation.id, 'second question');
+    liveProcess(chatId);
+    restartServer();
+    agent.endTurn('missed answer');
+
+    const sent = service.sendMessage(conversation.id, 'third question');
+    await Bun.sleep(50);
+    agent.connect(manager);
+    await sent;
+
+    expect(launches).toHaveLength(1);
+    expect(messages(conversation)).toEqual([
+      ['user', 'first question'],
+      ['agent', 'first answer'],
+      ['user', 'second question'],
+      ['agent', 'missed answer'],
+      ['user', 'third question'],
+    ]);
+  });
+
+  test('does not start a second process while a launch can still connect', async () => {
+    const conversation = await startedOverseer();
+    changeDeps({
+      readyTimeoutMs: 60,
+      spawn: async (options) => {
+        launches.push({ options } as Launch);
+        return { success: true };
+      },
+    });
+    launches[0].agent.disconnect();
+    await service.sendMessage(conversation.id, 'starts slowly');
+
+    await expect(service.sendMessage(conversation.id, 'too early')).rejects.toThrow(
+      'did not become ready'
+    );
+
+    expect(launches).toHaveLength(2);
+    expect(messages(conversation).slice(-2)).toEqual([
+      ['user', 'too early'],
+      ['event', 'The message was not delivered. The agent process did not become ready for input.'],
+    ]);
+  });
+
+  test('reports an interrupted turn one time, and does not repeat it', async () => {
+    const conversation = await startedOverseer();
+    await service.sendMessage(conversation.id, 'long task');
+    launches[0].agent.structured({ type: 'llm_tool_use', toolName: 'shell' });
+
+    restartServer();
+    await waitUntil(() => events(conversation).length === 1);
+    restartServer();
+    await Bun.sleep(50);
+
+    expect(events(conversation)).toEqual([
+      ['event', 'The last turn was interrupted. tim did not repeat it.'],
+    ]);
+    expect(current(conversation).turn_in_progress).toBe(0);
+    expect(launches).toHaveLength(1);
+
+    await service.sendMessage(conversation.id, 'new text');
+
+    expect(launches).toHaveLength(2);
+    expect(launches[1]).toMatchObject({ prompt: 'new text', resumeThread: 'thread-1' });
+  });
+
+  test('reports the end of a process during a turn', async () => {
+    const conversation = await startedOverseer();
+    await service.sendMessage(conversation.id, 'long task');
+
+    launches[0].agent.disconnect();
+    await waitUntil(() => events(conversation).length === 1);
+
+    expect(events(conversation)[0][1]).toContain('interrupted');
+  });
+
+  test('reports a turn without success one time', async () => {
+    const conversation = await startedOverseer();
+    await service.sendMessage(conversation.id, 'break');
+    const { agent } = launches[0];
+
+    agent.fail('model overloaded');
+    agent.structured({ type: 'agent_session_end', success: false });
+    agent.connect();
+    await service.sendMessage(conversation.id, 'break again');
+    agent.structured({ type: 'agent_session_end', success: false });
+
+    expect(events(conversation)).toEqual([
+      ['event', 'The turn ended without success. Last error: model overloaded'],
+      ['event', 'The turn ended without success.'],
+    ]);
+    expect(current(conversation).turn_in_progress).toBe(0);
+  });
+
+  test('records a failed delivery and does not send it again', async () => {
+    const conversation = await startedOverseer();
+    launches[0].agent.loseServer();
+
+    await expect(service.sendMessage(conversation.id, 'lost')).rejects.toThrow(
+      'connection to the agent process failed'
+    );
+
+    expect(messages(conversation).slice(-2)).toEqual([
+      ['user', 'lost'],
+      ['event', 'The message was not delivered. The connection to the agent process failed.'],
+    ]);
+    expect(current(conversation).turn_in_progress).toBe(0);
+    expect(launches).toHaveLength(1);
+  });
+
+  test('stops an idle process, and resumes the thread on the next message', async () => {
+    changeDeps({ idleTimeoutMs: 100 });
+    const conversation = await startedOverseer();
+    const first = launches[0];
+
+    await waitUntil(() => first.agent.receivedTypes().includes('end_session'));
+    await service.sendMessage(conversation.id, 'follow up');
+
+    expect(endRequests(first.agent)).toBe(1);
+    expect(launches).toHaveLength(2);
+    expect(launches[1].resumeThread).toBe('thread-1');
+    expect(launches[1].chatId).not.toBe(first.chatId);
+    expect(current(conversation).native_id).toBe('thread-1');
+    expect(events(conversation)).toEqual([]);
+  });
+
+  test('restarts the idle time when a new input arrives', async () => {
+    changeDeps({ idleTimeoutMs: 300 });
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+
+    await Bun.sleep(200);
+    await service.sendMessage(conversation.id, 'wait');
+    agent.endTurn('ok');
+    await Bun.sleep(200);
+
+    expect(endRequests(agent)).toBe(0);
+    await waitUntil(() => endRequests(agent) === 1);
+  });
+
+  test('keeps the idle time of the last message over a restart', async () => {
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+    await Bun.sleep(150);
+
+    restartServer({ idleTimeoutMs: 100 });
+    agent.connect(manager);
+
+    // The replayed messages are older than the idle time, so the stop needs no new wait.
+    await waitUntil(() => endRequests(agent) === 1, 80);
+    expect(events(conversation)).toEqual([]);
+  });
+
+  test('does not stop a process while a turn runs', async () => {
+    changeDeps({ idleTimeoutMs: 60 });
+    const conversation = service.getOrCreateOverseer();
+    await service.sendMessage(conversation.id, 'work');
+    const { agent } = launches[0];
+
+    await Bun.sleep(150);
+    expect(endRequests(agent)).toBe(0);
+    agent.endTurn('done');
+
+    await waitUntil(() => endRequests(agent) === 1);
+  });
+
+  test('does not stop a process while a prompt is open', async () => {
+    changeDeps({ idleTimeoutMs: 60 });
+    await startedOverseer();
+    const { agent } = launches[0];
+    agent.prompt('request-1', 'Allow?');
+
+    await Bun.sleep(150);
+    expect(endRequests(agent)).toBe(0);
+    agent.answerPrompt('request-1');
+
+    await waitUntil(() => endRequests(agent) === 1);
+  });
+
+  test('does not stop a process while a child session works', async () => {
+    changeDeps({ idleTimeoutMs: 60 });
+    await startedOverseer();
+    const { agent, chatId } = launches[0];
+    insertLaunchedChat(db, { chatId: 'child-chat', parentChatId: chatId, hostId: null });
+    const child = agentSession('child-chat');
+    child.startAgent();
+
+    await Bun.sleep(150);
+    expect(endRequests(agent)).toBe(0);
+    child.endTurn('child done');
+
+    await waitUntil(() => endRequests(agent) === 1);
+  });
+
+  test('delivers a message that arrives during the stop to a new process', async () => {
+    onEndRequest = 'ignore';
+    changeDeps({ idleTimeoutMs: 60, stopTimeoutMs: 2_000 });
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+    await waitUntil(() => endRequests(agent) === 1);
+
+    const sent = service.sendMessage(conversation.id, 'during stop');
+    await Bun.sleep(50);
+    expect(launches).toHaveLength(1);
+    agent.disconnect();
+    await sent;
+
+    expect(agent.receivedTypes()).not.toContain('user_input');
+    expect(launches).toHaveLength(2);
+    expect(launches[1].prompt).toBe('during stop');
+  });
+
+  test('does not start a new process when the old one does not end', async () => {
+    onEndRequest = 'ignore';
+    changeDeps({ idleTimeoutMs: 60, stopTimeoutMs: 40, readyTimeoutMs: 100 });
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+    await waitUntil(() => agent.receivedTypes().includes('force_end_session'));
+
+    await expect(service.sendMessage(conversation.id, 'hello')).rejects.toThrow(
+      'did not become ready'
+    );
+
+    expect(launches).toHaveLength(1);
+    expect(agent.receivedTypes()).not.toContain('user_input');
+  });
+
+  test('waits for the process to be gone after the session is offline', async () => {
+    changeDeps({ idleTimeoutMs: 60, stopTimeoutMs: 2_000 });
+    const conversation = await startedOverseer();
+    const { agent, chatId } = launches[0];
+    const exit = liveProcess(chatId);
+    await waitUntil(() => endRequests(agent) === 1);
+
+    const sent = service.sendMessage(conversation.id, 'next');
+    await Bun.sleep(50);
+    expect(launches).toHaveLength(1);
+    await exit();
+    await sent;
+
+    expect(launches).toHaveLength(2);
+  });
+
+  test('keeps the thread and reports a failed resume, without a new thread', async () => {
+    const conversation = await startedOverseer();
+    const oldChatId = launches[0].chatId;
+    insertLaunchedChat(db, { chatId: 'child-chat', parentChatId: oldChatId, hostId: null });
+    launches[0].agent.disconnect();
+    let failedChatId = '';
+    changeDeps({
+      spawn: async (options) => {
+        failedChatId = argument(options.args, '--project-chat-id')!;
+        expect(argument(options.args, '--resume-thread')).toBe('thread-1');
+        return { success: false, error: 'Could not resume Codex thread thread-1: no rollout' };
+      },
+    });
+
+    await expect(service.sendMessage(conversation.id, 'again')).rejects.toThrow('no rollout');
+
+    expect(current(conversation)).toMatchObject({
+      native_id: 'thread-1',
+      chat_id: oldChatId,
+      turn_in_progress: 0,
+    });
+    expect(getLaunchedChat(db, failedChatId)).toBeNull();
+    expect(getLaunchedChat(db, 'child-chat')?.parent_chat_id).toBe(oldChatId);
+    expect(messages(conversation).slice(-2)).toEqual([
+      ['user', 'again'],
+      ['event', 'The agent did not start: Could not resume Codex thread thread-1: no rollout'],
+    ]);
+  });
+
+  test('reports the error of a process that fails after its start', async () => {
+    const conversation = await startedOverseer();
+    launches[0].agent.disconnect();
+    let failed: TestSession;
+    changeDeps({
+      spawn: async (options) => {
+        failed = agentSession(argument(options.args, '--project-chat-id')!);
+        failed.structured({ type: 'user_terminal_input', content: options.args.at(-1)! });
+        return { success: true };
+      },
+    });
+    await service.sendMessage(conversation.id, 'again');
+
+    failed!.fail('Could not resume Codex thread thread-1: no rollout');
+    failed!.disconnect();
+    await waitUntil(() => events(conversation).length === 1);
+    await Bun.sleep(50);
+
+    expect(events(conversation)).toEqual([
+      ['event', 'The agent did not start: Could not resume Codex thread thread-1: no rollout'],
+    ]);
+    expect(current(conversation).native_id).toBe('thread-1');
+  });
+
+  test('moves the child sessions to the new process', async () => {
+    const conversation = await startedOverseer();
+    const oldChatId = launches[0].chatId;
+    insertLaunchedChat(db, { chatId: 'child-chat', parentChatId: oldChatId, hostId: null });
+    launches[0].agent.disconnect();
+
+    await service.sendMessage(conversation.id, 'again');
+
+    expect(getLaunchedChat(db, 'child-chat')?.parent_chat_id).toBe(launches[1].chatId);
+  });
+
+  test('stops after 30 idle minutes by default, and then resumes the thread', async () => {
+    vi.useFakeTimers();
+    try {
+      const conversation = await startedOverseer();
+      const { agent } = launches[0];
+
+      await vi.advanceTimersByTimeAsync(30 * 60 * 1000 - 1);
+      expect(endRequests(agent)).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(endRequests(agent)).toBe(1);
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(endRequests(agent)).toBe(1);
+
+      await service.sendMessage(conversation.id, 'again');
+
+      expect(launches).toHaveLength(2);
+      expect(launches[1].resumeThread).toBe('thread-1');
+      expect(current(conversation).native_id).toBe('thread-1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * Adds a response that fills the retention limit of an ended chat, so that the trim at the
+   * disconnect removes the start message of the agent.
+   */
+  function fillTranscript(agent: TestSession, endsTurn: boolean): void {
+    const stored = manager.getStoredSession(agent.connectionId)!.messages;
+    const size = (rawType: string) =>
+      estimateDisplayMessageBytes(stored.find((message) => message.rawType === rawType)!);
+    const limit = getInactiveSessionRetentionPolicy('chat', 'offline').maxBytes;
+    const overhead = size('llm_response') - 'first answer'.length;
+    const kept = size('agent_session_start') + (endsTurn ? size('agent_session_end') : 0);
+    agent.respond('x'.repeat(limit - kept - overhead - 60));
+    if (endsTurn) agent.endTurn();
+  }
+
+  const hasStartMessage = (agent: TestSession): boolean =>
+    manager
+      .getStoredSession(agent.connectionId)!
+      .messages.some((message) => message.rawType === 'agent_session_start');
+
+  test('adds no event for an idle stop when the transcript lost its start', async () => {
+    changeDeps({ idleTimeoutMs: 100 });
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+    fillTranscript(agent, true);
+
+    await waitUntil(() => endRequests(agent) === 1);
+    await Bun.sleep(50);
+
+    expect(hasStartMessage(agent)).toBe(false);
+    expect(events(conversation)).toEqual([]);
+  });
+
+  test('reports an interrupted turn when the transcript lost its start', async () => {
+    const conversation = await startedOverseer();
+    const { agent } = launches[0];
+    await service.sendMessage(conversation.id, 'second question');
+    fillTranscript(agent, false);
+
+    agent.disconnect();
+    await waitUntil(() => events(conversation).length === 1);
+    await Bun.sleep(50);
+
+    expect(hasStartMessage(agent)).toBe(false);
+    expect(events(conversation)).toEqual([
+      ['event', 'The last turn was interrupted. tim did not repeat it.'],
+    ]);
+  });
+
+  /** A chat that the agent asked for, which waits for a managed machine. */
+  function queueChild(parentChatId: string): { requestId: string; enqueue: () => void } {
+    const projectId = getOrCreateProject(db, 'repo-queued-child', { origin: 'created' }).id;
+    const requestId = crypto.randomUUID();
+    const enqueue = (): void => {
+      enqueueManagedLaunch(db, {
+        requestId,
+        provider: 'sprites',
+        projectId,
+        target: { kind: 'project_chat' },
+        request: { parentChatId },
+      });
+    };
+    enqueue();
+    return { requestId, enqueue };
+  }
+
+  const parentOfLaunch = (requestId: string) =>
+    getManagedLaunch(db, requestId)!.request.parentChatId;
+
+  test('gives a queued child to the new process, and back when the start fails', async () => {
+    const conversation = await startedOverseer();
+    const oldChatId = launches[0].chatId;
+    const child = queueChild(oldChatId);
+    launches[0].agent.disconnect();
+    let parentDuringStart: string | undefined;
+    changeDeps({
+      spawn: async () => {
+        parentDuringStart = parentOfLaunch(child.requestId);
+        return { success: false, error: 'no start' };
+      },
+    });
+
+    await expect(service.sendMessage(conversation.id, 'again')).rejects.toThrow('no start');
+    expect(parentDuringStart).not.toBe(oldChatId);
+    expect(parentOfLaunch(child.requestId)).toBe(oldChatId);
+
+    changeDeps({});
+    await service.sendMessage(conversation.id, 'once more');
+    expect(parentOfLaunch(child.requestId)).toBe(launches[1].chatId);
+    // A repeat of the first request is still the same request.
+    expect(child.enqueue).not.toThrow();
+  });
+
+  test('does not stop a process while a child waits for a managed machine', async () => {
+    changeDeps({ idleTimeoutMs: 60 });
+    await startedOverseer();
+    const { agent, chatId } = launches[0];
+    const child = queueChild(chatId);
+
+    await Bun.sleep(150);
+    expect(endRequests(agent)).toBe(0);
+    cancelManagedLaunch(db, child.requestId);
+
+    await waitUntil(() => endRequests(agent) === 1);
+  });
+
+  test('does not end the agent processes when it stops', async () => {
+    changeDeps({ idleTimeoutMs: 60 });
+    await startedOverseer();
+
+    service.stop();
+    await Bun.sleep(150);
+
+    expect(endRequests(launches[0].agent)).toBe(0);
+  });
+});

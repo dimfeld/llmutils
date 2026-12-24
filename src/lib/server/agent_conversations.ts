@@ -1,0 +1,688 @@
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { Database } from 'bun:sqlite';
+
+import { getTimDataDir } from '$common/config_paths.js';
+import type { AgentConversationRole } from '$tim/agent_conversation_roles.js';
+import { ORCHESTRATOR_AGENT_NAME } from '$tim/agent_messaging/contracts.js';
+import {
+  appendAgentMessage,
+  getAgentConversation,
+  getAgentConversationByChatId,
+  getLastRecordedSessionSeq,
+  getOrCreateGlobalAgent,
+  getOrCreateMainConversation,
+  hasRecordedAgentOutput,
+  listAgentMessagesBySourceRef,
+  listBoundAgentConversations,
+  recordAgentConversationNativeId,
+  setAgentConversationChat,
+  setAgentConversationTurnInProgress,
+  setAgentMessageSourceRef,
+  type AgentConversationRow,
+  type AgentMessageRow,
+  type AgentMessageSource,
+} from '$tim/db/agent_conversation.js';
+import {
+  deleteLaunchedChat,
+  getLaunchedChat,
+  insertLaunchedChat,
+  listChildLaunchedChats,
+  moveChildLaunchedChats,
+} from '$tim/db/launched_chat.js';
+import {
+  listWaitingManagedLaunchesOfParent,
+  moveManagedLaunchParent,
+} from '$tim/db/managed_machine.js';
+import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
+import {
+  spawnDetachedTimProcess,
+  type SpawnDetachedTimProcess,
+} from '$tim/launch/spawn_process.js';
+import { isProcessAlive } from '$tim/session_server/discovery.js';
+import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
+
+import type { RunnerHub } from './runner_hub.js';
+import type { DisplayMessage, SessionData, SessionManager } from './session_manager.js';
+import {
+  AGENT_WORK_TYPES,
+  canReceiveInput,
+  cutTextStart,
+  deriveSessionState,
+  LAUNCHED_CHAT_START_LIMIT_MS,
+  LaunchedChatLookup,
+  readTurnHistory,
+} from './session_tool_state.js';
+
+/**
+ * Runs the conversations of the agents that the server owns. See `docs/agent-conversations.md`.
+ *
+ * A conversation has a provider thread (`native_id`), and one `tim chat` process at a time
+ * (`chat_id`), which connects to the server with a `connectionId`. The process starts when a message
+ * arrives, stops after an idle time, and a later process resumes the thread.
+ */
+
+const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_STOP_TIMEOUT_MS = 30_000;
+/** How often to check again a process that is busy, or that did not connect yet. */
+const DEFAULT_RECHECK_MS = 5_000;
+const DEFAULT_POLL_MS = 100;
+const ERROR_TEXT_LIMIT = 2_000;
+
+/** A child session in one of these states keeps the process of its parent. */
+const WORKING_CHILD_STATES: ReadonlySet<string> = new Set(['starting', 'working', 'needs_input']);
+/** The messages that restart the idle time. */
+const ACTIVITY_TYPES: ReadonlySet<string> = new Set([
+  ...AGENT_WORK_TYPES,
+  'user_terminal_input',
+  'agent_session_start',
+  'agent_session_end',
+  'prompt_request',
+  'prompt_answered',
+]);
+
+export interface AgentConversationServiceDeps {
+  db: Database;
+  manager: SessionManager;
+  hub: Pick<RunnerHub, 'getServerHostId' | 'isOnline'> | null;
+  /** Replaces the real process start, for tests. */
+  spawn?: SpawnDetachedTimProcess;
+  /** How long a process stays after its last activity. Default 30 minutes. */
+  idleTimeoutMs?: number;
+  /** How long a message waits for a process that is not ready. Default 2 minutes. */
+  readyTimeoutMs?: number;
+  /** A launch without a process or session is dead after this time. Default 2 minutes. */
+  startLimitMs?: number;
+  /** How long to wait for a process to end before the next step. Default 30 s. */
+  stopTimeoutMs?: number;
+  recheckMs?: number;
+  pollMs?: number;
+}
+
+/** What is known about the process of the chat that a conversation is bound to. */
+type ProcessState =
+  | { state: 'none' | 'alive' | 'dead' }
+  | { state: 'session'; session: Readonly<SessionData> };
+
+export class AgentConversationService {
+  private readonly lookup: LaunchedChatLookup;
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly deadChats = new Set<string>();
+  /** Chats whose process did not end when the server stopped it. They get no more input. */
+  private readonly stuckChats = new Set<string>();
+  private readonly discovery = Promise.withResolvers<void>();
+  private unsubscribers: Array<() => void> = [];
+  private stopped = false;
+
+  constructor(private readonly deps: AgentConversationServiceDeps) {
+    this.lookup = new LaunchedChatLookup(
+      deps.db,
+      deps.manager,
+      () => deps.hub?.getServerHostId() ?? null
+    );
+  }
+
+  start(): void {
+    if (this.unsubscribers.length > 0) return;
+    const { manager } = this.deps;
+    const handle = (connectionId: string): void => this.handleSessionEvent(connectionId);
+    this.unsubscribers = [
+      manager.subscribe('session:update', ({ session }) => handle(session.connectionId)),
+      manager.subscribe('session:prompt', ({ connectionId }) => handle(connectionId)),
+      manager.subscribe('session:prompt-cleared', ({ connectionId }) => handle(connectionId)),
+      manager.subscribe('session:message', ({ connectionId }) => handle(connectionId)),
+      manager.subscribe('session:disconnect', ({ session }) => handle(session.connectionId)),
+    ];
+    for (const session of manager.getStoredSessions()) handle(session.connectionId);
+  }
+
+  /**
+   * Stops all checks. The agent processes continue, and the next server finds them again. Call it
+   * before the session discovery stops, because discovery then disconnects sessions that still run.
+   */
+  stop(): void {
+    this.stopped = true;
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.unsubscribers = [];
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.discovery.resolve();
+  }
+
+  /** The first local discovery is complete, so the state of each local process is known. */
+  localDiscoveryComplete(): void {
+    this.discovery.resolve();
+    for (const conversation of listBoundAgentConversations(this.deps.db)) {
+      this.settleLater(conversation.id);
+    }
+  }
+
+  /** The conversation of the overseer. It is created on the first call. No process starts. */
+  getOrCreateOverseer(): AgentConversationRow {
+    const { db } = this.deps;
+    const workingDirectory = path.join(getTimDataDir(), 'agents', 'overseer');
+    makeAgentDirectory(workingDirectory);
+    return getOrCreateMainConversation(db, getOrCreateGlobalAgent(db).id, {
+      title: 'Overseer',
+      provider: 'codex',
+      model: null,
+      workingDirectory,
+    });
+  }
+
+  /**
+   * Store a message of the user and deliver it to the agent, which starts or resumes when no process
+   * runs. The messages of one conversation are delivered in the order of the calls. A failed delivery
+   * adds an `event` message and throws. Nothing is sent again automatically.
+   */
+  async sendMessage(conversationId: string, content: string): Promise<void> {
+    const conversation = this.requireConversation(conversationId);
+    if (conversation.provider !== 'codex') {
+      throw new Error(`Agent conversations do not support the provider ${conversation.provider}`);
+    }
+    if (conversation.agent_id !== getOrCreateGlobalAgent(this.deps.db).id) {
+      throw new Error('Only the overseer conversation can receive messages');
+    }
+    const limit = SESSION_TOOL_LIMITS.messageCharacters;
+    if (content.trim().length === 0 || content.length > limit) {
+      throw new Error(`A message needs text, and at most ${limit} characters`);
+    }
+    await this.enqueue(conversationId, () => this.deliver(conversationId, content));
+  }
+
+  /** Run the operations of one conversation one at a time, after the local discovery. */
+  private enqueue(conversationId: string, operation: () => Promise<void>): Promise<void> {
+    const previous = this.queues.get(conversationId) ?? Promise.resolve();
+    const result = previous.then(async () => {
+      await this.discovery.promise;
+      this.assertRunning();
+      await operation();
+    });
+    this.queues.set(
+      conversationId,
+      result.catch(() => {})
+    );
+    return result;
+  }
+
+  private assertRunning(): void {
+    if (this.stopped) throw new Error('The agent conversation service stopped');
+  }
+
+  private async wait(): Promise<void> {
+    await Bun.sleep(this.deps.pollMs ?? DEFAULT_POLL_MS);
+    this.assertRunning();
+  }
+
+  private requireConversation(conversationId: string): AgentConversationRow {
+    const conversation = getAgentConversation(this.deps.db, conversationId);
+    if (!conversation) throw new Error(`Unknown agent conversation: ${conversationId}`);
+    return conversation;
+  }
+
+  private async deliver(conversationId: string, content: string): Promise<void> {
+    const readyTimeoutMs = this.deps.readyTimeoutMs ?? LAUNCHED_CHAT_START_LIMIT_MS;
+    const deadline = Date.now() + readyTimeoutMs;
+    for (;;) {
+      let conversation = this.requireConversation(conversationId);
+      const process = this.processState(conversation);
+      if (process.state === 'none' || process.state === 'dead') {
+        // Record the end of the earlier process before the new message.
+        this.settle(conversationId);
+        conversation = this.requireConversation(conversationId);
+        await this.launch(conversation, content);
+        this.schedule(conversationId);
+        return;
+      }
+      if (
+        process.state === 'session' &&
+        !this.stuckChats.has(conversation.chat_id!) &&
+        canReceiveInput(process.session)
+      ) {
+        this.sendToSession(conversation, process.session, content);
+        this.schedule(conversationId);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        const reason = 'The agent process did not become ready for input.';
+        this.append(conversation, 'user', content);
+        this.append(conversation, 'event', `The message was not delivered. ${reason}`);
+        throw new Error(reason);
+      }
+      await this.wait();
+    }
+  }
+
+  private sendToSession(
+    conversation: AgentConversationRow,
+    session: Readonly<SessionData>,
+    content: string
+  ): void {
+    const { db, manager } = this.deps;
+    // Stored before the send, because the echo of the session can arrive during it.
+    const message = this.append(conversation, 'user', content, conversation.chat_id!);
+    this.setTurnInProgress(conversation, true);
+    if (manager.sendUserInput(session.connectionId, content)) return;
+
+    const reason = 'The connection to the agent process failed.';
+    setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, message.seq, null);
+    this.setTurnInProgress(conversation, readTurnHistory(session.messages).current !== null);
+    this.append(conversation, 'event', `The message was not delivered. ${reason}`);
+    throw new Error(reason);
+  }
+
+  /** Start a new `tim chat` process that gets the message as its first prompt. */
+  private async launch(conversation: AgentConversationRow, content: string): Promise<void> {
+    const { db, hub } = this.deps;
+    const chatId = randomUUID();
+    const previousChatId = conversation.chat_id;
+    makeAgentDirectory(conversation.working_directory);
+
+    const message = db
+      .transaction((): AgentMessageRow => {
+        const stored = this.append(conversation, 'user', content, chatId);
+        setAgentConversationChat(db, conversation.agent_id, conversation.id, chatId);
+        insertLaunchedChat(db, {
+          chatId,
+          hostId: hub?.getServerHostId() ?? null,
+          title: conversation.title,
+          sessionAccess: 'children',
+        });
+        // The new process controls the sessions that the agent started before.
+        if (previousChatId) this.moveChildren(previousChatId, chatId);
+        this.setTurnInProgress(conversation, true);
+        return stored;
+      })
+      .immediate();
+
+    const role: AgentConversationRole = 'overseer';
+    let error: string | null = null;
+    try {
+      const result = await (this.deps.spawn ?? spawnDetachedTimProcess)({
+        targetLabel: `agent conversation ${conversation.id}`,
+        planId: null,
+        cwd: conversation.working_directory,
+        args: [
+          'chat',
+          '--executor',
+          'codex',
+          '--project-chat-id',
+          chatId,
+          '--title',
+          conversation.title,
+          '--session-tools',
+          'manager',
+          '--no-terminal-input',
+          '--agent-conversation',
+          role,
+          ...(conversation.native_id ? ['--resume-thread', conversation.native_id] : []),
+          ...(conversation.model ? ['--model', conversation.model] : []),
+          // A message that starts with "-" is not an option.
+          '--',
+          content,
+        ],
+        logPrefix: '[agent-conversation]',
+      });
+      if (!result.success) error = result.error;
+      else if (result.earlyExit) error = 'The process ended during its start.';
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    if (error === null) return;
+
+    const reason = `The agent did not start: ${cutTextStart(error, ERROR_TEXT_LIMIT)}`;
+    this.deadChats.add(chatId);
+    db.transaction(() => {
+      setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, message.seq, null);
+      setAgentConversationChat(db, conversation.agent_id, conversation.id, previousChatId);
+      if (previousChatId) this.moveChildren(chatId, previousChatId);
+      deleteLaunchedChat(db, chatId);
+      this.setTurnInProgress(conversation, false);
+      this.append(conversation, 'event', reason, `${chatId}:exit`);
+    }).immediate();
+    throw new Error(reason);
+  }
+
+  /** Also the children that still wait for a managed machine, which have no record yet. */
+  private moveChildren(fromChatId: string, toChatId: string): void {
+    moveChildLaunchedChats(this.deps.db, fromChatId, toChatId);
+    moveManagedLaunchParent(this.deps.db, fromChatId, toChatId);
+  }
+
+  private append(
+    conversation: AgentConversationRow,
+    source: AgentMessageSource,
+    content: string,
+    sourceRef?: string
+  ): AgentMessageRow {
+    return appendAgentMessage(this.deps.db, conversation.agent_id, conversation.id, {
+      source,
+      content,
+      sourceRef,
+    });
+  }
+
+  private setTurnInProgress(conversation: AgentConversationRow, inProgress: boolean): void {
+    setAgentConversationTurnInProgress(
+      this.deps.db,
+      conversation.agent_id,
+      conversation.id,
+      inProgress
+    );
+  }
+
+  /** The local session of a chat. A connected one comes first. */
+  private findSession(chatId: string): Readonly<SessionData> | null {
+    let ended: Readonly<SessionData> | null = null;
+    for (const session of this.deps.manager.getStoredSessions()) {
+      if (session.sessionInfo.projectChatId !== chatId || session.hostId !== null) continue;
+      if (session.status === 'active') return session;
+      ended = session;
+    }
+    return ended;
+  }
+
+  private hasLiveProcess(chatId: string): boolean {
+    return listSessionInfoFiles().some(
+      (info) => info.projectChatId === chatId && isProcessAlive(info.pid)
+    );
+  }
+
+  private processState(conversation: AgentConversationRow): ProcessState {
+    const chatId = conversation.chat_id;
+    if (!chatId) return { state: 'none' };
+    const session = this.findSession(chatId);
+    if (session?.status === 'active') return { state: 'session', session };
+    if (this.hasLiveProcess(chatId)) return { state: 'alive' };
+
+    // A process that connected once is dead now. A new launch can still be on its way.
+    const connectedOnce =
+      session !== null ||
+      this.deadChats.has(chatId) ||
+      getLastRecordedSessionSeq(this.deps.db, conversation.id, chatId) > 0;
+    const startLimitMs = this.deps.startLimitMs ?? LAUNCHED_CHAT_START_LIMIT_MS;
+    if (!connectedOnce && Date.now() - Date.parse(conversation.bound_at!) < startLimitMs) {
+      return { state: 'alive' };
+    }
+    this.deadChats.add(chatId);
+    return { state: 'dead' };
+  }
+
+  private handleSessionEvent(connectionId: string): void {
+    const session = this.deps.manager.getStoredSession(connectionId);
+    const chatId = session?.sessionInfo.projectChatId;
+    if (!session || !chatId || session.isReplaying) return;
+
+    const conversation =
+      session.hostId === null ? getAgentConversationByChatId(this.deps.db, chatId) : null;
+    if (!conversation) {
+      // A child session changed, so its parent can have a different reason to stay or stop.
+      const parentChatId = getLaunchedChat(this.deps.db, chatId)?.parent_chat_id;
+      const parent = parentChatId ? getAgentConversationByChatId(this.deps.db, parentChatId) : null;
+      if (parent && !this.timers.has(parent.id)) this.schedule(parent.id);
+      return;
+    }
+
+    this.record(conversation, session);
+    if (session.status !== 'active') this.settleLater(conversation.id);
+    // The timer checks the last activity when it fires, so new activity needs no new timer.
+    else if (!this.timers.has(conversation.id)) this.schedule(conversation.id);
+  }
+
+  /**
+   * Store the visible messages of the session that are not stored yet. The source reference
+   * `<chatId>:<seq>` prevents duplicates when the session replays its history.
+   */
+  private record(conversation: AgentConversationRow, session: Readonly<SessionData>): void {
+    if (session.isReplaying) return;
+    const { db } = this.deps;
+    const chatId = conversation.chat_id!;
+    const lastSeq = getLastRecordedSessionSeq(db, conversation.id, chatId);
+    for (const message of session.messages) {
+      if (message.seq <= lastSeq || message.body.type !== 'structured') continue;
+      if (!isMainAgent(message)) continue;
+      const structured = message.body.message;
+      const ref = `${chatId}:${message.seq}`;
+
+      if (structured.type === 'llm_response') {
+        if (!structured.isUserRequest && structured.text.trim()) {
+          this.append(conversation, 'agent', structured.text, ref);
+        }
+      } else if (structured.type === 'user_terminal_input') {
+        if (structured.source === 'session') {
+          this.append(conversation, 'event', structured.content, ref);
+          continue;
+        }
+        // The echo of a message that the service sent, which is stored already.
+        const sent = listAgentMessagesBySourceRef(db, conversation.id, chatId).find(
+          (stored) => stored.content.trim() === structured.content.trim()
+        );
+        if (sent) {
+          setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, sent.seq, ref);
+        } else {
+          this.append(conversation, 'user', structured.content, ref);
+        }
+      } else if (structured.type === 'agent_session_end') {
+        if (message.triggersNotification && !structured.success) {
+          this.append(
+            conversation,
+            'event',
+            describeFailedTurn(session.messages, message.seq),
+            ref
+          );
+        }
+      }
+    }
+
+    this.recordThreadId(conversation, session.messages);
+    if (session.status !== 'active') return;
+    const history = readTurnHistory(session.messages);
+    // Before the first output, the marker of the delivery stays.
+    if (history.current || history.completed.length > 0) {
+      this.setTurnInProgress(
+        conversation,
+        history.current !== null ||
+          listAgentMessagesBySourceRef(db, conversation.id, chatId).length > 0
+      );
+    }
+  }
+
+  /** A thread without a turn cannot be resumed, and the stored ID cannot change. */
+  private recordThreadId(
+    conversation: AgentConversationRow,
+    messages: readonly DisplayMessage[]
+  ): void {
+    if (conversation.native_id) return;
+    let threadId: string | undefined;
+    let hasTurn = false;
+    for (const message of messages) {
+      const { body } = message;
+      if (body.type !== 'structured' || !isMainAgent(message)) continue;
+      if (body.message.type === 'agent_session_start') threadId = body.message.threadId;
+      hasTurn ||=
+        body.message.type === 'agent_session_end' || AGENT_WORK_TYPES.has(body.message.type);
+    }
+    if (threadId && hasTurn) {
+      recordAgentConversationNativeId(
+        this.deps.db,
+        conversation.agent_id,
+        conversation.id,
+        threadId
+      );
+    }
+  }
+
+  private settleLater(conversationId: string): void {
+    void this.enqueue(conversationId, async () => this.settle(conversationId)).catch((err) => {
+      if (!this.stopped) console.error('[agent_conversation] Failed to check a process', err);
+    });
+  }
+
+  /** Record the output of the current process, and its end when it is dead. */
+  private settle(conversationId: string): void {
+    let conversation = this.requireConversation(conversationId);
+    const chatId = conversation.chat_id;
+    if (!chatId) return;
+    const session = this.findSession(chatId);
+    if (session) this.record(conversation, session);
+    conversation = this.requireConversation(conversationId);
+    if (this.processState(conversation).state !== 'dead') {
+      this.schedule(conversationId);
+      return;
+    }
+
+    this.clearTimer(conversationId);
+    // A long transcript is trimmed and can lose its start message, so that alone proves nothing.
+    const neverStarted =
+      session !== null &&
+      !!conversation.turn_in_progress &&
+      !hasRecordedAgentOutput(this.deps.db, conversation.id, chatId) &&
+      !readTurnHistory(session.messages).agentStarted;
+    if (neverStarted) {
+      const ref = `${chatId}:exit`;
+      if (listAgentMessagesBySourceRef(this.deps.db, conversation.id, ref).length === 0) {
+        const error = findLastError(session.messages) ?? 'The process ended during its start.';
+        this.append(conversation, 'event', `The agent did not start: ${error}`, ref);
+      }
+    } else if (conversation.turn_in_progress) {
+      this.append(
+        conversation,
+        'event',
+        'The last turn was interrupted. tim did not repeat it.',
+        `${chatId}:interrupted`
+      );
+    }
+    this.setTurnInProgress(conversation, false);
+  }
+
+  private clearTimer(conversationId: string): void {
+    clearTimeout(this.timers.get(conversationId));
+    this.timers.delete(conversationId);
+  }
+
+  private setTimer(conversationId: string, delayMs: number, callback: () => void): void {
+    this.clearTimer(conversationId);
+    const timer = setTimeout(() => {
+      this.timers.delete(conversationId);
+      callback();
+    }, delayMs);
+    timer.unref?.();
+    this.timers.set(conversationId, timer);
+  }
+
+  /** Set the timer for the next check of the process: for the idle stop, or for a later state. */
+  private schedule(conversationId: string): void {
+    if (this.stopped) return;
+    const conversation = this.requireConversation(conversationId);
+    const process = this.processState(conversation);
+    const recheckMs = this.deps.recheckMs ?? DEFAULT_RECHECK_MS;
+    if (process.state === 'alive') {
+      this.setTimer(conversationId, recheckMs, () => this.settleLater(conversationId));
+    } else if (process.state === 'session') {
+      if (this.stuckChats.has(conversation.chat_id!)) return;
+      if (this.isBusy(conversation, process.session)) {
+        this.setTimer(conversationId, recheckMs, () => this.schedule(conversationId));
+        return;
+      }
+      this.setTimer(conversationId, this.idleRemainingMs(conversation, process.session), () => {
+        void this.enqueue(conversationId, () => this.stopIdle(conversationId)).catch((err) => {
+          if (!this.stopped) console.error('[agent_conversation] Failed to stop a process', err);
+        });
+      });
+    }
+  }
+
+  private isBusy(conversation: AgentConversationRow, session: Readonly<SessionData>): boolean {
+    if (session.isReplaying || session.activePrompts.length > 0) return true;
+    const history = readTurnHistory(session.messages);
+    if (!history.agentStarted || history.current) return true;
+    const { db, hub } = this.deps;
+    if (listWaitingManagedLaunchesOfParent(db, conversation.chat_id!).length > 0) return true;
+    return listChildLaunchedChats(db, conversation.chat_id!).some((row) =>
+      WORKING_CHILD_STATES.has(
+        deriveSessionState({
+          session: this.lookup.sessionForRow(row),
+          row,
+          hostOnline: this.lookup.isSameHost(row.host_id, null) || !!hub?.isOnline(row.host_id!),
+          nowMs: Date.now(),
+        })
+      )
+    );
+  }
+
+  /** From the message times, so that a restart of the server does not restart the idle time. */
+  private idleRemainingMs(
+    conversation: AgentConversationRow,
+    session: Readonly<SessionData>
+  ): number {
+    const last = session.messages.findLast(
+      ({ body }) => body.type === 'structured' && ACTIVITY_TYPES.has(body.message.type)
+    );
+    const lastActivity = Date.parse(last?.timestamp ?? conversation.bound_at!);
+    const idleTimeoutMs = this.deps.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    return Math.max(0, lastActivity + idleTimeoutMs - Date.now());
+  }
+
+  private async stopIdle(conversationId: string): Promise<void> {
+    const conversation = this.requireConversation(conversationId);
+    const process = this.processState(conversation);
+    if (process.state !== 'session') return;
+    const { session } = process;
+    this.record(conversation, session);
+    if (this.isBusy(conversation, session) || this.idleRemainingMs(conversation, session) > 0) {
+      this.schedule(conversationId);
+      return;
+    }
+
+    const chatId = conversation.chat_id!;
+    // An idle stop is not an interruption.
+    this.setTurnInProgress(conversation, false);
+    const { manager } = this.deps;
+    manager.endSession(session.connectionId);
+    if (!(await this.waitForExit(chatId))) {
+      manager.forceEndSession(session.connectionId);
+      if (!(await this.waitForExit(chatId))) {
+        this.stuckChats.add(chatId);
+        console.warn(`[agent_conversation] The process of chat ${chatId} did not end`);
+        return;
+      }
+    }
+    this.deadChats.add(chatId);
+    this.clearTimer(conversationId);
+  }
+
+  /** Wait until the session is offline and its process is gone. */
+  private async waitForExit(chatId: string): Promise<boolean> {
+    const deadline = Date.now() + (this.deps.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS);
+    while (this.findSession(chatId)?.status === 'active' || this.hasLiveProcess(chatId)) {
+      if (Date.now() >= deadline) return false;
+      await this.wait();
+    }
+    return true;
+  }
+}
+
+/** Nested agents and child processes are not part of the conversation. */
+function isMainAgent({ agentName, fromTunnel }: DisplayMessage): boolean {
+  // A root session gives its own output the name of the orchestrator.
+  return !fromTunnel && (agentName === undefined || agentName === ORCHESTRATOR_AGENT_NAME);
+}
+
+function makeAgentDirectory(directory: string): void {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+}
+
+function findLastError(messages: readonly DisplayMessage[]): string | null {
+  const message = messages.findLast((candidate) => candidate.rawType === 'error');
+  return message?.body.type === 'text' ? cutTextStart(message.body.text, ERROR_TEXT_LIMIT) : null;
+}
+
+/** The end of the turn at `endSeq` gives no cause, so add the last error of that turn. */
+function describeFailedTurn(messages: readonly DisplayMessage[], endSeq: number): string {
+  const earlier = messages.filter((message) => message.seq < endSeq);
+  const previousEnd = earlier.findLastIndex((message) => message.rawType === 'agent_session_end');
+  const error = findLastError(earlier.slice(previousEnd + 1));
+  return `The turn ended without success.${error ? ` Last error: ${error}` : ''}`;
+}
