@@ -224,7 +224,8 @@ describe('console_formatter', () => {
     expect(executionSummary).toContain('1s');
     expect(executionSummary).toContain('Started');
     expect(executionSummary).toContain('Ended');
-    expect(executionSummary).toContain('File Changes');
+    expect(executionSummary).toContain('Files Changed');
+    expect(executionSummary).not.toContain('File Changes');
     expect(executionSummary).toContain('Completed plan 168');
     expect(format({ type: 'token_usage', timestamp, totalTokens: 12 })).toContain('Usage');
     expect(format({ type: 'input_required', timestamp, prompt: 'Choose' })).toContain(
