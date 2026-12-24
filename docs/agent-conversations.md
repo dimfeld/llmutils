@@ -10,6 +10,8 @@ The ID of the main conversation does not change when tasks are created, used, or
 
 A new task has the title `New task`. The first message gives it a title: the first line with text, cut to 60 characters. The title is set before the process starts. The title of the main conversation does not change.
 
+The user cannot rename, close, or delete a conversation. A conversation is archived only when the user [replaces it after a failure](#start-a-new-conversation), so unused tasks stay in the selector. There is no limit on the number of tasks that run at the same time. Because they share a directory, two tasks can change the same file.
+
 ## Three IDs
 
 | ID             | What it names                            | Lifetime                                 |
