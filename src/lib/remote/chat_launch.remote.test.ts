@@ -27,7 +27,7 @@ vi.mock('#lib/server/session_context.js', async (importOriginal) => {
   return {
     ...actual,
     getManagedLaunchService: () => ({
-      enqueueChat: (input: unknown) => enqueued.push(input),
+      enqueueLaunch: (input: unknown) => enqueued.push(input),
     }),
   };
 });

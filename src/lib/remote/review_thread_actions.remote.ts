@@ -451,7 +451,7 @@ export const startFixPrThreads = command(
       otherPrUrls: () => stackUrls,
       busy: () => {
         if (!stack) return null;
-        const activity = getStackActivity(stackUrls, getSessionManager());
+        const activity = getStackActivity(stackUrls, getSessionManager(), db);
         return activity.busy
           ? { status: 'already_running', connectionId: activity.connectionId }
           : null;

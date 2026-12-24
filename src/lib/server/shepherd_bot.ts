@@ -356,7 +356,7 @@ export class ShepherdBotRunner {
         );
         if (
           cancelled.length === 0 ||
-          isStackBusy([status.pr_url], sessionManager) ||
+          isStackBusy([status.pr_url], sessionManager, this.db) ||
           countLaunchedShepherdBotActions(this.db, {
             prStatusId: status.id,
             kind: 'rerun_checks',
@@ -466,7 +466,7 @@ export class ShepherdBotRunner {
     if (!detail) {
       return false;
     }
-    return isStackBusy(stackUrlsForPr(this.db, detail.status), sessionManager);
+    return isStackBusy(stackUrlsForPr(this.db, detail.status), sessionManager, this.db);
   }
 
   private async maybeStartRun(
@@ -608,7 +608,7 @@ export class ShepherdBotRunner {
 
     // One session for each stack at a time. Fixes in different levels of one stack at the
     // same time would make the branches diverge.
-    if (isStackBusy(stackUrlsForPr(this.db, detail.status), sessionManager)) {
+    if (isStackBusy(stackUrlsForPr(this.db, detail.status), sessionManager, this.db)) {
       return reject('A session is already running in this stack');
     }
 

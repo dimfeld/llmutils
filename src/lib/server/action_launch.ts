@@ -1,15 +1,25 @@
 // The one path that starts a plan or pull request action from the web interface, on the server or on
 // a runner host. The callers load the plan or PR and give the checks and the action.
 
+import { randomUUID } from 'node:crypto';
+
 import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
+import type { ManagedMachineProvider, TimConfig } from '$tim/configSchema.js';
+import {
+  getManagedLaunch,
+  managedPlanActionSchema,
+  type ManagedLaunchTarget,
+} from '$tim/db/managed_machine.js';
 import { getProjectById } from '$tim/db/project.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import type { ActionConfig } from '$tim/launch/action_config.js';
-import type { ActionLaunchSpec } from '$tim/launch/action_spec.js';
+import type { ActionLaunchSpec, PlanAction } from '$tim/launch/action_spec.js';
 import { assertProjectSupportsGit } from '$tim/projects/git_support.js';
 
 import { loadHostActionConfig } from './action_config.js';
+import { getManagedLaunchRefusal } from './ephemeral/launch_eligibility.js';
 import { LaunchHostError, selectLaunchHost, type SelectedLaunchHost } from './launch_host.js';
 import {
   alreadyRunning,
@@ -19,7 +29,7 @@ import {
   reserveLaunch,
   type LaunchTargets,
 } from './launch_lock.js';
-import { getRemoteLaunchClient, getRunnerHub } from './session_context.js';
+import { getManagedLaunchService, getRemoteLaunchClient, getRunnerHub } from './session_context.js';
 import { startReservedLaunch } from './start_launch.js';
 
 export interface LaunchedOn {
@@ -47,9 +57,30 @@ export interface LaunchAlreadyRunning {
   message?: string;
 }
 
+/** The launch waits for a managed machine. The request ID gives its status. */
+export interface LaunchQueued {
+  status: 'queued';
+  requestId: string;
+  hostId: null;
+}
+
 export type ActionLaunchResult = LaunchStarted | LaunchUnknown | LaunchAlreadyRunning;
 
 export type ActionSpecIdentity = Pick<ActionLaunchSpec, 'requestId' | 'repositoryId' | 'target'>;
+
+/** The user wants a managed machine. */
+export interface ManagedLaunchChoice {
+  provider: ManagedMachineProvider;
+  /** A repeated request with the same ID and content does not start a second launch. */
+  requestId?: string;
+}
+
+export interface ManagedLaunchInput extends ManagedLaunchChoice {
+  serverConfig: TimConfig;
+  planUuid: string;
+  /** Actions that managed machines do not support are refused. */
+  action: PlanAction['type'];
+}
 
 export interface ActionLaunchInput {
   db: Database;
@@ -58,6 +89,8 @@ export interface ActionLaunchInput {
   projectId: number;
   /** Omit for the host that the project policy selects. */
   hostId?: string | null;
+  /** Put the launch in the queue of the managed machines, and select no host. */
+  managed?: ManagedLaunchInput;
   /** Read again before the reservation, because a PR stack can change. */
   targets: () => LaunchTargets;
   holdUntilSessionEnds?: boolean;
@@ -95,10 +128,13 @@ function selectHost(input: ActionLaunchInput): SelectedLaunchHost | LaunchAlread
   }
 }
 
-function findBlock(input: ActionLaunchInput): LaunchAlreadyRunning | null {
+function findBlock(
+  input: ActionLaunchInput,
+  excludeRequestId?: string
+): LaunchAlreadyRunning | null {
   const busy = input.busy?.();
   if (busy) return busy;
-  const conflict = getLaunchConflict(input.db, input.targets());
+  const conflict = getLaunchConflict(input.db, input.targets(), { excludeRequestId });
   if (!conflict) return null;
   console.info(`[web-ui] Not starting tim ${input.commandName}: ${conflict.message}`);
   return alreadyRunning(conflict);
@@ -139,10 +175,82 @@ async function start(
 }
 
 /**
+ * Check a plan action for a managed machine and put it in the queue. All checks run before the queue
+ * gets the request, so a refusal creates nothing. The queue row itself keeps the plan reserved.
+ */
+async function queueManagedLaunch(
+  input: ActionLaunchInput,
+  managed: ManagedLaunchInput
+): Promise<LaunchQueued | LaunchAlreadyRunning> {
+  const { db, projectId, checkEligibility } = input;
+  const { provider, planUuid, serverConfig, requestId = randomUUID() } = managed;
+  if (input.hostId) error(400, 'Choose either a host or a managed machine provider.');
+  const action = managedPlanActionSchema.safeParse(managed.action);
+  if (!action.success) {
+    error(400, `\`tim ${input.commandName}\` cannot run on a managed machine.`);
+  }
+  const service = getManagedLaunchService();
+  if (!service) {
+    error(400, 'Managed launches are not available on this server. See the server log.');
+  }
+
+  const target: ManagedLaunchTarget = { kind: 'plan', planUuid, action: action.data };
+  const enqueue = (): LaunchQueued => {
+    try {
+      service.enqueueLaunch({ requestId, projectId, target, request: {} });
+    } catch (err) {
+      // The stored content is different.
+      error(400, (err as Error).message);
+    }
+    return { status: 'queued', requestId, hostId: null };
+  };
+  // A repeated request gets the stored launch, also when the plan changed after the first request.
+  if (getManagedLaunch(db, requestId)) return enqueue();
+
+  const refuse = (): void => {
+    const refusal = getManagedLaunchRefusal(db, serverConfig, {
+      provider,
+      project_id: projectId,
+      target,
+    });
+    if (refusal !== null) error(400, refusal);
+  };
+  refuse();
+  // The machine has the config that decides. A checkout on the server only gives an early answer.
+  const path = input.needsConfig ? getPrimaryWorkspacePath(db, projectId) : null;
+  let config: ActionConfig | undefined;
+  if (path) {
+    try {
+      config = await loadHostActionConfig(db, null, projectId, {
+        kind: 'server',
+        host: null,
+        path,
+        projectKind: 'repository',
+      });
+    } catch (err) {
+      error(500, (err as Error).message);
+    }
+  }
+  await refreshLaunchLocks(db, input.targets());
+  await checkEligibility?.(config);
+
+  // No await between these checks and the queue.
+  refuse();
+  return findBlock(input, requestId) ?? enqueue();
+}
+
+/**
  * Select the host, check, reserve the targets, and start the action. Throws a SvelteKit `HttpError`
  * with the reason when it cannot start.
  */
-export async function launchAction(input: ActionLaunchInput): Promise<ActionLaunchResult> {
+export function launchAction(
+  input: ActionLaunchInput & { managed?: undefined }
+): Promise<ActionLaunchResult>;
+export function launchAction(input: ActionLaunchInput): Promise<ActionLaunchResult | LaunchQueued>;
+export async function launchAction(
+  input: ActionLaunchInput
+): Promise<ActionLaunchResult | LaunchQueued> {
+  if (input.managed) return queueManagedLaunch(input, input.managed);
   const { db, needsConfig, checkEligibility } = input;
   if (!needsConfig) await checkEligibility?.(undefined);
 

@@ -840,7 +840,7 @@ export class DraftPreparationRunner {
     await refreshLaunchLocks(this.db, { prUrls: [prUrl] });
     // No await between the busy check and the reservation: the shepherd bot uses the same one.
     const sessionManager = this.options.getSessionManager?.() ?? null;
-    if (isStackBusy(stackUrlsForPr(this.db, status), sessionManager)) {
+    if (isStackBusy(stackUrlsForPr(this.db, status), sessionManager, this.db)) {
       return;
     }
     const requestId = this.reserveStep('pr-fix', prUrl, step.host, sessionManager);
@@ -994,7 +994,7 @@ export class DraftPreparationRunner {
       .every((other) => ['prepared', 'failed', 'ended'].includes(other.state));
     const sessionManager = this.options.getSessionManager?.() ?? null;
     const { status } = getPrStatusByUrl(this.db, prUrl)!;
-    if (!othersDone || isStackBusy(stackUrlsForPr(this.db, status), sessionManager)) {
+    if (!othersDone || isStackBusy(stackUrlsForPr(this.db, status), sessionManager, this.db)) {
       return;
     }
     const plan = preparation.plan_uuid ? getPlanByUuid(this.db, preparation.plan_uuid) : null;
@@ -1028,7 +1028,7 @@ export class DraftPreparationRunner {
     if (!step) return;
     await refreshLaunchLocks(this.db, { prUrls: [prUrl] });
     // No await between the busy check and the reservation: the shepherd bot uses the same one.
-    if (isStackBusy(stackUrlsForPr(this.db, status), sessionManager)) {
+    if (isStackBusy(stackUrlsForPr(this.db, status), sessionManager, this.db)) {
       return;
     }
     const requestId = this.reserveStep('proof', prUrl, step.host, sessionManager);

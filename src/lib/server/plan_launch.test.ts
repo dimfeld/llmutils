@@ -5,7 +5,7 @@ import { openDatabase } from '$tim/db/database.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { getPlanDetail } from './db_queries.js';
-import { isPlanEligibleForAgent } from './plan_launch.js';
+import { isPlanEligibleForAgent } from './plan_eligibility.js';
 
 let db: Database;
 

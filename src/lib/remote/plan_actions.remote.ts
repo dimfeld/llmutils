@@ -1,10 +1,11 @@
-import { command } from '$app/server';
+import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 import * as z from 'zod';
 
 import { getChildPlansForEpic, getPlanDetail } from '#lib/server/db_queries.js';
 import { isLocalReturnPath } from '#lib/utils/local_return_path.js';
+import { getManagedPlanLaunchStatus } from '#lib/server/ephemeral/managed_launch_service.js';
 import { getServerContext } from '#lib/server/init.js';
 import type { ActionConfig } from '$tim/launch/action_config.js';
 import { queuePlanForAutoRun } from '#lib/server/plan_metadata.js';
@@ -13,8 +14,9 @@ import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/setting
 import { launchAction } from '#lib/server/action_launch.js';
 import {
   launchAgent,
-  launchGenerate,
   launchPlanAction,
+  launchStandardAction,
+  type ManagedCapableLaunchResult,
   type PlanDetail,
   type PlanDetailResult,
 } from '#lib/server/plan_launch.js';
@@ -26,6 +28,8 @@ import {
 import { loadProofStatus } from '#lib/server/proof_currency.js';
 import { hasUploadableArtifacts } from '#lib/utils/artifact_upload_eligibility.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
+import { MANAGED_MACHINE_PROVIDERS } from '$tim/configSchema.js';
+import type { ManagedPlanAction } from '$tim/db/managed_machine.js';
 import { getAgentMultiPlansForProject } from '$tim/commands/agent_multi/plan_loader.js';
 import { getPlanByPlanId, getPlanByUuid } from '$tim/db/plan.js';
 import { validateSelection, type AgentMultiPlan } from '$tim/commands/agent_multi/orchestrator.js';
@@ -49,12 +53,45 @@ function isPlanEligibleForChat(plan: PlanDetail): plan is PlanDetailResult {
   return plan != null;
 }
 
-export const startGenerate = command(planLaunchSchema, async ({ planUuid, hostId }) =>
-  launchGenerate(planUuid, hostId)
+const managedLaunchSchema = planLaunchSchema
+  .extend({
+    /**
+     * Run the action on a managed machine of this provider. The result is then `queued`, and
+     * `getManagedPlanLaunch` gives the status. No component of the web interface sends it yet.
+     */
+    provider: z.enum(MANAGED_MACHINE_PROVIDERS).optional(),
+    /** Makes a repeated request idempotent. Only with `provider`. */
+    requestId: z.uuid().optional(),
+  })
+  .refine(({ provider, requestId }) => provider || requestId === undefined, {
+    message: 'A request ID is only valid for a managed machine',
+  });
+
+function launchStandard(
+  type: ManagedPlanAction,
+  { planUuid, hostId, provider, requestId }: z.infer<typeof managedLaunchSchema>
+): Promise<ManagedCapableLaunchResult> {
+  return launchStandardAction(type, planUuid, {
+    hostId,
+    managed: provider && { provider, requestId },
+  });
+}
+
+export const startGenerate = command(managedLaunchSchema, async (request) =>
+  launchStandard('generate', request)
 );
 
-export const startAgent = command(planLaunchSchema, async ({ planUuid, hostId }) =>
-  launchAgent(planUuid, hostId)
+export const startAgent = command(managedLaunchSchema, async (request) =>
+  launchStandard('agent', request)
+);
+
+/** The status of a plan launch on a managed machine. Null for an unknown request ID. */
+export const getManagedPlanLaunch = query(
+  z.object({ requestId: z.uuid() }),
+  async ({ requestId }) => {
+    const { db } = await getServerContext();
+    return getManagedPlanLaunchStatus(db, requestId);
+  }
 );
 
 /** With auto-run on, the plan goes into the queue, and the host choice of the page has no effect. */
@@ -237,19 +274,8 @@ export const startMerge = command(planLaunchSchema, async ({ planUuid, hostId })
   })
 );
 
-function isPlanEligibleForReview(plan: PlanDetail): plan is PlanDetailResult {
-  return plan != null && plan.status === 'needs_review';
-}
-
-export const startReview = command(planLaunchSchema, async ({ planUuid, hostId }) =>
-  launchPlanAction({
-    commandName: 'review',
-    planUuid,
-    hostId,
-    action: { type: 'review' },
-    isEligible: isPlanEligibleForReview,
-    eligibilityError: 'Plan is not eligible for review',
-  })
+export const startReview = command(managedLaunchSchema, async (request) =>
+  launchStandard('review', request)
 );
 
 export const startAutoreview = command(planLaunchSchema, async ({ planUuid, hostId }) =>
@@ -393,17 +419,8 @@ function isEligibleForProofOnHost(
   return isPlanEligibleForProofWithConfigured(plan, config?.proofConfigured === true);
 }
 
-export const startProof = command(planLaunchSchema, async ({ planUuid, hostId }) =>
-  launchPlanAction({
-    commandName: 'proof',
-    planUuid,
-    hostId,
-    action: { type: 'proof' },
-    needsConfig: true,
-    gate: assertProofConfigured,
-    isEligible: isEligibleForProofOnHost,
-    eligibilityError: 'Plan is not eligible for proof generation',
-  })
+export const startProof = command(managedLaunchSchema, async (request) =>
+  launchStandard('proof', request)
 );
 
 /** Starts a fix session for the stored proof failures, and then proof for the failed scenarios. */

@@ -59,6 +59,10 @@ const SQL_ACTIVE_LAUNCH = "state IN ('assigned', 'running', 'unknown')";
 /** A launch that stops its machine from becoming idle, being reused, or being deleted. */
 const SQL_BLOCKING_LAUNCH = `(${SQL_ACTIVE_LAUNCH} OR delivery_status IN ('pending', 'failed'))`;
 
+/** The plan actions that a managed machine can run. */
+export const managedPlanActionSchema = z.enum(['generate', 'agent', 'review', 'proof']);
+export type ManagedPlanAction = z.infer<typeof managedPlanActionSchema>;
+
 // The stored JSON has only these keys, so that environment values and tokens cannot get into it.
 export const managedLaunchTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -75,7 +79,7 @@ export const managedLaunchTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('plan'),
     planUuid: planIdentitySchema.shape.planUuid,
-    action: z.enum(['generate', 'agent', 'review', 'proof']),
+    action: managedPlanActionSchema,
   }),
 ]);
 export type ManagedLaunchTarget = z.infer<typeof managedLaunchTargetSchema>;
@@ -538,6 +542,22 @@ export function listManagedLaunchesByState(
     )
     .all(provider, state)
     .map(toManagedLaunch);
+}
+
+/** The plan launches that wait, run, or possibly run, oldest first. They keep their plans busy. */
+export function listOpenManagedPlanLaunches(
+  db: Database
+): Array<ManagedLaunch & { target: Extract<ManagedLaunchTarget, { kind: 'plan' }> }> {
+  return db
+    .prepare<RawManagedLaunch, []>(
+      `SELECT * FROM managed_launch
+       WHERE (state = 'queued' OR ${SQL_ACTIVE_LAUNCH}) AND action IS NOT NULL ORDER BY id`
+    )
+    .all()
+    .map(toManagedLaunch)
+    .flatMap((launch) =>
+      launch.target.kind === 'plan' ? [{ ...launch, target: launch.target }] : []
+    );
 }
 
 /**

@@ -2,9 +2,9 @@ import type { Database } from 'bun:sqlite';
 
 import type { TimConfig } from '$tim/configSchema.js';
 import type { ManagedLaunch } from '$tim/db/managed_machine.js';
-import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
+import { getPlanActionRefusal, loadPlanEligibilityData } from '../plan_eligibility.js';
 import { getCloneRefusal } from './clone_refusal.js';
 
 /**
@@ -30,9 +30,11 @@ export function getManagedLaunchRefusal(
     return `Project ${name} requires a specific host, so it cannot run on a managed machine`;
   }
   if (launch.target.kind === 'plan') {
-    const plan = getPlanByUuid(db, launch.target.planUuid);
-    if (plan?.project_id !== project.id) return `The plan does not exist in project ${name}`;
+    const plan = loadPlanEligibilityData(db, launch.target.planUuid);
+    if (plan?.projectId !== project.id) return `The plan does not exist in project ${name}`;
     if (plan.status === 'cancelled') return 'The plan is cancelled';
+    // The config of the machine is not known here. The worker checks it after the preparation.
+    return getPlanActionRefusal(launch.target.action, plan);
   }
   return null;
 }

@@ -31,7 +31,9 @@ export interface StackActivity {
  */
 export function getStackActivity(
   urls: readonly string[],
-  sessionManager: StackSessionManager | null
+  sessionManager: StackSessionManager | null,
+  /** Finds also the plan launches on managed machines. */
+  db?: Database
 ): StackActivity {
   for (const url of urls) {
     const session = sessionManager?.hasActiveSessionForPr(url, [...SHEPHERD_BOT_FIX_COMMANDS]);
@@ -39,12 +41,13 @@ export function getStackActivity(
       return { busy: true, connectionId: session.connectionId };
     }
   }
-  return { busy: urls.some((url) => isPrLaunching(url)) };
+  return { busy: urls.some((url) => isPrLaunching(url, db)) };
 }
 
 export function isStackBusy(
   urls: readonly string[],
-  sessionManager: StackSessionManager | null
+  sessionManager: StackSessionManager | null,
+  db?: Database
 ): boolean {
-  return getStackActivity(urls, sessionManager).busy;
+  return getStackActivity(urls, sessionManager, db).busy;
 }

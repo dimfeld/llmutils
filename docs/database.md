@@ -838,6 +838,7 @@ Migration v110 added the registry of [managed machines](runner.md#managed-machin
 - `setup_script_path` and `setup_script_hash` are the script of the last successful setup of a machine. `recordManagedMachineSetup()` sets them, and `clearManagedMachineSetup()` removes them, so that the next [preparation](runner.md#project-preparation) runs the script again.
 - `enqueueManagedLaunch()` is idempotent by `request_id`. The same content returns the first row (also a cancelled one, which does not enter the queue again). Other content throws.
 - `claimNextManagedLaunch()` examines only the oldest queued launch of a provider, in one transaction. It refuses the launch, assigns a machine, or reports that it must wait. See the [launch queue](runner.md#launch-queue).
+- `listOpenManagedPlanLaunches()` gives the plan launches that are `queued` or active. The [conflict check](runner.md#managed-plan-actions) of all launches uses it.
 - `refuseManagedLaunch()` is the only way to make a launch without a machine `failed`. It sets the delivery status to `not_required`.
 - `countActiveManagedMachines()` counts the machines that use a slot: all that are not `hibernated` or `destroyed`, and each sleeping machine with an active launch.
 - Only a `queued` launch can be cancelled with `cancelManagedLaunch()`. A finished launch (`completed`, `failed`, `cancelled`) keeps its state, but its delivery status and links can change.

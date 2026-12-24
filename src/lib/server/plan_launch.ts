@@ -2,12 +2,20 @@ import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
 import { getPlanByUuid } from '$tim/db/plan.js';
+import type { ManagedPlanAction } from '$tim/db/managed_machine.js';
 import type { ActionConfig } from '$tim/launch/action_config.js';
 import type { PlanAction, PlanIdentity } from '$tim/launch/action_spec.js';
 
-import { launchAction, type ActionLaunchResult, type LaunchStarted } from './action_launch.js';
+import {
+  launchAction,
+  type ActionLaunchResult,
+  type LaunchQueued,
+  type LaunchStarted,
+  type ManagedLaunchChoice,
+} from './action_launch.js';
 import { getPlanDetail } from './db_queries.js';
 import { getServerContext } from './init.js';
+import { getPlanActionRefusal } from './plan_eligibility.js';
 
 export type PlanDetail = Awaited<ReturnType<typeof getPlanDetail>>;
 export type PlanDetailResult = NonNullable<PlanDetail>;
@@ -16,34 +24,8 @@ export type LaunchResult =
   | (LaunchStarted & { planId: number })
   | Exclude<ActionLaunchResult, LaunchStarted>;
 
-function isPlanEligibleForGenerate(plan: PlanDetail): plan is PlanDetailResult {
-  return (
-    plan != null &&
-    plan.status !== 'done' &&
-    plan.status !== 'needs_review' &&
-    plan.status !== 'review_deferred' &&
-    plan.status !== 'reviewed' &&
-    plan.status !== 'cancelled' &&
-    plan.status !== 'deferred'
-  );
-}
-
-export function isPlanEligibleForAgent(plan: PlanDetail): plan is PlanDetailResult {
-  if (
-    plan == null ||
-    !plan.runnable ||
-    plan.status === 'done' ||
-    plan.status === 'needs_review' ||
-    plan.status === 'review_deferred' ||
-    plan.status === 'reviewed' ||
-    plan.status === 'cancelled' ||
-    plan.status === 'deferred'
-  ) {
-    return false;
-  }
-
-  return true;
-}
+/** The result of a launch that can also wait for a managed machine. */
+export type ManagedCapableLaunchResult = LaunchResult | (LaunchQueued & { planId: number });
 
 export interface PlanLaunchInput {
   /** For logs and reservation messages. */
@@ -51,12 +33,18 @@ export interface PlanLaunchInput {
   planUuid: string;
   /** Omit for the host that the project policy selects. */
   hostId?: string;
+  /** Run the action on a managed machine. Only some actions support this. */
+  managed?: ManagedLaunchChoice;
   action: PlanAction;
-  isEligible: (plan: PlanDetail, config: ActionConfig | undefined) => plan is PlanDetailResult;
-  eligibilityError: string;
+  /** The plan can start the action. Give `eligibilityError` too. */
+  isEligible?: (plan: PlanDetailResult, config: ActionConfig | undefined) => boolean;
+  eligibilityError?: string;
   /** True when a check needs the config of the selected host. */
   needsConfig?: boolean;
-  /** Checks before `isEligible`. Throws an `HttpError` when the action is not possible. */
+  /**
+   * Checks before `isEligible`. Throws an `HttpError` when the action is not possible. The config of
+   * a managed launch is undefined when only its machine will have it.
+   */
   gate?: (config: ActionConfig | undefined, plan: PlanDetailResult) => void | Promise<void>;
   beforeSpawn?: (plan: PlanDetailResult, db: Database) => void | Promise<void>;
 }
@@ -65,9 +53,15 @@ export interface PlanLaunchInput {
  * Start a `tim` command for a plan on the server or on a runner host, unless the plan is busy.
  * Throws a SvelteKit `HttpError` with the reason when it cannot start.
  */
-export async function launchPlanAction(input: PlanLaunchInput): Promise<LaunchResult> {
+export function launchPlanAction(
+  input: PlanLaunchInput & { managed?: undefined }
+): Promise<LaunchResult>;
+export function launchPlanAction(input: PlanLaunchInput): Promise<ManagedCapableLaunchResult>;
+export async function launchPlanAction(
+  input: PlanLaunchInput
+): Promise<ManagedCapableLaunchResult> {
   const { planUuid } = input;
-  const { db } = await getServerContext();
+  const { db, config: serverConfig } = await getServerContext();
   const row = getPlanByUuid(db, planUuid);
   if (!row) error(404, 'Plan not found');
   let plan: PlanDetailResult | undefined;
@@ -79,12 +73,20 @@ export async function launchPlanAction(input: PlanLaunchInput): Promise<LaunchRe
     projectId: row.project_id,
     hostId: input.hostId,
     targets: () => ({ planUuids: [planUuid] }),
+    managed: input.managed && {
+      ...input.managed,
+      serverConfig,
+      planUuid,
+      action: input.action.type,
+    },
     needsConfig: input.needsConfig,
     checkEligibility: async (config) => {
       const latest = await getPlanDetail(db, planUuid, config?.finish);
       if (!latest) error(404, 'Plan not found');
       await input.gate?.(config, latest);
-      if (!input.isEligible(latest, config)) error(400, input.eligibilityError);
+      if (input.isEligible && !input.isEligible(latest, config)) {
+        error(400, input.eligibilityError ?? 'The plan is not eligible for this action');
+      }
       plan = latest;
     },
     beforeSpawn: () => input.beforeSpawn?.(plan!, db),
@@ -95,27 +97,47 @@ export async function launchPlanAction(input: PlanLaunchInput): Promise<LaunchRe
       action: input.action,
     }),
   });
+  if (result.status === 'queued') return { ...result, planId: row.plan_id };
   return result.status === 'started' ? { ...result, planId: plan!.planId } : result;
 }
 
-export function launchGenerate(planUuid: string, hostId?: string): Promise<LaunchResult> {
+export interface StandardLaunchOptions {
+  hostId?: string;
+  managed?: ManagedLaunchChoice;
+}
+
+/** Start generate, agent, review, or proof. These actions can also run on a managed machine. */
+export function launchStandardAction(
+  type: ManagedPlanAction,
+  planUuid: string,
+  { hostId, managed }: StandardLaunchOptions = {}
+): Promise<ManagedCapableLaunchResult> {
   return launchPlanAction({
-    commandName: 'generate',
+    commandName: type,
     planUuid,
     hostId,
-    action: { type: 'generate' },
-    isEligible: isPlanEligibleForGenerate,
-    eligibilityError: 'Plan is not eligible for generate',
+    managed,
+    action: { type },
+    needsConfig: type === 'proof',
+    gate: (config, plan) => {
+      const refusal = getPlanActionRefusal(type, plan, config);
+      if (refusal !== null) error(400, refusal);
+    },
   });
 }
 
+function launchOnHost(
+  type: ManagedPlanAction,
+  planUuid: string,
+  hostId?: string
+): Promise<LaunchResult> {
+  return launchStandardAction(type, planUuid, { hostId }) as Promise<LaunchResult>;
+}
+
+export function launchGenerate(planUuid: string, hostId?: string): Promise<LaunchResult> {
+  return launchOnHost('generate', planUuid, hostId);
+}
+
 export function launchAgent(planUuid: string, hostId?: string): Promise<LaunchResult> {
-  return launchPlanAction({
-    commandName: 'agent',
-    planUuid,
-    hostId,
-    action: { type: 'agent' },
-    isEligible: isPlanEligibleForAgent,
-    eligibilityError: 'Plan is not eligible for agent',
-  });
+  return launchOnHost('agent', planUuid, hostId);
 }

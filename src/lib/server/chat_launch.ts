@@ -98,7 +98,7 @@ export interface ChatLaunchDeps {
   /** Replaces the real process start for launches on the server host, for tests. */
   spawn?: SpawnDetachedTimProcess;
   /** Null or omitted when this server cannot do managed launches. */
-  managedLaunches?: Pick<ManagedLaunchService, 'enqueueChat'> | null;
+  managedLaunches?: Pick<ManagedLaunchService, 'enqueueLaunch'> | null;
   /** The server config, for the checks of a managed launch. */
   config?: TimConfig;
 }
@@ -331,7 +331,7 @@ function queueManagedChat(
   );
 
   try {
-    managedLaunches.enqueueChat({
+    managedLaunches.enqueueLaunch({
       requestId: chatId,
       projectId: project.id,
       target,

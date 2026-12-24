@@ -1,34 +1,42 @@
 /**
- * Does the work of a managed project chat on its machine: it prepares the machine and sends the
- * chat to its runner. See `docs/runner.md`.
+ * Does the work of a managed launch (a project chat or a plan action) on its machine: it prepares
+ * the machine and sends the launch to its runner. See `docs/runner.md`.
  */
 import type { Database } from 'bun:sqlite';
 
 import { redactSecrets } from '../../../common/redact_secrets.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { listJobsForLaunch } from '$tim/db/job.js';
+import { getHost } from '$tim/db/host.js';
 import { deleteLaunchedChat, insertLaunchedChat } from '$tim/db/launched_chat.js';
 import {
+  getManagedMachine,
   setManagedMachinePhase,
   type ManagedLaunch,
   type ManagedMachine,
 } from '$tim/db/managed_machine.js';
+import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
+import type { PlanActionLaunchSpec } from '$tim/launch/action_spec.js';
 import { buildRepositoryChatPrompt } from '$tim/launch/chat_prompts.js';
 import type { ChatLaunchSpec } from '$tim/launch/launch_request.js';
 
+import { loadHostActionConfig } from '../action_config.js';
 import { getSessionToolSet } from '../chat_launch.js';
+import { refreshLaunchLocks } from '../launch_lock.js';
+import { getPlanActionRefusal, loadPlanEligibilityData } from '../plan_eligibility.js';
 import type { ProjectHostSetupDeps } from '../project_host_setup.js';
 import type { RemoteLaunchClient, RemoteLaunchResult } from '../remote_launch.js';
 import type { RunnerHub } from '../runner_hub.js';
-import type { SessionManager } from '../session_manager.js';
+import type { SessionData, SessionManager } from '../session_manager.js';
 import { readAgentSupply, type ManagedExecutor } from './agent_credentials.js';
 import type {
   ManagedDispatchResult,
   ManagedLaunchContext,
   ManagedLaunchWorker,
 } from './launch_queue.js';
+import { getRequiredPlanBranch } from './plan_base_branch.js';
 import { prepareManagedMachine } from './project_prepare.js';
 import { enrollRunner, type EnrollRunnerInput } from './runner_enrollment.js';
 import { installRunner, type RunnerInstallation } from './runner_install.js';
@@ -46,7 +54,7 @@ done
 echo none`;
 
 const UNREDACTED_HOST_ERROR =
-  'The host could not start the chat. The server restarted after the launch, so the error text of the host is not shown.';
+  'The host could not start the launch. The server restarted after the launch, so the error text of the host is not shown.';
 
 /** Replaces parts of the preparation, for tests. */
 export interface ManagedPreparationOptions {
@@ -60,7 +68,7 @@ export interface ManagedPreparationOptions {
   tools?: ToolOptions;
 }
 
-export interface ManagedChatWorkerOptions {
+export interface ManagedMachineWorkerOptions {
   db: Database;
   config: TimConfig;
   adapter: SpritesAdapter;
@@ -71,8 +79,13 @@ export interface ManagedChatWorkerOptions {
   preparation?: ManagedPreparationOptions;
   /** Gets a result that arrives after the launch timeout. */
   onLateResult: (hostId: string, requestId: string, result: RemoteLaunchResult) => void;
-  /** A chat was sent to the host. */
+  /** A launch was sent to the host. */
   onDispatched?: (hostId: string) => void;
+}
+
+/** The launch that a session claims. The chat ID of a managed chat is the ID of its launch. */
+export function getSessionLaunchId(session: Pick<SessionData, 'sessionInfo'>): string | undefined {
+  return session.sessionInfo.projectChatId ?? session.sessionInfo.launchRequestId;
 }
 
 /** The result of a launch request, as the queue needs it. */
@@ -82,31 +95,52 @@ export function toDispatchResult(result: RemoteLaunchResult): ManagedDispatchRes
   return { status: 'not_started', error: result.error };
 }
 
-function managedExecutor(launch: ManagedLaunch): ManagedExecutor {
+/**
+ * The agents that need their credentials. The commands of a plan select their executors from the
+ * config of the project and can use more than one, so they get each configured agent.
+ */
+function managedExecutors(config: TimConfig, launch: ManagedLaunch): ManagedExecutor[] {
+  if (launch.target.kind === 'plan') {
+    const agents = config.managedMachines?.agents;
+    const executors: ManagedExecutor[] = [
+      ...(agents?.claudeCode ? (['claude-code'] as const) : []),
+      ...(agents?.codex ? (['codex-cli'] as const) : []),
+    ];
+    if (executors.length === 0) {
+      throw new Error(
+        'managedMachines.agents has no credentials. Set managedMachines.agents.claudeCode or managedMachines.agents.codex.'
+      );
+    }
+    return executors;
+  }
   const { executor } = launch.request;
-  return executor === 'codex' || executor === 'codex-cli' ? 'codex-cli' : 'claude-code';
+  return [executor === 'codex' || executor === 'codex-cli' ? 'codex-cli' : 'claude-code'];
 }
 
-export class ManagedChatWorker implements ManagedLaunchWorker {
+export class ManagedMachineWorker implements ManagedLaunchWorker {
   /** The credentials that this process sent to machines, for the redaction of host errors. */
   private readonly secrets = new Set<string>();
   /** The launches that this process prepared, so that `secrets` has all their credentials. */
   private readonly preparedLaunches = new Set<string>();
 
-  constructor(private readonly options: ManagedChatWorkerOptions) {}
+  constructor(private readonly options: ManagedMachineWorkerOptions) {}
 
   async prepare(context: ManagedLaunchContext): Promise<void> {
-    const { launch, machine } = context;
-    if (launch.target.kind !== 'project_chat') {
-      throw new Error('Plan launches on managed machines are not supported yet');
+    const { prepare } = this.options.preparation ?? {};
+    if (prepare) {
+      this.preparedLaunches.add(context.launch.request_id);
+      await prepare(context);
+    } else {
+      await this.prepareMachine(context);
     }
+    await this.checkPreparedPlan(context);
+  }
+
+  private async prepareMachine({ launch, machine }: ManagedLaunchContext): Promise<void> {
     const { db, config, adapter, hub, setupDeps, preparation = {} } = this.options;
-    if (preparation.prepare) {
-      this.preparedLaunches.add(launch.request_id);
-      return preparation.prepare(context);
-    }
-    const executor = managedExecutor(launch);
-    for (const secret of (await readAgentSupply(config, [executor])).secrets) {
+    const { target } = launch;
+    const executors = managedExecutors(config, launch);
+    for (const secret of (await readAgentSupply(config, executors)).secrets) {
       this.secrets.add(secret);
     }
     this.preparedLaunches.add(launch.request_id);
@@ -129,7 +163,6 @@ export class ManagedChatWorker implements ManagedLaunchWorker {
       installation,
       ...preparation.enrollment,
     });
-    // Without a base branch: `tim chat` checks out the branch of a pull request itself.
     await prepareManagedMachine({
       db,
       config,
@@ -137,13 +170,90 @@ export class ManagedChatWorker implements ManagedLaunchWorker {
       deps: setupDeps,
       machineId: machine.id,
       executablePath: installation.executablePath,
-      executors: [executor],
+      executors,
+      // Not for a chat: `tim chat` checks out the branch of a pull request itself.
+      baseBranch:
+        target.kind === 'plan'
+          ? getRequiredPlanBranch(db, config, target.planUuid, target.action)
+          : undefined,
       tools: preparation.tools,
     });
   }
 
-  async dispatch({ launch, machine }: ManagedLaunchContext): Promise<ManagedDispatchResult> {
+  /**
+   * The checks of a plan that need the machine or a wait. The queue then does the other checks again
+   * immediately before the dispatch.
+   */
+  private async checkPreparedPlan({ launch, machine }: ManagedLaunchContext): Promise<void> {
+    const { target } = launch;
+    if (target.kind !== 'plan') return;
+    const { db, client } = this.options;
+    if (target.action === 'proof') {
+      const hostId = getManagedMachine(db, machine.id)!.host_id!;
+      const path = getProjectHostLocation(db, launch.project_id!, hostId)?.path;
+      if (!path) throw new Error('The project is not ready on the machine');
+      const config = await loadHostActionConfig(db, client, launch.project_id!, {
+        kind: 'runner',
+        host: getHost(db, hostId),
+        path,
+        projectKind: 'repository',
+      });
+      const plan = loadPlanEligibilityData(db, target.planUuid);
+      const refusal = plan && getPlanActionRefusal(target.action, plan, config);
+      if (refusal) throw new Error(refusal);
+    }
+    await refreshLaunchLocks(db, { planUuids: [target.planUuid] });
+  }
+
+  async dispatch(context: ManagedLaunchContext): Promise<ManagedDispatchResult> {
+    return context.launch.target.kind === 'plan'
+      ? this.dispatchPlan(context)
+      : this.dispatchChat(context);
+  }
+
+  private async dispatchPlan({
+    launch,
+    machine,
+  }: ManagedLaunchContext): Promise<ManagedDispatchResult> {
+    const { db } = this.options;
+    const { target } = launch;
+    const hostId = machine.host_id;
+    const project = launch.project_id === null ? null : getProjectById(db, launch.project_id);
+    const location = project && hostId ? getProjectHostLocation(db, project.id, hostId) : null;
+    const plan = target.kind === 'plan' ? getPlanByUuid(db, target.planUuid) : null;
+    if (target.kind !== 'plan' || !plan || !hostId || location?.state !== 'ready') {
+      return { status: 'not_started', error: 'The project is not ready on the machine' };
+    }
+    const spec: PlanActionLaunchSpec = {
+      kind: 'plan-action',
+      requestId: launch.request_id,
+      repositoryId: project!.repository_id,
+      target: { path: location.path, projectKind: 'repository' },
+      planId: plan.plan_id,
+      planUuid: plan.uuid,
+      action: { type: target.action },
+    };
+    return this.send(launch.request_id, hostId, spec);
+  }
+
+  private async send(
+    requestId: string,
+    hostId: string,
+    spec: ChatLaunchSpec | PlanActionLaunchSpec
+  ): Promise<ManagedDispatchResult> {
     const { db, client, onLateResult, onDispatched } = this.options;
+    const result = await client.requestLaunch(hostId, spec, { onLateResult });
+    // Only a chat has this record.
+    if (!result.ok && !result.timedOut && !result.hostRemoved) deleteLaunchedChat(db, requestId);
+    onDispatched?.(hostId);
+    return this.toSafeResult(requestId, result);
+  }
+
+  private async dispatchChat({
+    launch,
+    machine,
+  }: ManagedLaunchContext): Promise<ManagedDispatchResult> {
+    const { db } = this.options;
     const hostId = machine.host_id;
     const project = launch.project_id === null ? null : getProjectById(db, launch.project_id);
     const location = project && hostId ? getProjectHostLocation(db, project.id, hostId) : null;
@@ -184,12 +294,7 @@ export class ManagedChatWorker implements ManagedLaunchWorker {
         title: request.title,
       });
     }
-    const result = await client.requestLaunch(hostId, spec, { onLateResult });
-    if (!result.ok && !result.timedOut && !result.hostRemoved) {
-      deleteLaunchedChat(db, launch.request_id);
-    }
-    onDispatched?.(hostId);
-    return this.toSafeResult(launch.request_id, result);
+    return this.send(launch.request_id, hostId, spec);
   }
 
   /**
@@ -221,15 +326,14 @@ export class ManagedChatWorker implements ManagedLaunchWorker {
     };
   }
 
-  /** A session of the chat on the host of the machine. The chat ID of a session is only a claim. */
+  /** A session of the launch on the host of the machine. The IDs of a session are only a claim. */
   findSession(
-    chatId: string,
+    requestId: string,
     machine: ManagedMachine
   ): { connectionId: string; status: string } | null {
     if (!machine.host_id) return null;
     const sessions = [...this.options.manager.getStoredSessions()].filter(
-      (session) =>
-        session.hostId === machine.host_id && session.sessionInfo.projectChatId === chatId
+      (session) => session.hostId === machine.host_id && getSessionLaunchId(session) === requestId
     );
     return sessions.find((session) => session.status === 'active') ?? sessions[0] ?? null;
   }

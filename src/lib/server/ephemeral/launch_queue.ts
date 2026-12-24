@@ -83,6 +83,11 @@ export interface ManagedLaunchQueueOptions {
   registerMachine: ClaimManagedLaunchOptions['registerMachine'];
   worker: ManagedLaunchWorker;
   /**
+   * Why other work blocks the launch immediately before the dispatch, or null. The launch itself is
+   * not other work. The text is safe to show.
+   */
+  findOtherWork?: (launch: ManagedLaunch) => string | null;
+  /**
    * Removes a machine that never had a dispatched launch, after a failure before the dispatch. The
    * machine is then `destroying`. Without this, the machine becomes `needs_attention`.
    */
@@ -284,6 +289,14 @@ export class ManagedLaunchQueue {
       return;
     }
     if (this.stopped) return;
+
+    // The preparation takes minutes. No await between these checks and the dispatch.
+    const lateRefusal =
+      this.check(context.launch) ?? this.options.findOtherWork?.(context.launch) ?? null;
+    if (lateRefusal !== null) {
+      this.failBeforeDispatch(context.launch, lateRefusal);
+      return;
+    }
 
     setManagedMachinePhase(db, context.machine.id, 'online');
     // Store this before the call: `assigned` then proves that nothing was sent.

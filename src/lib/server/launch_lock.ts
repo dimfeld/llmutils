@@ -27,6 +27,9 @@
  * one plan do not, and two plans that share no PR do not. The same checked keys apply to running
  * sessions and to valid workspace locks.
  *
+ * The plan launches on managed machines are not in this registry. Their rows in `managed_launch`
+ * own the same keys from the request until the exit, and the conflict check reads them.
+ *
  * The reservations are in memory. Those of runner hosts are also in the database and come back
  * as `unknown` after a restart.
  */
@@ -40,6 +43,12 @@ import {
   insertLaunchReservation,
   listLaunchReservations,
 } from '$tim/db/launch_reservation.js';
+import {
+  getManagedMachine,
+  listOpenManagedPlanLaunches,
+  type ManagedLaunchState,
+} from '$tim/db/managed_machine.js';
+import { getHost } from '$tim/db/host.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getLinkedPlansByPrUrl, getPrStatusForPlan } from '$tim/db/pr_status.js';
 import { getActiveWorkspacesForPlan } from '$tim/db/workspace_lock.js';
@@ -91,7 +100,11 @@ export interface ReserveLaunchInput extends LaunchTargets {
 
 /** What blocks a launch. */
 export interface LaunchConflict {
-  state: ReservationState | 'running' | 'workspace_locked';
+  /**
+   * `managed_waiting` (in the queue or in preparation) and `managed_unknown` are launches on managed
+   * machines. The user cannot clear them.
+   */
+  state: ReservationState | 'running' | 'workspace_locked' | 'managed_waiting' | 'managed_unknown';
   hostId: string | null;
   hostName: string | null;
   command: string | null;
@@ -297,11 +310,13 @@ function currentOwnedKeys(entry: ReservationEntry): Set<string> {
   return expandTargets(db, { planUuids, prUrls: reservation.prUrls }).ownedKeys;
 }
 
+/** The keys that must be free for these targets. */
+function checkedKeys(targets: ExpandedTargets): string[] {
+  return [...[...targets.planUuids].map(planTargetKey), ...[...targets.prUrls].map(prTargetKey)];
+}
+
 function findReservationConflict(targets: ExpandedTargets): LaunchConflict | null {
-  const checked = [
-    ...[...targets.planUuids].map(planTargetKey),
-    ...[...targets.prUrls].map(prTargetKey),
-  ];
+  const checked = checkedKeys(targets);
   for (const entry of getRegistry().entries.values()) {
     const ownedKeys = currentOwnedKeys(entry);
     if (!checked.some((key) => ownedKeys.has(key))) continue;
@@ -362,6 +377,55 @@ function findSessionConflict(
   return null;
 }
 
+function describeManagedLaunch(
+  command: string,
+  state: ManagedLaunchState
+): Pick<LaunchConflict, 'state' | 'message'> {
+  if (state === 'running') {
+    return { state: 'running', message: 'A session is already running for this work.' };
+  }
+  if (state === 'unknown') {
+    return {
+      state: 'managed_unknown',
+      message: `The state of a "${command}" launch on a managed machine is not known yet. The server continues to check it.`,
+    };
+  }
+  return {
+    state: 'managed_waiting',
+    message:
+      state === 'queued'
+        ? `A "${command}" launch waits for a managed machine.`
+        : `A managed machine is in preparation for a "${command}" launch.`,
+  };
+}
+
+/** The first plan launch on a managed machine that owns one of the keys. */
+function findManagedConflict(
+  db: Database,
+  checked: readonly string[],
+  excludeRequestId?: string
+): LaunchConflict | null {
+  for (const launch of listOpenManagedPlanLaunches(db)) {
+    if (launch.request_id === excludeRequestId) continue;
+    const { planUuid, action } = launch.target;
+    const { ownedKeys } = expandTargets(db, { planUuids: [planUuid] });
+    if (!checked.some((key) => ownedKeys.has(key))) continue;
+    const hostId = launch.machine_id
+      ? (getManagedMachine(db, launch.machine_id)?.host_id ?? null)
+      : null;
+    return {
+      ...describeManagedLaunch(action, launch.state),
+      hostId,
+      hostName: hostId ? (getHost(db, hostId)?.name ?? null) : null,
+      command: action,
+      requestId: launch.request_id,
+      ...(launch.session_id ? { connectionId: launch.session_id } : {}),
+      since: launch.created_at,
+    };
+  }
+  return null;
+}
+
 function findLockConflict(db: Database, targets: ExpandedTargets): LaunchConflict | null {
   for (const planUuid of targets.planUuids) {
     const plan = getPlanByUuid(db, planUuid);
@@ -400,11 +464,13 @@ function findLockConflict(db: Database, targets: ExpandedTargets): LaunchConflic
 function findConflict(
   db: Database,
   targets: ExpandedTargets,
-  sessionManager: ReservationSessionManager | null
+  sessionManager: ReservationSessionManager | null,
+  excludeRequestId?: string
 ): LaunchConflict | null {
   return (
     findReservationConflict(targets) ??
     findSessionConflict(sessionManager, targets) ??
+    findManagedConflict(db, checkedKeys(targets), excludeRequestId) ??
     findLockConflict(db, targets)
   );
 }
@@ -460,11 +526,22 @@ export async function refreshLaunchLocks(db: Database, targets: LaunchTargets): 
   await refreshHostLocks(db, currentRunnerHub(), expandTargets(db, targets).planUuids);
 }
 
+export interface LaunchConflictOptions {
+  /** A managed launch that does not block itself. */
+  excludeRequestId?: string;
+  /** Replaces the session manager of the web server. */
+  sessionManager?: ReservationSessionManager | null;
+}
+
 /** What blocks a launch of these targets now, or null. */
-export function getLaunchConflict(db: Database, targets: LaunchTargets): LaunchConflict | null {
+export function getLaunchConflict(
+  db: Database,
+  targets: LaunchTargets,
+  { excludeRequestId, sessionManager = currentSessionManager() }: LaunchConflictOptions = {}
+): LaunchConflict | null {
   loadLaunchReservations(db);
   sweepReservations();
-  return findConflict(db, expandTargets(db, targets), currentSessionManager());
+  return findConflict(db, expandTargets(db, targets), sessionManager, excludeRequestId);
 }
 
 /** All reservations that block these targets, for example to show and clear `unknown` ones. */
@@ -475,10 +552,7 @@ export function listLaunchReservationsFor(
   loadLaunchReservations(db);
   sweepReservations();
   const expanded = expandTargets(db, targets);
-  const checked = [
-    ...[...expanded.planUuids].map(planTargetKey),
-    ...[...expanded.prUrls].map(prTargetKey),
-  ];
+  const checked = checkedKeys(expanded);
   return [...getRegistry().entries.values()]
     .filter((entry) => {
       const ownedKeys = currentOwnedKeys(entry);
@@ -536,8 +610,8 @@ export function alreadyRunning(conflict: LaunchConflict): {
   connectionId?: string;
   message?: string;
 } {
-  // A running or starting launch needs no text. The other states need an action of the user.
-  const needsText = conflict.state === 'unknown' || conflict.state === 'workspace_locked';
+  // A running or starting launch needs no text. The user cannot see the reason of the other states.
+  const needsText = conflict.state !== 'running' && conflict.state !== 'starting';
   return {
     status: 'already_running',
     ...(conflict.connectionId ? { connectionId: conflict.connectionId } : {}),
@@ -579,13 +653,17 @@ export function hasLaunchReservation(db: Database, requestId: string): boolean {
   return getRegistry().entries.has(requestId);
 }
 
-/** The plans that a reservation of this command keeps. */
+/** The plans that a reservation or an open managed launch of this command keeps. */
 export function listReservedPlanUuids(db: Database, command: string): string[] {
   loadLaunchReservations(db);
   sweepReservations();
-  return [...getRegistry().entries.values()]
+  const reserved = [...getRegistry().entries.values()]
     .filter((entry) => entry.reservation.command === command)
     .flatMap((entry) => entry.reservation.planUuids);
+  const managed = listOpenManagedPlanLaunches(db)
+    .filter(({ target }) => target.action === command)
+    .map(({ target }) => target.planUuid);
+  return [...new Set([...reserved, ...managed])];
 }
 
 /** Apply job results and the end of the handoff time. Runs before each read of the registry. */
@@ -611,19 +689,22 @@ function sweepReservations(): void {
   }
 }
 
-function hasReservationFor(key: string): boolean {
+function hasReservationFor(key: string, db?: Database): boolean {
   sweepReservations();
-  return [...getRegistry().entries.values()].some((entry) => currentOwnedKeys(entry).has(key));
+  return (
+    [...getRegistry().entries.values()].some((entry) => currentOwnedKeys(entry).has(key)) ||
+    (db !== undefined && findManagedConflict(db, [key]) !== null)
+  );
 }
 
-/** True when a reservation owns the plan. */
-export function isPlanLaunching(planUuid: string): boolean {
-  return hasReservationFor(planTargetKey(planUuid));
+/** True when a reservation owns the plan. With a database, also when a managed launch owns it. */
+export function isPlanLaunching(planUuid: string, db?: Database): boolean {
+  return hasReservationFor(planTargetKey(planUuid), db);
 }
 
-/** True when a reservation owns the PR, also through a linked plan. */
-export function isPrLaunching(prUrl: string): boolean {
-  return hasReservationFor(prTargetKey(prUrl));
+/** Like {@link isPlanLaunching}, for a PR, also through a linked plan. */
+export function isPrLaunching(prUrl: string, db?: Database): boolean {
+  return hasReservationFor(prTargetKey(prUrl), db);
 }
 
 /** Reserve targets without a check and without links. Only for tests that need a busy target. */

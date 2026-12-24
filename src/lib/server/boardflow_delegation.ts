@@ -245,7 +245,7 @@ export async function runBoardflowDelegationAction(
 
     if (
       deps.sessionManager?.hasActiveSessionForPlan?.(planUuid).active ||
-      isPlanLaunching(planUuid)
+      isPlanLaunching(planUuid, db)
     ) {
       return { result: 'already_running', planUuid };
     }

@@ -953,6 +953,7 @@ Remote functions (`src/lib/remote/chat_launch.remote.ts`):
 - `getChatLaunchOptions({ projectId? })` (query): the hosts, the host policy, the preselected host, and the project data for the setup dialog (`listChatLaunchHosts()` in `src/lib/server/chat_launch_hosts.ts`), and the chat options and saved prompts of the project, or the global defaults without a project.
 - `startChatOnHost` (command): calls `launchChat()` in `src/lib/server/chat_launch.ts`. For a project chat, a null `hostId` means "no choice", so the host policy selects the host. It does not mean the server. A `ChatLaunchError` becomes an HTTP error with its status and message. `startTrunkChat` is for the triage page. It also calls `launchChat()`, without a host. With `provider` (and optionally `prNumber` and `chatId`), the chat runs on a [managed machine](runner.md#managed-project-chats) and the result is `queued`; no component sends a provider yet.
 - `getManagedChat({ chatId })` (query): the queue and machine status of a managed chat, or null.
+- `startGenerate`, `startAgent`, `startReview`, and `startProof` (in `plan_actions.remote.ts`) also accept `provider` and `requestId`. The action then runs on a [managed machine](runner.md#managed-plan-actions) and the result is `queued`. `getManagedPlanLaunch({ requestId })` gives its status. No component sends a provider yet.
 - `getTrunkChatOptions` (query, in `trunk_chat_actions.remote.ts`): `available` is true only when the policy host can start the chat now. The chat proposal of a scheduled task also uses this query, and it starts its chat with `launchChat()` too. When `available` is false, **Start chat** is disabled there.
 - `listHostDirectories({ hostId, input })` and `getRecentDirectories({ hostId })` (commands, so that nothing is cached). A null `hostId` is the server host. For a runner host, the listing goes through the runner protocol (see [Directory listing](runner.md#directory-listing)).
 
@@ -1203,6 +1204,8 @@ The plan detail view supports triggering CLI commands directly from the web UI. 
 - **Merge to Main**: For completed plans in trunk-based projects — spawns `tim merge` to squash the branch, push it as the new trunk, and set the plan to `done`. It also merges the unmerged plans of the stack below the plan. On an epic, the action is **Merge All to Main** and merges all child plans.
 
 ### Eligibility
+
+The server rules for generate, agent, review, and proof are in `src/lib/server/plan_eligibility.ts`. The launches on managed machines use the same rules.
 
 - **Generate** (`isPlanEligibleForGenerate`): The status is not `done`, `needs_review`, `review_deferred`, `reviewed`, `cancelled`, or `deferred`. A planned plan (or a legacy plan with tasks) is eligible too; generation then re-plans it.
 - **Re-plan** (`PlanDetail.svelte`): The plan is planned, the status is eligible for Generate, and the Finish action is not shown.

@@ -71,7 +71,7 @@ export const startPrDecide = command(
       prNumber,
       hostId,
       busy: () => {
-        const activity = getStackActivity(stackUrlsForPr(db, status), getSessionManager());
+        const activity = getStackActivity(stackUrlsForPr(db, status), getSessionManager(), db);
         return activity.busy
           ? { status: 'already_running', connectionId: activity.connectionId }
           : null;

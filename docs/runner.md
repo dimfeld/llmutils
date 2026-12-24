@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. The server uses these parts for [managed project chats](#managed-project-chats). It does not use managed machines for other launches yet. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. An enrolled machine gets [GitHub access](#github-access) from the server, and a function [prepares](#project-preparation) its [tools](#tools), [credentials](#agent-credentials), and project checkout. A [launch queue](#launch-queue) reserves machines for launches. The server uses these parts for [managed project chats](#managed-project-chats) and [managed plan actions](#managed-plan-actions). It does not use managed machines for other launches yet. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -512,7 +512,7 @@ managedMachines:
 
 A machine with an active launch or undelivered work is not reused, and also not a machine that a different tim server created. If the oldest request must wait, all later requests wait, also a request that could use an idle machine.
 
-**Eligibility.** `getManagedLaunchRefusal()` (`launch_eligibility.ts`) examines the oldest request, also when no slot is free, and again before the preparation starts. It refuses a request when the provider is not the enabled provider, the project was removed or a machine cannot clone it, the [host policy](#project-locations-and-host-policy) of the project is `required`, or the plan of the request is not in the project or is cancelled. A refused request becomes `failed` with the reason.
+**Eligibility.** `getManagedLaunchRefusal()` (`launch_eligibility.ts`) examines the oldest request, also when no slot is free, and again before the preparation starts. It refuses a request when the provider is not the enabled provider, the project was removed or a machine cannot clone it, the [host policy](#project-locations-and-host-policy) of the project is `required`, or the plan of the request is not in the project, is cancelled, or is not eligible for the action. It runs a third time after the preparation, immediately before the dispatch. At that time, the queue also refuses a plan that other work (a reservation, a session, or a locked workspace) holds. A refused request becomes `failed` with the reason. A refusal changes no plan.
 
 **Cancellation.** `cancel()` accepts only a `queued` request. A cancelled request never starts.
 
@@ -547,9 +547,9 @@ The queue runs at `start()`, after each new, cancelled, or failed request, and a
 
 ### Managed project chats
 
-A server request can start a repository project chat on a managed machine: a trunk chat, or a chat on the branch of a pull request. The remote function `startChatOnHost` accepts `provider`, `prNumber`, and `chatId`. **No component of the web interface sends a provider yet.** Launches of plan actions on managed machines are not supported: the worker refuses them.
+A server request can start a repository project chat on a managed machine: a trunk chat, or a chat on the branch of a pull request. The remote function `startChatOnHost` accepts `provider`, `prNumber`, and `chatId`. **No component of the web interface sends a provider yet.** For plan actions, see [Managed plan actions](#managed-plan-actions).
 
-**Limit:** the delivery of the results is not implemented. Thus after a chat ends, its machine stays `finishing` with delivery `pending`. It uses a slot, and the server does not reuse, sleep, or delete it.
+**Limit:** the delivery of the results is not implemented. Thus after a chat or a plan action ends, its machine stays `finishing` with delivery `pending`. It uses a slot, and the server does not reuse, sleep, or delete it.
 
 **Settings.** `managedMachines` needs `provider`, `providers.sprites`, `runnerUrl`, `tailscale`, and the credentials of the executor. When the service cannot start (for example, a token is missing), the server starts, writes the error to its log, and refuses managed chats with the status 400. The service reads the config only when the web server starts, so restart the server after you correct the settings.
 
@@ -557,23 +557,61 @@ A server request can start a repository project chat on a managed machine: a tru
 
 The result is `{ status: 'queued', chatId, hostId: null }` at once. The chat ID is the ID of the queue request and of the launch. A repeated request with the same chat ID and content starts nothing again. The query `getManagedChat` gives the state, the place in the queue, the last error, the delivery status, the machine phase, and the session connection ID.
 
-**Worker** (`ephemeral/managed_chat_worker.ts`). The preparation creates or wakes the machine, takes the keep-awake lease, [installs](#runner-build-and-installation) and [enrolls](#tailnet-and-runner-enrollment) the runner, and [prepares the project](#project-preparation) with the executor of the request. All of this is outside the launch timeout. The base branch is the trunk also for a pull request chat: `tim chat` checks out the branch itself, and a fork has no branch on origin.
+**Worker** (`ephemeral/managed_launch_worker.ts`). The preparation creates or wakes the machine, takes the keep-awake lease, [installs](#runner-build-and-installation) and [enrolls](#tailnet-and-runner-enrollment) the runner, and [prepares the project](#project-preparation) with the executor of the request. All of this is outside the launch timeout. The base branch is the trunk also for a pull request chat: `tim chat` checks out the branch itself, and a fork has no branch on origin.
 
 The dispatch sends one normal chat launch spec to the host of the machine. A project target can have a `pullRequest`: the chat then runs on its branch, and the session is shown for the pull request. A chat with a parent or with session access gets its `launched_chat` record immediately before the send, with the host of the machine.
 
-When the host refuses the chat, the error of the launch has the text of the host without the known credentials. After a server restart, these credentials are not known, so the error is a fixed text.
+When the host refuses a launch, the error of the launch has the text of the host without the known credentials. After a server restart, these credentials are not known, so the error is a fixed text.
 
 **Publication.** `tim chat` commits and pushes by the [same rules](multi-workspace-workflow.md) as on other hosts. It does not do this for a trunk chat or for a pull request from a fork, and an agent can change the branch during a chat. Thus the end of a chat does not show that its work was published.
 
-**Exit** (`ephemeral/managed_launch_service.ts`). A session is evidence of a launch only when it has the chat ID and runs on the host of the machine. The launch completes when one of these is true:
+**Exit** (`ephemeral/managed_launch_service.ts`). A session is evidence of a launch only when it has the chat ID or the launch request ID, and runs on the host of the machine. The launch completes when one of these is true:
 
-- The launch has jobs, and none of them is `running`. A `tim chat` process records no job, so a chat ends by one of the other rules.
+- The launch has jobs, and none of them is `running`. The `tim chat` and `tim review` processes record no job, so they end by one of the other rules.
 - No session of the launch is active, and no process on the machine has `TIM_LAUNCH_REQUEST_ID=<id>` in its initial environment (`/proc/*/environ`). A failed check is not an exit.
 - The launch response reports that the process already exited.
 
 A disconnect, an offline host, a `session_sync` without the session, or a launch timeout is not an exit. It only causes a check. An `unknown` launch without evidence of a start is not completed, because the request can still be in transit. A background process that an agent leaves running keeps the variable, so the launch stays `running`.
 
 **Waiting for the user.** A pause of the user releases nothing. A periodic check (each minute) renews the keep-awake lease of each machine with an `assigned`, `running`, or `unknown` launch. It wakes a sleeping machine first. It also checks the exit of running launches and inspects uncertain launches.
+
+### Managed plan actions
+
+A server request can run `generate`, `agent`, `review`, or `proof` on a managed machine. The remote functions `startGenerate`, `startAgent`, `startReview`, and `startProof` accept `provider` and `requestId`. **No component of the web interface sends a provider yet.** Other actions, automatic plan execution, and draft preparation do not use managed machines. The settings, the exit rules, the leases, and the limit of [managed project chats](#managed-project-chats) also apply to plan actions.
+
+**Request.** `launchAction()` (`src/lib/server/action_launch.ts`) does all checks before it queues the request. A refusal has the status 400 and creates no queue row and no reservation. It refuses:
+
+- an action that is not one of the four, and a `hostId` together with a provider;
+- a server without the managed launch service;
+- all that [`getManagedLaunchRefusal()`](#launch-queue) refuses, for example a project without a remote;
+- a plan that is not eligible. `src/lib/server/plan_eligibility.ts` has the rules, which are the same as for other hosts. For proof, the server reads the config of its own checkout. Without a checkout on the server, only the later check on the machine decides.
+
+Work that is busy gives `already_running`. The project does not have to be on the server, and tim saves no workspace or location for the server.
+
+The result is `{ status: 'queued', requestId, planId, hostId: null }` at once. The request ID is the ID of the queue request and of the launch. A repeated request with the same ID, plan, and action returns the stored launch, also when the plan is not eligible now. The query `getManagedPlanLaunch` gives the state, the place in the queue, the last error, the delivery status, the machine phase, the session connection ID, and the job UUID.
+
+**Busy plans.** A request keeps its plan and the linked PRs from the queue until the exit, by the [usual rules](#launch-id-and-reservations). The conflict check reads the rows of `managed_launch`, so this continues after a restart. A user cannot clear such a launch. The server continues to check an uncertain launch.
+
+**Agents.** The commands of a plan select their executors from the config of the project, and can use more than one. Thus the machine gets the credentials of each agent in `managedMachines.agents`. At least one is necessary. Configure each agent that the project uses.
+
+**Branch.** Before the work starts, this branch must be on origin (`ephemeral/plan_base_branch.ts`). If it is not there, the launch fails, and tim does not use the trunk in its place:
+
+| Action              | Branch                                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generate`, `agent` | The base branch of the plan. Without one, the branch of its base plan, if that plan has a recorded branch or started, and is not `done`, `cancelled`, or merged. |
+| `review`, `proof`   | The branch of the plan, if it has one and its PR is not merged. None for an epic or a `done` plan: the command finds the code itself.                            |
+
+In other cases, the preparation uses the trunk. The command itself then selects its base, as on other hosts. It can use the branch of the parent plan.
+
+**Limit:** when the branch of the plan has commits on a different machine that were not pushed, `generate` and `agent` do not find them. The server cannot see them. Push the branch before you start the action.
+
+**Dispatch.** After the preparation, the worker reads the config of the machine for a proof launch and gets new lock reports from the hosts. The queue then does its last checks. The dispatch sends one normal `plan-action` launch spec with the request ID, the plan number, and the plan UUID. The plan writes and the results use the [plan API](#plan-writes) and the [result records](#results-of-a-remote-host), as on other hosts.
+
+**Session and job.** The launch gets the connection ID of its session and the UUID of its job when they arrive. A process that ends in about 2 seconds can have no session. `tim review` records no job.
+
+**Draft preparation.** An agent run can request a [draft preparation](#background-work). The host of a managed machine is [reserved](#reserved-hosts), so the steps run on the policy host. If the project is not there, the preparation waits.
+
+### Cleanup and reserved hosts
 
 #### Cleanup after a failed setup
 
@@ -834,7 +872,7 @@ Before the start, the server reserves the plan or PR (`src/lib/server/launch_loc
 | `running`  | A session of the launch runs.                                                                                                                                     |
 | `unknown`  | The host did not answer, or it was removed. The process can run. This state does not end with time.                                                               |
 
-A reservation ends when the start failed, when the session of the launch names the plan or PR (the session then blocks a second launch) or ends, or when all jobs of the launch ended. An `agent-multi` launch keeps its reservation until its session ends. The reservations of runner hosts are stored in the database. After a restart of the server, they are `unknown`.
+A reservation ends when the start failed, when the session of the launch names the plan or PR (the session then blocks a second launch) or ends, or when all jobs of the launch ended. An `agent-multi` launch keeps its reservation until its session ends. The reservations of runner hosts are stored in the database. After a restart of the server, they are `unknown`. The launches of [managed plan actions](#managed-plan-actions) have their own rows, which block a second launch in the same way.
 
 An `unknown` launch ends by a late result, a session, or a job of the launch. The runner sends its recent launch results again after each reconnect. The user can also clear it on the plan or PR page. Do this only after you made sure that the process does not run on the host. A clear starts nothing.
 
@@ -1538,7 +1576,7 @@ sudo loginctl enable-linger "$USER"
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
 - Launch queue of managed machines, in `src/lib/server/ephemeral/`: `launch_queue.ts` (`ManagedLaunchQueue`, the worker interface), `launch_eligibility.ts`, and `clone_refusal.ts` (project checks, shared with the preparation)
-- Managed project chats, in the same directory: `managed_launch_service.ts` (`ManagedLaunchService`: exits, leases, and removal of machines) and `managed_chat_worker.ts` (preparation and dispatch); the checks of a request: `launchChat()` in `src/lib/server/chat_launch.ts`; reserved hosts: `requireUnmanagedHost()` in `src/lib/server/launch_host.ts`
+- Managed project chats and plan actions, in the same directory: `managed_launch_service.ts` (`ManagedLaunchService`: exits, leases, and removal of machines) and `managed_launch_worker.ts` (preparation and dispatch), and `plan_base_branch.ts`; the checks of a request: `launchChat()` in `src/lib/server/chat_launch.ts` and `launchAction()` in `src/lib/server/action_launch.ts`; eligibility of plans: `src/lib/server/plan_eligibility.ts`; reserved hosts: `requireUnmanagedHost()` in `src/lib/server/launch_host.ts`
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`
 - GitHub access of managed machines: `getProjectRepositoryToken()` in `src/common/github/app_auth.ts`, `src/lib/server/runner_github_api.ts` (server); `src/tim/runner/managed_github.ts` (token provider of the machine), `src/common/github/token_provider.ts` and `credentials.ts` (provider registry and presence check), `src/tim/runner/github_setup.ts` (machine setup), `src/tim/commands/runner_github.ts` (commands); tests with a local GitHub in `src/lib/test-utils/fake_github.ts`

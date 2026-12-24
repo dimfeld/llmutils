@@ -1,22 +1,28 @@
 /**
- * The dispatch, sessions, and exit of managed chats. The preparation is a stub. The launch goes to
- * the real `RunnerLaunchHandler`, which starts a waiting process in place of `tim chat`.
+ * The dispatch, sessions, and exit of managed launches. The preparation is a stub. The launch goes
+ * to the real `RunnerLaunchHandler`, which starts a waiting process in place of `tim`.
  */
-import type { Subprocess } from 'bun';
+import { $, type Subprocess } from 'bun';
 import type { Database } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { RunnerTestServer, waitUntil, type TestRunner } from '#lib/test-utils/runner_connection.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { openDatabase } from '$tim/db/database.js';
-import { recordJobStart } from '$tim/db/job.js';
+import { listJobsForLaunch, recordJobStart } from '$tim/db/job.js';
 import { getLaunchedChat } from '$tim/db/launched_chat.js';
 import {
   getManagedLaunch,
   getManagedMachine,
   linkManagedMachineHost,
+  listManagedMachines,
+  setManagedMachinePhase,
+  type ManagedPlanAction,
 } from '$tim/db/managed_machine.js';
-import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
+import { getPlanByUuid, nonSyncedUpsertPlan, type PlanRow } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import type {
@@ -25,11 +31,15 @@ import type {
 } from '$tim/launch/spawn_process.js';
 import { RunnerLaunchHandler } from '$tim/runner/launch_handler.js';
 
+import { launchStandardAction } from '../plan_launch.js';
+import { reserveLaunch, resetLaunchLockState } from '../launch_lock.js';
+import { setManagedLaunchService } from '../session_context.js';
 import { ChatLaunchError, launchChat, type LaunchChatRequest } from '../chat_launch.js';
 import type { RemoteLaunchClientOptions } from '../remote_launch.js';
 import { FAKE_ORGANIZATION, FAKE_TOKEN, FakeSprites } from './fake_sprites.test-helpers.js';
 import {
   getManagedChatStatus,
+  getManagedPlanLaunchStatus,
   ManagedLaunchService,
   type ManagedChatStatus,
 } from './managed_launch_service.js';
@@ -49,9 +59,22 @@ let processes: Subprocess[];
 /** False holds the answers of the runner back. */
 let answering: boolean;
 let held: Array<() => void>;
+/** The project directory of the machines. */
+let checkout: string;
+let maxActiveMachines: number;
+/** Runs while a machine is in preparation. */
+let duringPreparation: () => void | Promise<void>;
+
+vi.mock('../init.js', () => ({ getServerContext: async () => ({ db, config: config() }) }));
 
 const config = (): TimConfig =>
-  ({ managedMachines: { provider: 'sprites', runnerUrl: server.url } }) as TimConfig;
+  ({
+    managedMachines: {
+      provider: 'sprites',
+      runnerUrl: server.url,
+      providers: { sprites: { maxActiveMachines } },
+    },
+  }) as TimConfig;
 
 /** A real process with the environment of the launch, so that the process check finds it. */
 const spawn: SpawnDetachedTimProcess = async (options) => {
@@ -81,6 +104,7 @@ async function connectRunner(hostId: string): Promise<TestRunner> {
   const current = await server.connect(hostId, (message, runner) => {
     runners.set(hostId, runner);
     if (message.type === 'launch_request') void handler.handleLaunchRequest(message);
+    if (message.type === 'get_action_config') void handler.handleGetActionConfig(message);
   });
   runners.set(hostId, current);
   return current;
@@ -114,16 +138,18 @@ function createService(): void {
           setProjectHostLocation(db, {
             projectId: machine.project_id!,
             hostId: machine.resource_name,
-            path: process.cwd(),
+            path: checkout,
             state: 'ready',
           });
           await connectRunner(machine.resource_name);
+          await duringPreparation();
         },
       },
     },
     adapter,
     'server'
   );
+  setManagedLaunchService(service);
   service.start();
 }
 
@@ -192,10 +218,16 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     processes = [];
     held = [];
     answering = true;
+    checkout = process.cwd();
+    maxActiveMachines = 5;
+    duringPreparation = () => {};
+    resetLaunchLockState();
   });
 
   afterEach(async () => {
     service.stop();
+    setManagedLaunchService(null);
+    resetLaunchLockState();
     server.stop();
     await killProcesses();
     await sprites.stop();
@@ -313,7 +345,7 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
 
     service.applyRemoteResult(hostOf(chatId), chatId, { ok: false, error: 'npm-secret-value' });
     expect(status(chatId).state).toBe('failed');
-    expect(status(chatId).lastError).toContain('The host could not start the chat');
+    expect(status(chatId).lastError).toContain('The host could not start the launch');
     expect(status(chatId).lastError).not.toContain('npm-secret-value');
   });
 
@@ -411,33 +443,202 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     expect(status(chatId).state).toBe('running');
   });
 
-  test('refuses a plan launch before it creates a machine', async () => {
-    startService();
-    service.stop();
-    service = new ManagedLaunchService(
-      { db, config: config(), hub: server.hub, client: server.client, manager: server.manager },
-      adapter,
-      'server'
-    );
-    service.start();
-    const planUuid = crypto.randomUUID();
-    nonSyncedUpsertPlan(db, projectId, { uuid: planUuid, planId: 1, title: 'Plan' });
-    const requestId = crypto.randomUUID();
-    service.enqueueChat({
-      requestId,
-      projectId,
-      target: { kind: 'plan', planUuid, action: 'agent' },
-      request: {},
-    });
-
-    await waitUntil(() => getManagedLaunch(db, requestId)!.state === 'failed');
-    expect(getManagedLaunch(db, requestId)!.last_error).toContain('not supported yet');
-    expect(sprites.writes).toEqual([]);
-  });
-
   test('refuses a chat ID that was used for other content', async () => {
     startService();
     const { chatId } = await start({ initialPrompt: 'One' });
     await expect(start({ chatId, initialPrompt: 'Two' })).rejects.toBeInstanceOf(ChatLaunchError);
+  });
+
+  describe('plan actions', () => {
+    let planUuid: string;
+    /** The plan after the last change of the test. The launches must not change it. */
+    let planAfterSet: PlanRow | null;
+    const planStatus = (requestId: string) => getManagedPlanLaunchStatus(db, requestId)!;
+    const waitForPlan = (requestId: string, state: string): Promise<void> =>
+      waitUntil(() => planStatus(requestId).state === state, 10_000);
+
+    function setPlan(status: 'pending' | 'needs_review' | 'cancelled'): void {
+      nonSyncedUpsertPlan(db, projectId, {
+        uuid: planUuid,
+        planId: 12,
+        title: 'Plan',
+        status,
+        simple: true,
+      });
+      planAfterSet = getPlanByUuid(db, planUuid);
+    }
+
+    async function startPlan(action: ManagedPlanAction, requestId?: string): Promise<string> {
+      const result = await launchStandardAction(action, planUuid, {
+        managed: { provider: 'sprites', requestId },
+      });
+      if (result.status !== 'queued') throw new Error(JSON.stringify(result));
+      expect(result).toMatchObject({ hostId: null, planId: 12 });
+      return result.requestId;
+    }
+
+    /** Waits for the refusal, and checks that it started and changed nothing. */
+    async function expectRefusal(requestId: string, text: string): Promise<void> {
+      await waitForPlan(requestId, 'failed');
+      expect(planStatus(requestId).lastError).toContain(text);
+      expect(launches.filter(({ args }) => args[0] !== 'chat')).toEqual([]);
+      expect(listJobsForLaunch(db, requestId)).toEqual([]);
+      expect(getPlanByUuid(db, planUuid)).toEqual(planAfterSet);
+    }
+
+    beforeEach(async () => {
+      planUuid = crypto.randomUUID();
+      setPlan('pending');
+      checkout = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tim-plan-launch-')));
+      await $`git init -q && git remote add origin git@example.test:o/a.git`.cwd(checkout).quiet();
+      await fs.mkdir(path.join(checkout, '.tim/config'), { recursive: true });
+      await fs.writeFile(
+        path.join(checkout, '.tim/config/tim.yml'),
+        'proofGeneration:\n  instructions: Check it.\n'
+      );
+    });
+
+    afterEach(async () => {
+      await fs.rm(checkout, { recursive: true, force: true });
+    });
+
+    test.each<[ManagedPlanAction, 'pending' | 'needs_review', string[]]>([
+      ['generate', 'pending', ['generate', '12', '--auto-workspace', '--no-terminal-input']],
+      ['agent', 'pending', ['agent', '12', '--auto-workspace', '--no-terminal-input']],
+      [
+        'review',
+        'needs_review',
+        ['review', '12', '--auto-workspace', '--save-issues', '--no-autofix'],
+      ],
+      ['proof', 'needs_review', ['proof', '12', '--auto-workspace', '--no-terminal-input']],
+    ])('%s runs with its identity, and its session and job', async (action, state, args) => {
+      setPlan(state);
+      startService();
+      const requestId = await startPlan(action);
+      await waitForPlan(requestId, 'running');
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toMatchObject({ args, cwd: checkout, planId: 12 });
+      expect(launches[0].envOverrides).toMatchObject({ TIM_LAUNCH_REQUEST_ID: requestId });
+      expect(getLaunchedChat(db, requestId)).toBeNull();
+
+      const hostId = hostOf(requestId);
+      const runner = runners.get(hostId)!;
+      const open = (sessionId: string, launchRequestId: string): void => {
+        runner.send({ type: 'session_open', sessionId });
+        runner.send({
+          type: 'session_frame',
+          sessionId,
+          frame: {
+            type: 'session_info',
+            command: action,
+            interactive: true,
+            sessionId,
+            launchRequestId,
+            planId: 12,
+            planUuid,
+          },
+        });
+      };
+      open('other', crypto.randomUUID());
+      open('own', requestId);
+      await waitUntil(() => planStatus(requestId).sessionId === `${hostId}:own`);
+
+      const jobId = recordJobStart(db, { jobType: action, projectId, launchRequestId: requestId });
+      const [{ uuid }] = listJobsForLaunch(db, requestId);
+      await service.tick();
+      expect(getManagedLaunch(db, requestId)).toMatchObject({ job_uuid: uuid, state: 'running' });
+      // The work is busy for each other launch.
+      expect(await launchStandardAction(action, planUuid)).toMatchObject({
+        status: 'already_running',
+        connectionId: `${hostId}:own`,
+      });
+
+      db.prepare("UPDATE job SET status = 'completed' WHERE id = ?").run(jobId);
+      await service.tick();
+      expect(planStatus(requestId)).toEqual({
+        requestId,
+        planUuid,
+        action,
+        jobUuid: uuid,
+        sessionId: `${hostId}:own`,
+        state: 'completed',
+        position: null,
+        lastError: null,
+        deliveryStatus: 'pending',
+        machinePhase: 'finishing',
+      });
+    });
+
+    test('a plan that is cancelled in the queue starts nothing', async () => {
+      maxActiveMachines = 1;
+      startService();
+      const { chatId } = await start({ projectId: otherProjectId });
+      await waitForState(chatId, 'running');
+      const requestId = await startPlan('agent');
+      expect(planStatus(requestId)).toMatchObject({ state: 'queued', position: 1 });
+
+      setPlan('cancelled');
+      setManagedMachinePhase(db, getManagedLaunch(db, chatId)!.machine_id!, 'destroyed');
+      await service.tick();
+      await expectRefusal(requestId, 'The plan is cancelled');
+      expect(getManagedLaunch(db, requestId)!.machine_id).toBeNull();
+      expect(listManagedMachines(db)).toHaveLength(1);
+    });
+
+    test('a plan that changes during the preparation is not dispatched', async () => {
+      duringPreparation = () => setPlan('needs_review');
+      startService();
+      const requestId = await startPlan('agent');
+      await expectRefusal(requestId, 'not eligible for agent');
+      await waitUntil(() => planStatus(requestId).machinePhase === 'destroyed', 10_000);
+    });
+
+    test('other work that takes the plan during the preparation stops the launch', async () => {
+      // `reserveLaunch` refuses this normally. A reservation of the linked work shows the check.
+      duringPreparation = () => {
+        db.prepare("UPDATE managed_launch SET state = 'cancelled'").run();
+        const reserved = reserveLaunch(db, { command: 'rebase', planUuids: [planUuid] });
+        db.prepare("UPDATE managed_launch SET state = 'assigned'").run();
+        expect(reserved.ok).toBe(true);
+      };
+      startService();
+      await expectRefusal(await startPlan('agent'), 'A "rebase" launch is starting');
+    });
+
+    test('proof needs the configuration of the machine', async () => {
+      setPlan('needs_review');
+      await fs.rm(path.join(checkout, '.tim'), { recursive: true });
+      startService();
+      await expectRefusal(await startPlan('proof'), 'Proof generation is not configured');
+    });
+
+    test('a refusal of the runner fails the launch', async () => {
+      await $`git remote set-url origin git@example.test:o/other.git`.cwd(checkout).quiet();
+      startService();
+      await expectRefusal(await startPlan('agent'), 'is not a checkout of project');
+    });
+
+    test('a lost connection before the answer starts one process', async () => {
+      startService();
+      answering = false;
+      const requestId = await startPlan('agent');
+      await waitUntil(() => launches.length === 1, 10_000);
+      expect(planStatus(requestId).state).toBe('unknown');
+      // The uncertain launch keeps the plan.
+      expect(await launchStandardAction('agent', planUuid)).toMatchObject({
+        status: 'already_running',
+        message: expect.stringContaining('is not known yet'),
+      });
+      const hostId = hostOf(requestId);
+      await runners.get(hostId)!.close();
+      answering = true;
+      await connectRunner(hostId);
+      await waitForPlan(requestId, 'running');
+
+      // A repeated request also starts nothing.
+      expect(await startPlan('agent', requestId)).toBe(requestId);
+      await service.tick();
+      expect(launches).toHaveLength(1);
+    });
   });
 });

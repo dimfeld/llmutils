@@ -4,9 +4,9 @@
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { RunnerTestServer, waitUntil } from '#lib/test-utils/runner_connection.js';
+import { type RunnerTestServer, waitUntil } from '#lib/test-utils/runner_connection.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { getHost } from '$tim/db/host.js';
 import { getLaunchedChat } from '$tim/db/launched_chat.js';
@@ -22,29 +22,22 @@ import {
 
 import { launchChat, type LaunchChatRequest, type LaunchChatResult } from '../chat_launch.js';
 import type { SessionData } from '../session_manager.js';
+import type { FakeOrigin, ManagedGuest } from './managed_guest.test-helpers.js';
+import { getManagedChatStatus, type ManagedLaunchService } from './managed_launch_service.js';
 import {
-  createFakeOrigin,
-  createManagedGuest,
-  FAKE_TAILNET_TAG,
-  FAKE_TAILSCALE,
-  FAKE_TAILSCALED,
-  writeExecutable,
-  type FakeOrigin,
-  type ManagedGuest,
-} from './managed_guest.test-helpers.js';
-import { getManagedChatStatus, ManagedLaunchService } from './managed_launch_service.js';
+  createManagedServiceFixture,
+  type ManagedServiceFixture,
+} from './managed_service_fixture.test-helpers.js';
 
-const REVISION = 'a'.repeat(40);
-const TIM_SOURCE = path.resolve('src/tim/tim.ts');
 const CLAUDE_FIXTURE = path.resolve(
   'src/tim/executors/claude_code/test-fixtures/stream-json-claude-fixture.mjs'
 );
 const PR_URL = 'https://github.com/owner/repo/pull/7';
 
+let fixture: ManagedServiceFixture;
 let guest: ManagedGuest;
 let server: RunnerTestServer;
 let origin: FakeOrigin;
-let tailscaleApi: ReturnType<typeof Bun.serve>;
 let tailscaleDir: string;
 let service: ManagedLaunchService;
 let config: TimConfig;
@@ -53,46 +46,6 @@ const script = (body: string): Record<string, string> => ({
   '.tim/config/tim.yml': 'managedMachineSetupScript: setup.sh\n',
   'setup.sh': body,
 });
-
-function startService(): void {
-  service = new ManagedLaunchService(
-    {
-      db: guest.db,
-      config,
-      hub: server.hub,
-      client: server.client,
-      manager: server.manager,
-      preparation: {
-        installRunner: async () => ({
-          revision: REVISION,
-          platform: { os: 'linux', cpu: 'x64' },
-          executablePath: guest.executable,
-          built: false,
-        }),
-        enrollment: {
-          tailscaleApi: { baseUrl: `http://localhost:${tailscaleApi.port}` },
-          tailnet: {
-            binDir: guest.binDir,
-            stateDir: path.join(guest.directory, 'ts-state'),
-            socketPath: path.join(guest.directory, 'tailscaled.sock'),
-            tunPath: '/dev/null',
-            onlineTimeoutMs: 200,
-            pollIntervalMs: 20,
-          },
-          connectTimeoutMs: 30_000,
-          probeTimeoutMs: 2_000,
-        },
-        tools: { binDir: guest.binDir },
-      },
-      // The tests call `tick()` themselves.
-      tickIntervalMs: 60 * 60_000,
-      exitCheckDelayMs: 100,
-    },
-    guest.adapter,
-    'server'
-  );
-  service.start();
-}
 
 const start = (request: Partial<LaunchChatRequest> = {}): Promise<LaunchChatResult> =>
   launchChat(
@@ -127,92 +80,15 @@ function sessionOf(chatId: string): Readonly<SessionData> | undefined {
 /** The text of the session, which has the prompts and the answers of the fake agent. */
 const transcript = (chatId: string): string => JSON.stringify(sessionOf(chatId)?.messages ?? []);
 
-/** The processes of the fake machine: those with its home directory. */
-async function guestPids(): Promise<number[]> {
-  const pids: number[] = [];
-  for (const entry of await fs.readdir('/proc')) {
-    if (!/^\d+$/.test(entry)) continue;
-    const environ = await fs.readFile(`/proc/${entry}/environ`, 'utf8').catch(() => '');
-    if (environ.split('\0').includes(`HOME=${guest.home}`)) pids.push(Number(entry));
-  }
-  return pids;
-}
-
 describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout: 180_000 }, () => {
   beforeEach(async () => {
-    vi.stubEnv('TEST_CLAUDE_TOKEN', 'claude-oauth-secret');
-    vi.stubEnv('TEST_NPM_TOKEN', 'npm-secret-value');
-    guest = await createManagedGuest(
-      'example.test__owner__repo',
-      'git@example.test:owner/repo.git'
-    );
-    // The queue makes its own machines.
-    setManagedMachinePhase(guest.db, guest.machineId, 'destroyed');
-    await guest.installFakeTools();
-    await guest.link('mknod');
-
-    tailscaleDir = path.join(guest.directory, 'tailscale');
-    await fs.mkdir(tailscaleDir);
-    guest.sprites.defaultEnv = { ...guest.env, FAKE_TS_DIR: tailscaleDir };
-    await writeExecutable(path.join(guest.binDir, 'tailscale'), FAKE_TAILSCALE);
-    await writeExecutable(path.join(guest.binDir, 'tailscaled'), FAKE_TAILSCALED);
-    await writeExecutable(
-      guest.executable,
-      `#!/bin/sh\nexec '${Bun.which('bun')}' --define '__TIM_BUILD_REVISION__="${REVISION}"' run '${TIM_SOURCE}' "$@"\n`
-    );
-    await writeExecutable(
-      path.join(guest.home, '.local/bin/claude'),
-      `#!/bin/sh\nif [ "$1 $2" = "auth status" ]; then exit 0; fi\nexec bun '${CLAUDE_FIXTURE}' "$@"\n`
-    );
-    origin = await createFakeOrigin(guest);
+    fixture = await createManagedServiceFixture({ claude: `bun '${CLAUDE_FIXTURE}'` });
+    ({ guest, server, origin, service, config, tailscaleDir } = fixture);
     await origin.push(script('true\n'));
-
-    tailscaleApi = Bun.serve({
-      port: 0,
-      fetch: (request) =>
-        Response.json(
-          new URL(request.url).pathname.endsWith('/oauth/token')
-            ? { access_token: 'ts-access-token' }
-            : { id: 'key', key: 'tskey-auth-test-secret' }
-        ),
-    });
-    server = new RunnerTestServer(guest.db, {
-      onSessionSync: () => service.handleSessionSync(),
-      onUnclaimedResult: (hostId, requestId, result) =>
-        service.applyRemoteResult(hostId, requestId, result),
-    });
-    const clientSecret = path.join(guest.directory, 'client-secret');
-    await fs.writeFile(clientSecret, 'ts-client-secret\n');
-    config = {
-      managedMachines: {
-        provider: 'sprites',
-        providers: { sprites: { maxActiveMachines: 1 } },
-        runnerUrl: server.url,
-        tailscale: {
-          clientId: 'client-id',
-          clientSecret: { file: clientSecret },
-          tag: FAKE_TAILNET_TAG,
-        },
-        agents: { claudeCode: { oauthToken: { env: 'TEST_CLAUDE_TOKEN' } } },
-        environment: { NPM_TOKEN: { env: 'TEST_NPM_TOKEN' } },
-      },
-    } as TimConfig;
-    startService();
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
-    service.stop();
-    for (const pid of await guestPids()) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // It already ended.
-      }
-    }
-    server.stop();
-    await tailscaleApi.stop(true);
-    await guest.stop();
+    await fixture.stop();
   });
 
   test('a trunk chat waits for input, keeps its machine, and ends with its process', async () => {

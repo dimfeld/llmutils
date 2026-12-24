@@ -363,8 +363,10 @@ describe('queue and capacity', () => {
 describe('eligibility at the start', () => {
   const planTarget: ManagedLaunchTarget = { kind: 'plan', planUuid: PLAN_UUID, action: 'agent' };
 
-  function addPlan(projectId: number, status: 'pending' | 'cancelled' | 'done'): void {
-    nonSyncedUpsertPlan(db, projectId, { uuid: PLAN_UUID, planId: 1, title: 'Plan', status });
+  function addPlan(projectId: number, status: 'pending' | 'cancelled' | 'needs_review'): void {
+    // A simple plan can start without tasks.
+    const plan = { uuid: PLAN_UUID, planId: 1, title: 'Plan', status, simple: true };
+    nonSyncedUpsertPlan(db, projectId, plan);
   }
 
   const cases: Array<
@@ -441,8 +443,8 @@ describe('eligibility at the start', () => {
     expect(worker.prepares).toEqual([]);
   });
 
-  test('accepts a finished plan and a default host policy', () => {
-    addPlan(projects.a, 'done');
+  test('accepts the review of a finished plan and a default host policy', () => {
+    addPlan(projects.a, 'needs_review');
     createRunnerHost(db, { name: 'Usual', hostId: 'usual' });
     setProjectSetting(db, projects.a, HOST_POLICY_SETTING_KEY, {
       mode: 'default',

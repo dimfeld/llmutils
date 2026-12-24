@@ -48,7 +48,7 @@ const launch = (
       remoteLaunchClient: null,
       managedLaunches: available
         ? {
-            enqueueChat: (input) => {
+            enqueueLaunch: (input) => {
               enqueued.push(input);
               return null as never;
             },
