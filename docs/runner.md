@@ -100,7 +100,7 @@ An ephemeral host is for a short-lived machine. The server removes an ephemeral 
 
 ## Managed machines
 
-A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines, and it has an adapter for the provider [Sprites 2](#sprites-2-provider). The server does not use the adapter yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
+A **managed machine** is a provider resource that the server creates. A **host** is the tim registration of a machine. This version of tim stores the settings and the records of managed machines. It has an adapter for the provider [Sprites 2](#sprites-2-provider), and functions that [install](#runner-build-and-installation) and [enroll](#tailnet-and-runner-enrollment) a runner. The server does not call these functions yet, so it does not create machines. The tables and their rules are in [database.md](database.md#managed-machines).
 
 ### Difference from ephemeral hosts
 
@@ -110,7 +110,7 @@ A managed machine can be asleep and disconnected for a long time. Thus, while th
 
 - The automatic removal of ephemeral hosts does not remove it.
 - `tim host remove` fails. The Hosts page marks the host as **Managed** and has no **Remove** button. A removal request to the web server returns the status 409, and the runner stays connected.
-- You can revoke its token with `tim host revoke` or on the Hosts page.
+- You can revoke its token with `tim host revoke` or on the Hosts page. This is permanent for the machine: you cannot [enroll](#tailnet-and-runner-enrollment) it again, and you cannot remove and register its host until the machine is destroyed.
 
 After the machine is destroyed, you can remove the host. The history of the machine stays.
 
@@ -141,7 +141,7 @@ Set these values in the `managedMachines` section of the global config (`~/.conf
 ```yaml
 managedMachines:
   provider: sprites # Sprites 2. Omit it to disable managed machines.
-  runnerUrl: wss://server.example.ts.net:8123 # The URL that machines use to reach the server
+  runnerUrl: ws://server.example.ts.net:8123 # The URL that machines use to reach the server
   timSourcePath: /home/me/src/llmutils # Not used yet. See "Runner build and installation"
   tailscale:
     clientId: my-oauth-client-id
@@ -236,7 +236,7 @@ The message of a `SpritesApiError` has only our own text, the HTTP status, and t
 
 ### Runner build and installation
 
-The server makes the tim CLI for a managed machine from its own sources, so that the machine and the server have the same code. `installRunner()` in `src/lib/server/ephemeral/runner_install.ts` does this. It does not enroll a runner, and it does not change the phase of the machine. The server does not call it yet. The machine must be awake.
+The server makes the tim CLI for a managed machine from its own sources, so that the machine and the server have the same code. `installRunner()` in `src/lib/server/ephemeral/runner_install.ts` does this. It does not [enroll](#tailnet-and-runner-enrollment) a runner, and it does not change the phase of the machine. The server does not call it yet. The machine must be awake.
 
 **Server prerequisites**
 
@@ -272,6 +272,77 @@ If a step fails, tim removes the temporary directory if it can. A previous insta
 
 The machine needs `/bin/bash`. The Claude executor also needs Bun on `PATH`, because it starts `claude_code/tim_mcp.js` with `bun`.
 
+### Tailnet and runner enrollment
+
+`enrollRunner()` in `src/lib/server/ephemeral/runner_enrollment.ts` makes an installed machine a connected runner host. The caller must wake the machine and call `installRunner()` first. The server does not call `enrollRunner()` yet.
+
+#### Tailscale setup
+
+1. In the tailnet policy file, define the tag of the runners, and let only your administrators (or nobody else) own it:
+
+   ```json
+   {
+     "tagOwners": { "tag:tim-runner": ["autogroup:admin"] },
+     "grants": [{ "src": ["tag:tim-runner"], "dst": ["100.64.0.1"], "ip": ["tcp:8123"] }]
+   }
+   ```
+
+   `100.64.0.1` is the tailnet address of the tim server. Grants and ACLs are additive, so this grant does not remove access. Remove or narrow the default rule that allows all connections. If you do not, a managed machine can reach all devices of your tailnet.
+
+2. Create an OAuth client with only the `auth_keys` scope, and select the tag `tag:tim-runner` for it.
+3. Set `managedMachines.tailscale.clientId`, `clientSecret`, and `tag` (see [Settings](#settings)). Without `tailnet`, tim uses the tailnet of the OAuth client.
+4. Make the server listen on its tailnet address (`headless.listenAddress`, see [Network setup with Tailscale](#network-setup-with-tailscale)). This is a private listener, so the server needs no public port.
+5. Set `managedMachines.runnerUrl` to the tailnet address or the MagicDNS name of the server, for example `ws://100.64.0.1:8123`. The runner uses this URL for both transports: the WebSocket (`/tim-runner`) and the HTTP API (`/tim-runner/api/`).
+
+#### Keys and membership
+
+For each join, the server gets an access token with the OAuth client, and then creates one auth key. The key can be used one time, expires after 10 minutes, and adds an ephemeral, pre-authorized device with the configured tag. The OAuth secret and the access token stay on the server. The machine gets the key in its environment, and passes it to `tailscale up` in a temporary file that it removes. The key is never a command argument, and `tailscaled` does not have it in its environment.
+
+Tailscale removes an ephemeral device that is offline for some time, for example a sleeping machine. A machine is a member only when `tailscale status` shows the state `Running`, the machine is online, and it has the tag. If it is not a member, the next enrollment creates a new key and joins again. A member gets no new key.
+
+#### Guest requirements
+
+- The commands of this step run as `root`.
+- The machine needs `tailscale` and `tailscaled`. If it does not have them, it downloads the static build of the version that tim pins, checks its SHA-256, and installs both files in `/usr/local/bin`. This needs `curl`, `tar`, and `sha256sum`.
+- The machine needs the TUN device `/dev/net/tun`, because tim uses kernel networking. Then the runner needs no proxy. If the device is missing, tim tries to create it. If there is still no usable device, the enrollment fails.
+- tim starts `tailscaled` as a detached process when it does not answer. It does not use a service manager.
+
+#### Host and runner
+
+A managed machine has one host for its complete life. The host ID and the host name are the resource name of the machine.
+
+- **Settings on the machine.** tim compares the result of `tim runner check --json` with the host, the `runnerUrl`, and the token hash. If they differ, tim runs `tim runner configure` with the token in `TIM_RUNNER_TOKEN`, so the token is not a command argument.
+- **Token rotation.** The server stores only the hash of a token. If the machine must be configured again and the server does not have the token, for example after a lost config file, tim replaces the token of the same host. The old token stops to work for new connections.
+- **One runner.** tim starts `tim runner` as a detached process only when no matching runner is active. The files `runner.pid` and `runner.log` are in `~/.local/state/tim-runner/` (or `$XDG_STATE_HOME/tim-runner/`). A runner of a different build, URL, or token gets `SIGTERM`, and then tim starts the new one. Agents that the runner launched continue.
+
+**Run it again after each wake.** A wake can stop all processes. A repeated enrollment starts only what is missing: `tailscaled`, the tailnet membership, or the runner. Calls for the same machine at the same time share one run.
+
+#### Readiness
+
+The enrollment succeeds only when all of these are true:
+
+- The host has a connection that answers now. A connection can look open for 45 seconds after it is dead.
+- The full source revision in `hello` is equal to the installed revision.
+- `tim runner check` on the machine succeeds, so the plan API (HTTP) accepts the token.
+- The host is not revoked.
+
+A failure records a message without secrets in `last_error` of the machine. The message names the transport that does not work: the runner WebSocket or the plan API (HTTP). The enrollment changes the phase `creating` to `setup`, and does not change other phases. The caller sets `online` after the other setup steps.
+
+#### Retirement
+
+`retireRunner()` revokes the token of the host and closes its connection. Then the server refuses both transports, and the machine cannot be enrolled again. It does not contact the machine. Its ephemeral tailnet device expires by itself. You can repeat it.
+
+#### Security
+
+A host token gives access to the plan data of **all** projects on the server. Use managed machines only for repositories that you trust.
+
+#### Not verified with the real providers
+
+The tests use local substitutes for Sprites and Tailscale. These points are not verified:
+
+- A Sprites 2 machine has a usable TUN device.
+- A detached process (`tailscaled` or the runner) continues after the command that started it ends.
+
 ## Configure the runner
 
 On the runner machine, run the command that `tim host add` printed:
@@ -284,7 +355,7 @@ tim runner configure --server ws://server:8123 --host-id laptop --token timh_...
 | ----------------- | -------- | ------------------------------------------------------------------------ |
 | `--server <url>`  | yes      | The WebSocket URL of the server. It must start with `ws://` or `wss://`. |
 | `--host-id <id>`  | yes      | The host ID from `tim host add`.                                         |
-| `--token <token>` | yes      | The host token from `tim host add`.                                      |
+| `--token <token>` | no       | The host token from `tim host add`. The default is `TIM_RUNNER_TOKEN`.   |
 | `--name <name>`   | no       | The display name of this host. The default is the host name.             |
 
 The command writes the `runner` section of the global config file (`~/.config/tim/config.yml`, or `$XDG_CONFIG_HOME/tim/config.yml`). It keeps the other keys. It sets the file mode to `0600`, because the file contains the token.
@@ -301,6 +372,25 @@ runner:
 - `TIM_RUNNER_SERVER_URL` overrides `runner.serverUrl`.
 - `TIM_RUNNER_TOKEN` overrides `runner.token`.
 - The runner adds `/tim-runner` to the server URL. If the URL already ends with `/tim-runner`, the runner uses it as it is.
+
+Without `--token`, the command reads the token from `TIM_RUNNER_TOKEN`. Then the token is not visible in the list of processes. One of the two is necessary.
+
+### Check the settings
+
+```bash
+tim runner check [--json]
+```
+
+This command sends one authenticated request to the plan API of the server, which also compares the API versions. It does not need a running `tim runner`, and it does not test the WebSocket. The exit code is 0 only for `ok`.
+
+| Status           | Meaning                                                     |
+| ---------------- | ----------------------------------------------------------- |
+| `ok`             | The server accepts this host.                               |
+| `not_configured` | A runner setting is missing or not valid.                   |
+| `unreachable`    | There is no answer, or the server is not available.         |
+| `refused`        | The server answered and refused, for example a wrong token. |
+
+With `--json`, the output has `status`, `message`, `hostId`, `serverUrl`, and `tokenHash` (the SHA-256 of the token, as the server stores it). It never has the token.
 
 ## Run the runner
 
@@ -336,7 +426,7 @@ The page also shows the last error of a host, for example an incompatible protoc
 
 ## Connection behavior
 
-- **Handshake**: the runner sends `hello` with its protocol version, host ID, name, platform, and tim version. The server checks the protocol version and that the host ID matches the token. Then it sends `welcome` with the heartbeat interval.
+- **Handshake**: the runner sends `hello` with its protocol version, host ID, name, platform, and tim version. A built runner also sends `revision`, its full source revision. The tim version has only a short revision, so do not use it to compare builds. The server checks the protocol version and that the host ID matches the token. Then it sends `welcome` with the heartbeat interval.
 - **Heartbeat**: the runner sends `ping` every 15 seconds. The server answers with `pong`.
 - **Server timeout**: the server closes a connection that sent no message for 45 seconds (close code 4004). This is how the server finds a sleeping laptop, because a sleeping machine does not close its connection.
 - **Runner timeout**: when the runner gets no `pong` for 45 seconds (3 intervals), it drops the connection and connects again. This finds a dead connection after the laptop wakes.
@@ -1197,12 +1287,13 @@ sudo loginctl enable-linger "$USER"
 - Server session relay (`RemoteSessionRelay`, `remoteConnectionId()`, `requestImage()`): `src/lib/server/remote_sessions.ts`
 - Session status helpers for the web interface (`isSessionRunning()`, `isSessionDismissable()`): `src/lib/utils/session_status.ts`
 - Report: `src/tim/runner/report.ts`
-- Runner config and helpers: `src/tim/runner/config.ts`
+- Runner config and helpers: `src/tim/runner/config.ts`; results of `tim runner check`: `src/tim/runner/check_status.ts`
 - Commands: `src/tim/commands/runner.ts`, `src/tim/commands/host.ts`
 - Server hub: `src/lib/server/runner_hub.ts`; WebSocket path: `src/lib/server/ws_server.ts`
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
+- Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`
 - Hosts page: `src/routes/projects/[projectId]/settings/hosts/`, `src/lib/remote/hosts.remote.ts`
 - Plan and PR actions: `src/lib/server/action_launch.ts`, `start_launch.ts`, `launch_lock.ts`; host settings: `src/tim/launch/action_config.ts`; automatic plan execution: `src/lib/server/auto_run.ts`; draft preparation: `src/lib/server/draft_preparation.ts`, `draft_step_host.ts`, `draft_review_result.ts`, and `src/tim/commands/pr_draft_review.ts`
 - Launch spec, argv, and cwd resolution (shared by the server and the runner): `src/tim/launch/launch_request.ts`; detached process start: `src/tim/launch/spawn_process.ts`; directory listing: `src/tim/launch/list_directories.ts`

@@ -61,7 +61,11 @@ export class RunnerTestServer {
   constructor(
     private readonly db: Database,
     options: RemoteLaunchClientOptions &
-      Pick<RemoteSessionRelayOptions, 'onSessionSync'> & { resultCommandTimeoutMs?: number } = {}
+      Pick<RemoteSessionRelayOptions, 'onSessionSync'> & {
+        resultCommandTimeoutMs?: number;
+        /** While true, the runner HTTP API answers 503 and the WebSocket still works. */
+        isApiDown?: () => boolean;
+      } = {}
   ) {
     this.manager = new SessionManager(db, {
       autoPruneIntervalMs: 0,
@@ -90,14 +94,16 @@ export class RunnerTestServer {
         { headless: {} },
         {
           getRunnerHub: () => this.hub,
-          getRunnerApi: () => (request) =>
-            handleRunnerApiRequest(request, {
-              db: this.db,
-              config: { nodeId: 'server-node' } as TimConfig,
-              hub: this.hub,
-              onHostUpdated: (hostId) => this.apiHostUpdates.push(hostId),
-              onInboxUpdated: (projectId) => this.apiInboxUpdates.push(projectId),
-            }),
+          getRunnerApi: () => async (request) =>
+            options.isApiDown?.()
+              ? new Response('Unavailable', { status: 503 })
+              : handleRunnerApiRequest(request, {
+                  db: this.db,
+                  config: { nodeId: 'server-node' } as TimConfig,
+                  hub: this.hub,
+                  onHostUpdated: (hostId) => this.apiHostUpdates.push(hostId),
+                  onInboxUpdated: (projectId) => this.apiInboxUpdates.push(projectId),
+                }),
         }
       );
     } finally {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { openDatabase } from '$tim/db/database.js';
 import { getProjectHostLocation } from '$tim/db/project_host_location.js';
 import { getOrCreateProject } from '$tim/db/project.js';
-import { createRunnerHost, getHost, listHosts, revokeHost } from '$tim/db/host.js';
+import { createRunnerHost, getHost, listHosts, recordHostError, revokeHost } from '$tim/db/host.js';
 import { getJobById, recordJobStart } from '$tim/db/job.js';
 import {
   createManagedMachine,
@@ -224,6 +224,60 @@ describe('RunnerHub over the WebSocket server', () => {
     );
     expect(hub.isOnline('laptop')).toBe(false);
     expect(getHost(db, 'laptop')?.last_connected_at).toBeNull();
+  });
+
+  describe('waitForLiveHost', () => {
+    const options = { timeoutMs: 2000, probeTimeoutMs: 50, pollIntervalMs: 5 };
+
+    /** Answers each report request, as a live runner does. */
+    function answerReports(client: RunnerClient): void {
+      client.ws.addEventListener('message', (event: MessageEvent) => {
+        if (JSON.parse(String(event.data)).type === 'request_report') {
+          client.send({ type: 'report', projects: [], workspaces: [] });
+        }
+      });
+    }
+
+    test('waits for a connection that answers, and returns its revision', async () => {
+      startServer();
+      const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+      // This connection is in the map, but it answers nothing, like a dead one.
+      const dead = connect(token);
+      dead.send(helloFor('laptop', { revision: 'old' }));
+      await dead.waitFor('welcome');
+      await expect(hub.waitForLiveHost('laptop', { ...options, timeoutMs: 150 })).rejects.toThrow(
+        'did not connect in time'
+      );
+
+      const waiting = hub.waitForLiveHost('laptop', options);
+      const live = connect(token);
+      answerReports(live);
+      live.send(helloFor('laptop', { revision: 'f00d' }));
+      expect(await waiting).toEqual({ revision: 'f00d' });
+    });
+
+    test('fails at once for a new host error, but not for an old one', async () => {
+      startServer();
+      const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+      recordHostError(db, 'laptop', 'an earlier error');
+      await expect(hub.waitForLiveHost('laptop', { ...options, timeoutMs: 50 })).rejects.toThrow(
+        'did not connect in time'
+      );
+
+      await Bun.sleep(5);
+      const waiting = hub.waitForLiveHost('laptop', { ...options, timeoutMs: 30_000 });
+      connect(token).send(helloFor('desktop'));
+      await expect(waiting).rejects.toThrow('its token belongs to host "laptop"');
+    });
+
+    test('fails when the host is revoked', async () => {
+      startServer();
+      createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+      const waiting = hub.waitForLiveHost('laptop', { ...options, timeoutMs: 30_000 });
+      revokeHost(db, 'laptop');
+      await expect(waiting).rejects.toThrow('was revoked');
+      await expect(hub.waitForLiveHost('missing', options)).rejects.toThrow('was removed');
+    });
   });
 
   test('a hello with another host ID is refused', async () => {

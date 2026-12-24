@@ -14,6 +14,23 @@ import {
 } from './protocol.js';
 
 describe('runner protocol', () => {
+  test('accepts a hello with and without a revision', () => {
+    const hello: RunnerToServerMessage = {
+      type: 'hello',
+      protocolVersion: RUNNER_PROTOCOL_VERSION,
+      hostId: 'laptop',
+      name: 'Laptop',
+      platform: 'linux',
+      version: 'abc123456',
+    };
+    for (const message of [hello, { ...hello, revision: 'a'.repeat(40) }]) {
+      expect(parseRunnerToServerMessage(encodeRunnerMessage(message))).toEqual({
+        kind: 'message',
+        message,
+      });
+    }
+  });
+
   test('parses valid runner messages', () => {
     const messages: RunnerToServerMessage[] = [
       {

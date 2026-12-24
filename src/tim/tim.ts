@@ -1447,11 +1447,20 @@ runnerCommand
   .description('Save the server URL, host ID, and host token in the global config')
   .requiredOption('--server <url>', 'WebSocket URL of the tim server (ws:// or wss://)')
   .requiredOption('--host-id <id>', 'Host ID from `tim host add`')
-  .requiredOption('--token <token>', 'Host token from `tim host add`')
+  .option('--token <token>', 'Host token from `tim host add` (default: TIM_RUNNER_TOKEN)')
   .option('--name <name>', 'Display name of this host (default: the hostname)')
   .action(async (options) => {
     const { handleRunnerConfigureCommand } = await import('./commands/runner.js');
     await handleRunnerConfigureCommand(options).catch(handleCommandError);
+  });
+
+runnerCommand
+  .command('check')
+  .description('Test that the server accepts the runner settings of this machine')
+  .option('--json', 'Print the result as JSON')
+  .action(async (options, command) => {
+    const { handleRunnerCheckCommand } = await import('./commands/runner.js');
+    await handleRunnerCheckCommand(options, command).catch(handleCommandError);
   });
 
 runnerCommand

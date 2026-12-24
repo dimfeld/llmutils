@@ -188,6 +188,32 @@ export function createRunnerHost(
   return { host, token };
 }
 
+/**
+ * Replaces the token of a runner host and returns the new token. Use it when the token is lost,
+ * because only its hash is stored.
+ */
+export function rotateHostToken(db: Database, hostId: string): string {
+  const token = generateHostToken();
+  db.transaction((): void => {
+    const host = getHost(db, hostId);
+    if (!host) {
+      throw new Error(`Host not found: ${hostId}`);
+    }
+    if (host.kind !== 'runner') {
+      throw new Error('The server host has no token');
+    }
+    if (host.revoked_at) {
+      throw new Error(`Host "${hostId}" is revoked, so it cannot get a new token`);
+    }
+    db.prepare(
+      `UPDATE host SET token_hash = ?, token_created_at = ${SQL_NOW_ISO_UTC},
+         updated_at = ${SQL_NOW_ISO_UTC}
+       WHERE host_id = ?`
+    ).run(hashToken(token), hostId);
+  }).immediate();
+  return token;
+}
+
 /** Revokes the token of a runner host. The hash stays, so that a later use gives a clear error. */
 export function revokeHost(db: Database, hostId: string): HostRow {
   return db

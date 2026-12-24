@@ -1,4 +1,4 @@
-import { getVersionString } from '../build_info.js';
+import { getBuildRevision, getVersionString } from '../build_info.js';
 import {
   encodeRunnerMessage,
   isFatalRunnerCloseCode,
@@ -60,6 +60,8 @@ export interface RunnerClientOptions {
   /** Builds the project and workspace report of this host. */
   buildReport: () => RunnerReport | Promise<RunnerReport>;
   version?: string;
+  /** Only for tests: the source revision sent in `hello`. */
+  revision?: string;
   platform?: string;
   /** Only for tests: the protocol version sent in `hello`. */
   protocolVersion?: number;
@@ -286,6 +288,7 @@ export class RunnerClient {
         name: this.options.name,
         platform: this.options.platform ?? process.platform,
         version: this.options.version ?? getVersionString(),
+        revision: this.options.revision ?? getBuildRevision() ?? undefined,
         capabilities: [...RUNNER_CAPABILITIES],
       });
     });

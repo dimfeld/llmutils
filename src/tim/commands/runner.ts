@@ -6,11 +6,16 @@ import { getProjectDisplayName } from '../../common/project_display.js';
 import { error, log, writeStderr } from '../../logging.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { runnerConfigSchema, type RunnerConfig } from '../configSchema.js';
+import { hashToken } from '../../common/token_hash.js';
 import { getDatabase } from '../db/database.js';
 import { reconcileDeadJobs } from '../db/job.js';
 import { isProcessAlive } from '../db/workspace_lock.js';
 import { readGlobalConfigFile, writeGlobalConfigFile } from '../global_config_file.js';
-import { createPlanServerClient } from '../plan_server/client.js';
+import {
+  createPlanServerClient,
+  PlanServerRefusedError,
+  PlanServerUnavailableError,
+} from '../plan_server/client.js';
 import { attachPlanServer } from '../plan_server/mode.js';
 import {
   PlanRefreshInterruptedError,
@@ -24,11 +29,13 @@ import {
   type RunnerClientResult,
   type RunnerClientState,
 } from '../runner/client.js';
+import type { RunnerCheckStatus } from '../runner/check_status.js';
 import type { RunnerToServerMessage } from '../runner/protocol.js';
 import { RunnerLaunchHandler, type RunnerLaunchHandlerOptions } from '../runner/launch_handler.js';
 import {
   requireRunnerConfig,
   resolveRunnerConfig,
+  RUNNER_ENV,
   type CompleteRunnerConfig,
 } from '../runner/config.js';
 import { buildRunnerReport } from '../runner/report.js';
@@ -87,10 +94,74 @@ export async function writeRunnerConfig(options: RunnerConfigureOptions): Promis
   return { configPath, runner: result.data };
 }
 
-export async function handleRunnerConfigureCommand(options: RunnerConfigureOptions): Promise<void> {
-  const { configPath, runner } = await writeRunnerConfig(options);
+export async function handleRunnerConfigureCommand(
+  options: Omit<RunnerConfigureOptions, 'token'> & { token?: string }
+): Promise<void> {
+  const token = options.token ?? process.env[RUNNER_ENV.token]?.trim();
+  if (!token) {
+    throw new Error(`Give the host token with --token or in ${RUNNER_ENV.token}`);
+  }
+  const { configPath, runner } = await writeRunnerConfig({ ...options, token });
   log(`Saved the runner settings for host "${runner.hostId}" (${runner.name}) to ${configPath}.`);
   log('Start the runner with `tim runner`.');
+}
+
+export interface RunnerCheckResult {
+  status: RunnerCheckStatus;
+  hostId: string | null;
+  serverUrl: string | null;
+  /** The hash that the server stores for the token. */
+  tokenHash: string | null;
+  message: string;
+}
+
+/** The check makes one attempt. */
+const CHECK_TIMEOUT_MS = 10_000;
+
+/**
+ * Tests the runner settings with one authenticated request of the plan API, which also compares
+ * the API versions. The result never contains the token.
+ */
+export async function checkRunner(
+  globalOptions: { config?: string },
+  { timeoutMs = CHECK_TIMEOUT_MS }: { timeoutMs?: number } = {}
+): Promise<RunnerCheckResult> {
+  let runner: RunnerConfig = {};
+  const result = (status: RunnerCheckStatus, message: string): RunnerCheckResult => ({
+    status,
+    hostId: runner.hostId ?? null,
+    serverUrl: runner.serverUrl ?? null,
+    tokenHash: runner.token ? hashToken(runner.token) : null,
+    message,
+  });
+
+  let complete: CompleteRunnerConfig;
+  try {
+    const config = await loadEffectiveConfig(globalOptions.config, { quiet: true });
+    runner = resolveRunnerConfig(config);
+    complete = requireRunnerConfig(runner);
+  } catch (err) {
+    return result('not_configured', (err as Error).message);
+  }
+
+  const client = createPlanServerClient(complete);
+  try {
+    await client.getManifest({ trackedProjects: [] }, { timeoutMs });
+  } catch (err) {
+    if (err instanceof PlanServerUnavailableError) return result('unreachable', err.message);
+    if (err instanceof PlanServerRefusedError) return result('refused', err.message);
+    throw err;
+  }
+  return result('ok', `The tim server at ${client.serverUrl} accepts this host.`);
+}
+
+export async function handleRunnerCheckCommand(
+  options: { json?: boolean },
+  command: any
+): Promise<void> {
+  const result = await checkRunner(getRootCommand(command).opts());
+  log(options.json ? JSON.stringify(result) : `${result.status}: ${result.message}`);
+  if (result.status !== 'ok') process.exitCode = 1;
 }
 
 export function formatRunnerState(state: RunnerClientState): string {

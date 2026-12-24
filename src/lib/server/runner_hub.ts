@@ -128,6 +128,21 @@ export interface RunnerConnection {
   lastMessageAt: number;
   /** From `hello`. */
   capabilities?: ReadonlySet<string>;
+  /** The source revision from `hello`. Absent for a runner from source or an older runner. */
+  revision?: string;
+}
+
+export interface WaitForLiveHostOptions {
+  timeoutMs: number;
+  /** How long one connection has to answer. Default 5 s. */
+  probeTimeoutMs?: number;
+  /** The wait between two checks while the host is not connected. Default 100 ms. */
+  pollIntervalMs?: number;
+  /**
+   * `last_error_at` of the host before the action that must connect it. A newer error ends the
+   * wait. Default: the value at the start of the wait.
+   */
+  lastErrorAt?: string | null;
 }
 
 export interface RunnerHubOptions {
@@ -309,6 +324,42 @@ export class RunnerHub {
       const timer = setTimeout(() => done(false), timeoutMs);
       waiters.add(done);
     });
+  }
+
+  /**
+   * Waits until a host has a connection that answers now. A connection in the map can be dead for
+   * the heartbeat timeout, so this asks for a report. Returns the revision of that connection.
+   * Throws after the timeout, and at once for a new host error, a revocation, or a removal.
+   */
+  async waitForLiveHost(
+    hostId: string,
+    options: WaitForLiveHostOptions
+  ): Promise<{ revision?: string }> {
+    const {
+      timeoutMs,
+      probeTimeoutMs = REPORT_REQUEST_TIMEOUT_MS,
+      pollIntervalMs = 100,
+      lastErrorAt = getHost(this.db, hostId)?.last_error_at ?? null,
+    } = options;
+    const deadline = Date.now() + timeoutMs;
+    let answered = false;
+    while (true) {
+      const host = getHost(this.db, hostId);
+      if (!host) throw new Error(`Host ${hostId} was removed`);
+      if (host.revoked_at) throw new Error(`The token of host ${hostId} was revoked`);
+      if (host.last_error && host.last_error_at !== lastErrorAt) {
+        throw new Error(host.last_error);
+      }
+      const connection = this.connections.get(hostId);
+      if (answered && connection) return { revision: connection.revision };
+
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(`Host ${hostId} did not connect in time`);
+      }
+      answered = await this.requestReport(hostId, Math.min(probeTimeoutMs, remaining));
+      if (!answered) await Bun.sleep(Math.min(pollIntervalMs, remaining));
+    }
   }
 
   /** The IDs of the online hosts, including the server host. */
@@ -602,6 +653,7 @@ export class RunnerHub {
     const previous = this.connections.get(connection.hostId);
     connection.ready = true;
     connection.capabilities = new Set(hello.capabilities);
+    connection.revision = hello.revision;
     this.connections.set(connection.hostId, connection);
     if (previous && previous !== connection) {
       this.closeConnection(

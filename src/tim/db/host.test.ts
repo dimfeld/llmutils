@@ -19,6 +19,7 @@ import {
   recordHostReport,
   recordHostSeen,
   revokeHost,
+  rotateHostToken,
 } from './host.js';
 
 const SERVER = { hostId: 'server-node', name: 'server', platform: 'linux', version: 'v1' };
@@ -32,6 +33,21 @@ describe('host DB helpers', () => {
 
   afterEach(() => {
     db.close(false);
+  });
+
+  test('rotates the token of a runner host, but not of a revoked, missing, or server host', () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    ensureServerHost(db, SERVER);
+
+    const next = rotateHostToken(db, 'laptop');
+    expect(findHostByTokenHash(db, hashToken(next))?.host_id).toBe('laptop');
+    expect(findHostByTokenHash(db, hashToken(token))).toBeNull();
+
+    expect(() => rotateHostToken(db, 'missing')).toThrow('Host not found');
+    expect(() => rotateHostToken(db, SERVER.hostId)).toThrow('server host');
+    revokeHost(db, 'laptop');
+    expect(() => rotateHostToken(db, 'laptop')).toThrow('revoked');
+    expect(getHost(db, 'laptop')?.token_hash).toBe(hashToken(next));
   });
 
   test('creates a runner host with a given ID and stores only the token hash', () => {

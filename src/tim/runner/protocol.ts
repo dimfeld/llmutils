@@ -143,6 +143,8 @@ export const helloMessageSchema = z.object({
   name: z.string(),
   platform: z.string(),
   version: z.string(),
+  /** The full source revision of a built runner. `version` has only a short form. */
+  revision: z.string().optional(),
   /** What this runner can do beyond protocol version 1. Absent in an older runner. */
   capabilities: z.array(z.string()).optional(),
 });

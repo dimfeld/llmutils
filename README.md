@@ -716,7 +716,7 @@ With the runner config, all plan commands on the laptop use the plans of the ser
 
 See [`docs/runner.md`](docs/runner.md#plan-data-on-a-remote-host) for the details.
 
-**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, and has an adapter for Sprites 2. The server does not use the adapter yet, so it does not create machines. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
+**Managed machines.** The global config has a `managedMachines` section for machines that the server creates on a provider, and a project config can set `managedMachineSetupScript`. This version stores the settings and records, has an adapter for Sprites 2, and can install and [enroll](docs/runner.md#tailnet-and-runner-enrollment) a runner over Tailscale. The server does not call these functions yet, so it does not create machines. You cannot remove the host of a managed machine until the machine is destroyed. See [`docs/runner.md`](docs/runner.md#managed-machines).
 
 Sessions on a runner host show in the web interface of the server. A session that you start by hand on the laptop shows in the session list with a host badge. Prompt answers, user input, end, force end, and `tim shell` terminals work as for local sessions. When the runner disconnects, its sessions show as "host offline" and keep their transcripts. When the runner connects again, each session replays its full history without duplicates.
 
