@@ -15,9 +15,11 @@ The tables are in [database.md](database.md#agent-conversations).
 ## Use the service
 
 - `getOrCreateOverseer()` creates the overseer conversation and its directory, `agents/overseer` below the tim data directory (mode 0700). It starts no process.
-- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. The provider must be `codex`. A `claude` conversation gives an error.
+- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. The provider must be `codex`. A `claude` conversation gives an error, and so does a conversation that is not the overseer.
 
 A message has at most `SESSION_TOOL_LIMITS.messageCharacters` characters. The service stores the message before delivery. If delivery fails, it adds an `event` message with the reason and throws. It never sends a message or starts a process again by itself.
+
+A message that waits in the queue, or for a process that is not ready, is not stored yet. If the server stops during this wait, `sendMessage()` throws and the conversation has no record of the message. The caller must keep the text.
 
 ## Processes
 
@@ -37,7 +39,7 @@ The service ends a process 30 minutes after its last activity. The activity time
 - a prompt is open, or
 - a session that the agent started is `starting`, `working`, or `needs_input`, or still waits for a managed machine.
 
-If the process does not end, the service sends a forced end. If it still runs, the service starts no new process.
+If the process does not end, the service sends a forced end. If it still runs, the service sends no more input to it and starts no second process. Each message then fails after the two-minute wait, until the process ends. A server restart clears this mark.
 
 ## Record
 
