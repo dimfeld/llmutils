@@ -205,16 +205,6 @@ export function formatExecutionSummaryToLines(summary: ExecutionSummary): string
     lines.push(...summarizeSteps(summary.steps));
   }
 
-  lines.push(sectionHeader('File Changes', chalk.cyan));
-  lines.push(divider());
-  if (summary.changedFiles.length === 0) {
-    lines.push(chalk.gray('No changed files detected.'));
-  } else {
-    for (const f of summary.changedFiles) {
-      lines.push(`${chalk.yellow('•')} ${f}`);
-    }
-  }
-
   // Display completion status with plan ID
   lines.push('');
   if (hasFailures || hasErrors) {

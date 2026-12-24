@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 describe('displayExecutionSummary', () => {
-  it('renders overview, steps, files, and no errors on success', async () => {
+  it('renders overview and steps without a file list on success', async () => {
     const summary: ExecutionSummary = {
       planId: '42',
       planTitle: 'My Plan',
@@ -99,10 +99,10 @@ describe('displayExecutionSummary', () => {
     expect(out).toContain('claude_code');
     expect(out).toContain('Final assistant message');
 
-    // File section
-    expect(out).toContain('File Changes');
-    expect(out).toContain('src/a.ts');
-    expect(out).toContain('src/b.ts');
+    expect(out).toContain('Files Changed');
+    expect(out).not.toContain('File Changes');
+    expect(out).not.toContain('src/a.ts');
+    expect(out).not.toContain('src/b.ts');
 
     // Completion message with plan ID
     expect(out).toContain('✓ Completed plan 42');
@@ -130,8 +130,8 @@ describe('displayExecutionSummary', () => {
 
     expect(out).toContain('Execution Summary: Err Plan');
     expect(out).toContain('Iterations');
-    expect(out).toContain('File Changes');
-    expect(out).toContain('No changed files detected.');
+    expect(out).not.toContain('File Changes');
+    expect(out).not.toContain('No changed files detected.');
     expect(out).toContain('✖ Execution finished for plan 7');
     expect(out).toContain('Errors');
     expect(out).toContain('Failed to track file changes');

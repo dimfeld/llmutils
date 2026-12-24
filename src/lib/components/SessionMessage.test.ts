@@ -258,7 +258,7 @@ describe('SessionMessage', () => {
     expect(body).toContain('ACCEPTABLE');
   });
 
-  test('renders execution_summary with overview, steps, files, and errors', () => {
+  test('renders execution_summary with overview, steps, and errors without a file list', () => {
     const { body } = render(SessionMessage, {
       props: {
         message: createStructuredMessage({
@@ -293,9 +293,10 @@ describe('SessionMessage', () => {
     expect(body).toContain('Step Results');
     expect(body).toContain('Step 1');
     expect(body).toContain('final message');
-    expect(body).toContain('File Changes');
-    expect(body).toContain('src/a.ts');
-    expect(body).toContain('src/b.ts');
+    expect(body).toContain('Files Changed');
+    expect(body).not.toContain('File Changes');
+    expect(body).not.toContain('src/a.ts');
+    expect(body).not.toContain('src/b.ts');
     expect(body).toContain('Errors');
     expect(body).toContain('First error');
   });

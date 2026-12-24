@@ -240,7 +240,7 @@ describe('message_formatting', () => {
     });
   });
 
-  test('formats execution_summary with newline-separated changed files and errors', () => {
+  test('formats execution_summary with a file count and errors', () => {
     expect(
       formatStructuredMessage({
         type: 'execution_summary',
@@ -256,7 +256,7 @@ describe('message_formatting', () => {
         { key: 'Plan ID', value: '253' },
         { key: 'Plan Title', value: 'Structured messages' },
         { key: 'Duration', value: '456' },
-        { key: 'Changed Files', value: 'src/a.ts\nsrc/b.ts' },
+        { key: 'Files Changed', value: '2' },
         { key: 'Errors', value: 'First error\nSecond error' },
       ],
     });

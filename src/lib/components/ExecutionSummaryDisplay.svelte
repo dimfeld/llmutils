@@ -169,19 +169,6 @@
     </div>
   {/if}
 
-  <div class="space-y-2">
-    <div class="font-medium text-cyan-700 dark:text-cyan-400">File Changes</div>
-    {#if summary.changedFiles.length === 0}
-      <div class="text-muted-foreground">No changed files detected.</div>
-    {:else}
-      <div class="space-y-1 pl-2">
-        {#each summary.changedFiles as file, index (file + index)}
-          <div class="text-foreground">• {file}</div>
-        {/each}
-      </div>
-    {/if}
-  </div>
-
   <div class={titleClass}>
     {statusIcon}
     {hasFailures || hasErrors

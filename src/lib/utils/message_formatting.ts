@@ -454,7 +454,7 @@ export function formatStructuredMessage(
           ['Plan Title', message.summary.planTitle],
           ['Iterations', message.summary.metadata.batchIterations],
           ['Duration', message.summary.durationMs],
-          ['Changed Files', message.summary.changedFiles.join('\n')],
+          ['Files Changed', message.summary.changedFiles.length],
           ['Errors', message.summary.errors.join('\n')],
         ]),
       };
