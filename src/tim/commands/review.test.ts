@@ -28,6 +28,8 @@ import { generateDiffForReview } from '../review_diff.js';
 import type { PlanSchema } from '../planSchema.js';
 import type { ReviewIssue } from '../formatters/review_formatter.js';
 import { planSchema } from '../planSchema.js';
+import { listOutboxEntries, removeOutboxEntry } from '../results/outbox.js';
+import { setManagedMachineMode } from '../runner/managed_machine_mode.js';
 import type { PlanWithFilename } from '../utils/hierarchy.js';
 import { readPlanFile, resolvePlanByNumericId, writePlanFile, writePlanToDb } from '../plans.js';
 import { materializePlan, syncMaterializedPlan } from '../plan_materialize.js';
@@ -5056,6 +5058,82 @@ describe('Custom review instructions', () => {
 
     const safeAreas = validateFocusAreas(['security', 'performance']);
     expect(safeAreas).toEqual(['security', 'performance']);
+  });
+});
+
+describe('review findings on a managed machine', () => {
+  afterEach(() => {
+    setManagedMachineMode(false);
+    for (const entry of listOutboxEntries()) removeOutboxEntry(entry.id);
+  });
+
+  test('findings that were not saved for any reason are kept for the delivery', async () => {
+    process.chdir(testDir);
+    const plan = {
+      id: 320,
+      title: 'Managed review',
+      goal: 'Keep the findings',
+      tasks: [{ title: 'Task', description: 'A task' }],
+    };
+    await writePlanToDb(plan, { cwdForIdentity: testDir });
+    const planData = (await resolvePlanByNumericId(320, testDir)).plan;
+    vi.mocked(configLoaderModule.loadEffectiveConfig).mockResolvedValue({
+      defaultExecutor: 'claude-code',
+    } as any);
+    vi.mocked(contextGatheringModule.gatherPlanContext).mockResolvedValue(
+      createMockPlanContext({
+        resolvedPlanFile: '320',
+        planData,
+        parentChain: [],
+        completedChildren: [],
+        diffResult: {
+          hasChanges: true,
+          changedFiles: ['src/auth.ts'],
+          baseBranch: 'main',
+          diffContent: 'diff content',
+        },
+        incrementalSummary: null,
+        noChangesDetected: false,
+      }) as any
+    );
+    vi.mocked(executorsModule.buildExecutorAndLog).mockReturnValue({
+      execute: vi.fn(async () => {
+        // The save fails later for a reason that is not an unavailable server.
+        vi.spyOn(plansModule, 'writePlanFile').mockRejectedValueOnce(new Error('write conflict'));
+        return JSON.stringify({
+          issues: [
+            {
+              severity: 'major',
+              category: 'bug',
+              content: 'Keep this finding',
+              file: 'src/auth.ts',
+              line: '1',
+              suggestion: 'Fix it.',
+            },
+          ],
+          recommendations: [],
+          actionItems: [],
+        });
+      }),
+    } as any);
+    vi.mocked(gitModule.getGitRoot).mockResolvedValue(testDir);
+    setManagedMachineMode(true);
+
+    await expect(
+      handleReviewCommand(
+        320,
+        { noAutofix: true, saveIssues: true, noSave: true },
+        { parent: { opts: () => ({}) } }
+      )
+    ).rejects.toThrow('write conflict');
+
+    expect(listOutboxEntries()).toMatchObject([
+      {
+        type: 'review',
+        planUuid: planData.uuid,
+        disposition: { kind: 'save', issuesToSave: [{ content: 'Keep this finding' }] },
+      },
+    ]);
   });
 });
 

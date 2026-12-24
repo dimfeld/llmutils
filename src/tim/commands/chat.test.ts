@@ -892,6 +892,7 @@ describe('handleChatCommand', () => {
     expect(vi.mocked(prepareWorkspaceRoundTrip)).toHaveBeenCalledWith({
       workspacePath: '/repo-root/workspaces/task-123',
       workspaceSyncEnabled: true,
+      commitMessage: 'workspace chat session',
       branchCreatedDuringSetup: undefined,
     });
     expect(vi.mocked(runPreExecutionWorkspaceSync)).toHaveBeenCalledTimes(1);

@@ -2838,6 +2838,17 @@ const migrations: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_managed_launch_queue ON managed_launch(provider, state, id);
     `,
   },
+  {
+    version: 111,
+    up: `
+      ALTER TABLE managed_launch ADD COLUMN publication_status TEXT NOT NULL DEFAULT 'pending';
+      ALTER TABLE managed_launch ADD COLUMN publication_error TEXT;
+      ALTER TABLE managed_launch ADD COLUMN results_status TEXT NOT NULL DEFAULT 'pending';
+      ALTER TABLE managed_launch ADD COLUMN results_error TEXT;
+      ALTER TABLE managed_launch ADD COLUMN delivery_reported_at TEXT;
+      UPDATE managed_launch SET publication_status = delivery_status, results_status = delivery_status;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

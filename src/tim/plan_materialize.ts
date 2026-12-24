@@ -1206,7 +1206,7 @@ async function readMaterializedFileUuid(filePath: string): Promise<string> {
   return fileUuid;
 }
 
-async function readShadowPlanFile(filePath: string): Promise<PlanSchema> {
+export async function readShadowPlanFile(filePath: string): Promise<PlanSchema> {
   const content = await Bun.file(filePath).text();
 
   if (!content.startsWith('---\n')) {

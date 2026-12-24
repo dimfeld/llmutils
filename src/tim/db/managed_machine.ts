@@ -134,7 +134,15 @@ export interface ManagedLaunch {
   job_uuid: string | null;
   session_id: string | null;
   workspace_ref: string | null;
+  /** Derived from the two outcomes. */
   delivery_status: ManagedDeliveryStatus;
+  /** Whether the repository work is on origin. */
+  publication_status: ManagedDeliveryStatus;
+  publication_error: string | null;
+  /** Whether the server has all results. */
+  results_status: ManagedDeliveryStatus;
+  results_error: string | null;
+  delivery_reported_at: string | null;
   last_error: string | null;
   last_error_at: string | null;
   created_at: string;
@@ -311,7 +319,8 @@ export function setManagedMachineError(
   );
 }
 
-function hasBlockingLaunch(db: Database, machineId: string): boolean {
+/** Whether a machine has an active launch or work that is not delivered. */
+export function hasBlockingLaunch(db: Database, machineId: string): boolean {
   return (
     db
       .prepare(`SELECT 1 FROM managed_launch WHERE machine_id = ? AND ${SQL_BLOCKING_LAUNCH}`)
@@ -332,8 +341,9 @@ export interface ManagedMachineDeadlines {
 
 /**
  * Changes the phase and its deadlines. Most changes are permitted, because recovery needs them. A
- * machine with an active launch or undelivered work cannot become idle or get a deletion deadline.
- * `destroyed` is permanent.
+ * machine with an active launch or undelivered work cannot become idle, get a deletion deadline, or
+ * become `destroying`. `destroyed` records that the resource is absent, so it is always permitted,
+ * and it is permanent.
  */
 export function setManagedMachinePhase(
   db: Database,
@@ -362,6 +372,10 @@ export function setManagedMachinePhase(
             `Managed machine ${id} has an active launch or undelivered work, so it cannot be idle`
           );
         }
+      } else if (phase === 'destroying' && hasBlockingLaunch(db, id)) {
+        throw new Error(
+          `Managed machine ${id} has an active launch or undelivered work, so it cannot be destroyed`
+        );
       } else if (phase === 'hibernated' && deadlines.deletionDeadlineAt) {
         deletionDeadline = toIso(deadlines.deletionDeadlineAt);
         if (hasBlockingLaunch(db, id)) {
@@ -597,6 +611,7 @@ export function refuseManagedLaunch(
       }
       db.prepare(
         `UPDATE managed_launch SET state = 'failed', delivery_status = 'not_required',
+           publication_status = 'not_required', results_status = 'not_required',
            last_error = ?, last_error_at = ${SQL_NOW_ISO_UTC},
            finished_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
          WHERE request_id = ?`
@@ -781,6 +796,8 @@ export function updateManagedLaunch(
       const columns: Array<[column: string, value: string | null | undefined]> = [
         ['state', state],
         ['delivery_status', deliveryStatus],
+        ['publication_status', deliveryStatus],
+        ['results_status', deliveryStatus],
         ['plan_uuid', update.planUuid],
         ['action', update.action],
         ['job_uuid', update.jobUuid],
@@ -802,6 +819,96 @@ export function updateManagedLaunch(
       }
       db.prepare(`UPDATE managed_launch SET ${assignments.join(', ')} WHERE request_id = ?`).run(
         ...params,
+        requestId
+      );
+      return requireLaunch(db, requestId);
+    })
+    .immediate();
+}
+
+/** The completed launches whose delivery is not confirmed, oldest first. */
+export function listUndeliveredManagedLaunches(
+  db: Database,
+  provider: ManagedMachineProvider
+): ManagedLaunch[] {
+  return db
+    .prepare<RawManagedLaunch, [string]>(
+      `SELECT * FROM managed_launch
+       WHERE provider = ? AND state = 'completed' AND delivery_status IN ('pending', 'failed')
+       ORDER BY id`
+    )
+    .all(provider)
+    .map(toManagedLaunch);
+}
+
+export interface ManagedDeliveryOutcome {
+  status: ManagedDeliveryStatus;
+  /** The message must be safe to show. */
+  error?: string;
+}
+
+function isConfirmedDelivery(status: ManagedDeliveryStatus): boolean {
+  return status === 'delivered' || status === 'not_required';
+}
+
+function deliveryStatusOf(
+  publication: ManagedDeliveryStatus,
+  results: ManagedDeliveryStatus
+): ManagedDeliveryStatus {
+  if (publication === 'failed' || results === 'failed') return 'failed';
+  if (publication === 'pending' || results === 'pending') return 'pending';
+  return publication === 'not_required' && results === 'not_required'
+    ? 'not_required'
+    : 'delivered';
+}
+
+/**
+ * Records a delivery report of a completed launch. A confirmed outcome stays confirmed, so a
+ * duplicate or a late older report cannot take it back. Other launches do not change.
+ */
+export function recordManagedDelivery(
+  db: Database,
+  requestId: string,
+  report: { publication: ManagedDeliveryOutcome; results: ManagedDeliveryOutcome }
+): ManagedLaunch {
+  assertOneOf(MANAGED_DELIVERY_STATUSES, report.publication.status, 'publication status');
+  assertOneOf(MANAGED_DELIVERY_STATUSES, report.results.status, 'results status');
+  return db
+    .transaction((): ManagedLaunch => {
+      const launch = requireLaunch(db, requestId);
+      if (launch.state !== 'completed' || isConfirmedDelivery(launch.delivery_status)) {
+        return launch;
+      }
+      const merge = (
+        stored: ManagedDeliveryStatus,
+        storedError: string | null,
+        reported: ManagedDeliveryOutcome
+      ): [ManagedDeliveryStatus, string | null] => {
+        if (isConfirmedDelivery(stored)) return [stored, storedError];
+        const error = isConfirmedDelivery(reported.status) ? null : (reported.error ?? null);
+        return [reported.status, error];
+      };
+      const [publication, publicationError] = merge(
+        launch.publication_status,
+        launch.publication_error,
+        report.publication
+      );
+      const [results, resultsError] = merge(
+        launch.results_status,
+        launch.results_error,
+        report.results
+      );
+      db.prepare(
+        `UPDATE managed_launch SET publication_status = ?, publication_error = ?,
+           results_status = ?, results_error = ?, delivery_status = ?,
+           delivery_reported_at = ${SQL_NOW_ISO_UTC}, updated_at = ${SQL_NOW_ISO_UTC}
+         WHERE request_id = ?`
+      ).run(
+        publication,
+        publicationError,
+        results,
+        resultsError,
+        deliveryStatusOf(publication, results),
         requestId
       );
       return requireLaunch(db, requestId);

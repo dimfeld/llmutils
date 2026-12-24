@@ -39,6 +39,7 @@ import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environmen
 import { LATEST_GPT5_MODEL, LATEST_GPT5_MINI_MODEL } from '../constants.js';
 import { tryMaterializeReferenceArtifactPathsForExecution } from '../reference_artifacts.js';
 import { consumeLaunchedProjectRepositoryId } from '../session_environment.js';
+import { recordLaunchKnownHead } from '../runner/launch_records.js';
 
 const MODEL_ALIASES = new Map<string, string>([
   ['gpt5', LATEST_GPT5_MODEL],
@@ -398,17 +399,20 @@ export async function handleChatCommand(
             log(
               `Branch "${options.branch}" is not on origin. Checking out refs/pull/${options.prNumber}/head for a fork PR. Tim will not commit or push changes from this chat.`
             );
-            await checkoutPrBranch({
+            const head = await checkoutPrBranch({
               branch: options.branch!,
               prNumber: options.prNumber,
               skipDirtyCheck: true,
               cwd: currentBaseDir,
             });
+            // Origin has this commit, but no branch of origin does.
+            if (head) recordLaunchKnownHead(head);
           } else if (path.resolve(currentBaseDir) !== path.resolve(configRepoRoot)) {
             roundTripContext = await prepareWorkspaceRoundTrip({
               workspacePath: currentBaseDir,
               workspaceSyncEnabled: options.workspaceSync !== false,
               branchCreatedDuringSetup: workspaceResult.branchCreatedDuringSetup,
+              commitMessage: 'workspace chat session',
             });
           }
 

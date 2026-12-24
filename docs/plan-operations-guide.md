@@ -274,7 +274,9 @@ To apply the edits:
 2. Make the edits from the copy in the materialized file.
 3. Run `tim sync <planId>`.
 
-tim does not delete the copies automatically.
+tim does not delete the copies automatically. A [managed machine](runner.md#delivery) is
+different: the delivery check merges the copies into the plan on the server, and
+deletes each copy that it saved.
 
 ## Operation Log Retention
 

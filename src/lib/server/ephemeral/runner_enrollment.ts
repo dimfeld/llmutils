@@ -11,6 +11,7 @@ import type { TimConfig } from '$tim/configSchema.js';
 import { createRunnerHost, getHost, revokeHost, rotateHostToken } from '$tim/db/host.js';
 import {
   getManagedMachine,
+  hasBlockingLaunch,
   linkManagedMachineHost,
   setManagedMachineError,
   setManagedMachinePhase,
@@ -138,6 +139,12 @@ export function retireRunner({
   const machine = getManagedMachine(db, machineId);
   if (!machine) throw new Error(`Managed machine not found: ${machineId}`);
   if (!machine.host_id || !getHost(db, machine.host_id)) return;
+  // Only the runner can deliver its work.
+  if (machine.phase !== 'destroyed' && hasBlockingLaunch(db, machineId)) {
+    throw new Error(
+      `Managed machine ${machineId} has an active launch or undelivered work, so its runner cannot be retired`
+    );
+  }
   revokeHost(db, machine.host_id);
   hub.disconnectHost(machine.host_id, 'revoked');
 }

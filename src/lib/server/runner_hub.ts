@@ -37,6 +37,7 @@ import {
   type SessionOpenMessage,
   type SessionSyncMessage,
   type ActionConfigMessage,
+  type LaunchDeliveryReportMessage,
 } from '$tim/runner/protocol.js';
 
 export const DEFAULT_RUNNER_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -167,6 +168,11 @@ export interface RunnerHubOptions {
 /** How long `requestReport()` waits for the report. */
 const REPORT_REQUEST_TIMEOUT_MS = 5_000;
 
+export type RunnerDeliveryReportHandler = (
+  hostId: string,
+  message: LaunchDeliveryReportMessage
+) => void;
+
 /**
  * Keeps the open `tim runner` connections, keyed by host ID, and updates the `host` rows.
  *
@@ -191,6 +197,7 @@ export class RunnerHub {
   private launchHandler: RunnerLaunchResponseHandler | null = null;
   private scheduledTaskHandler: RunnerScheduledTaskHandler | null = null;
   private resultCommandHandler: RunnerResultCommandHandler | null = null;
+  private deliveryHandler: RunnerDeliveryReportHandler | null = null;
 
   private readonly reportWaiters = new Map<string, Set<(received: boolean) => void>>();
 
@@ -248,6 +255,10 @@ export class RunnerHub {
 
   setScheduledTaskHandler(handler: RunnerScheduledTaskHandler | null): void {
     this.scheduledTaskHandler = handler;
+  }
+
+  setDeliveryHandler(handler: RunnerDeliveryReportHandler | null): void {
+    this.deliveryHandler = handler;
   }
 
   setResultCommandHandler(handler: RunnerResultCommandHandler | null): void {
@@ -498,6 +509,12 @@ export class RunnerHub {
           .catch((err: unknown) => {
             console.warn(`[runner_hub] Could not handle "${message.type}"`, err);
           });
+        return;
+      case 'launch_delivery_report':
+        if (this.connections.get(connection.hostId) !== connection) {
+          return;
+        }
+        this.deliveryHandler?.(connection.hostId, message);
         return;
       case 'scheduled_task_result_command_done':
         if (this.connections.get(connection.hostId) !== connection) {

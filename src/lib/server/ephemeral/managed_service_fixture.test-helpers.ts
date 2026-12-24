@@ -100,6 +100,7 @@ export async function createManagedServiceFixture(
   });
   const server = new RunnerTestServer(guest.db, {
     onSessionSync: () => service.handleSessionSync(),
+    onDeliveryReport: (hostId, report) => service.applyDeliveryReport(hostId, report),
     onUnclaimedResult: (hostId, requestId, result) =>
       service.applyRemoteResult(hostId, requestId, result),
   });

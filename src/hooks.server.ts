@@ -334,6 +334,9 @@ async function ensureRunnerHub(db: Database, config: TimConfig): Promise<boolean
     }
   );
   hub.setSessionHandler(relay);
+  hub.setDeliveryHandler((hostId, message) =>
+    getManagedLaunchService()?.applyDeliveryReport(hostId, message)
+  );
   // Results that no request waits for, for example after a restart of this server.
   loadLaunchReservations(db);
   const launchClient = new RemoteLaunchClient(hub, {

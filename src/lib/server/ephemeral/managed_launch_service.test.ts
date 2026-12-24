@@ -43,6 +43,7 @@ import {
   ManagedLaunchService,
   type ManagedChatStatus,
 } from './managed_launch_service.js';
+import { retireRunner } from './runner_enrollment.js';
 import { SpritesAdapter } from './sprites_adapter.js';
 import { SpritesClient } from './sprites_client.js';
 
@@ -114,6 +115,7 @@ function startService(options: RemoteLaunchClientOptions = {}): void {
   server = new RunnerTestServer(db, {
     ...options,
     onSessionSync: () => service.handleSessionSync(),
+    onDeliveryReport: (hostId, report) => service.applyDeliveryReport(hostId, report),
     onUnclaimedResult: (hostId, requestId, result) =>
       service.applyRemoteResult(hostId, requestId, result),
   });
@@ -449,6 +451,128 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     await expect(start({ chatId, initialPrompt: 'Two' })).rejects.toBeInstanceOf(ChatLaunchError);
   });
 
+  describe('delivery', () => {
+    /** The delivery requests that the runners got. */
+    const requests = (chatId: string): number =>
+      [...runners.values()]
+        .flatMap((runner) => runner.messages)
+        .filter(
+          (message) => message.type === 'launch_delivery_request' && message.requestId === chatId
+        ).length;
+
+    async function completeChat(request: Partial<LaunchChatRequest> = {}): Promise<string> {
+      const { chatId } = await start(request);
+      await waitForState(chatId, 'running');
+      await killProcesses();
+      await service.tick();
+      await waitForState(chatId, 'completed');
+      return chatId;
+    }
+
+    function report(chatId: string, publication: 'delivered' | 'failed', hostId = hostOf(chatId)) {
+      runners.get(hostId)!.send({
+        type: 'launch_delivery_report',
+        requestId: chatId,
+        publication:
+          publication === 'failed'
+            ? { status: 'failed', error: 'push rejected' }
+            : { status: 'delivered' },
+        results: { status: 'delivered' },
+      });
+    }
+
+    test('asks the host after the exit, and records its report', async () => {
+      maxActiveMachines = 1;
+      startService();
+      const chatId = await completeChat();
+      await waitUntil(() => requests(chatId) > 0);
+
+      report(chatId, 'failed');
+      await waitUntil(() => status(chatId).deliveryStatus === 'failed');
+      expect(status(chatId)).toMatchObject({
+        publication: { status: 'failed', error: 'push rejected' },
+        results: { status: 'delivered', error: null },
+        machinePhase: 'finishing',
+      });
+      // A failed delivery is checked again, keeps the machine awake, and blocks the next launch.
+      const machine = getManagedMachine(db, getManagedLaunch(db, chatId)!.machine_id!)!;
+      await adapter.sleepMachine(machine.id);
+      const sent = requests(chatId);
+      await service.tick();
+      await waitUntil(() => requests(chatId) > sent);
+      expect(sprites.sprites.get(machine.resource_name)!.status).toBe('running');
+      const next = await start();
+      expect(status(next.chatId)).toMatchObject({ state: 'queued', position: 1 });
+      await expect(adapter.deleteMachine(machine.id)).rejects.toThrow('undelivered work');
+      expect(() => retireRunner({ db, hub: server.hub, machineId: machine.id })).toThrow(
+        'undelivered work'
+      );
+
+      report(chatId, 'delivered');
+      await waitUntil(() => status(chatId).deliveryStatus === 'delivered');
+      // A late older report and a duplicate change nothing.
+      report(chatId, 'failed');
+      report(chatId, 'delivered');
+      await Bun.sleep(100);
+      expect(status(chatId).publication).toEqual({ status: 'delivered', error: null });
+      // The release of the machine is a later step: it is only permitted now.
+      expect(status(chatId).machinePhase).toBe('finishing');
+      expect(await adapter.deleteMachine(machine.id)).toBe('absent');
+    });
+
+    test('ignores a report of a different host', async () => {
+      startService();
+      const chatId = await completeChat();
+      server.addHost('stranger');
+      await connectRunner('stranger');
+      report(chatId, 'delivered', 'stranger');
+      await Bun.sleep(100);
+      expect(status(chatId).deliveryStatus).toBe('pending');
+    });
+
+    test('asks again after a lost connection and after a server restart', async () => {
+      startService();
+      const chatId = await completeChat();
+      const hostId = hostOf(chatId);
+      await waitUntil(() => requests(chatId) > 0);
+      await runners.get(hostId)!.close();
+      await service.tick();
+      expect(status(chatId)).toMatchObject({ state: 'completed', deliveryStatus: 'pending' });
+      expect(() => service.retryDelivery(chatId)).toThrow('not connected');
+
+      let runner = await connectRunner(hostId);
+      runner.send({ type: 'session_sync', sessionIds: [] });
+      await waitUntil(() => requests(chatId) > 0);
+
+      service.stop();
+      createService();
+      const before = requests(chatId);
+      await service.tick();
+      await waitUntil(() => requests(chatId) > before);
+      runner = runners.get(hostId)!;
+      report(chatId, 'delivered');
+      await waitUntil(() => status(chatId).deliveryStatus === 'delivered');
+      expect(launches).toHaveLength(1);
+    });
+
+    test('a user retry sends the request and starts nothing', async () => {
+      startService();
+      expect(() => service.retryDelivery(crypto.randomUUID())).toThrow('not found');
+      const { chatId } = await start();
+      await waitForState(chatId, 'running');
+      expect(() => service.retryDelivery(chatId)).toThrow('Only a completed launch');
+      await killProcesses();
+      await service.tick();
+      await waitUntil(() => requests(chatId) > 0);
+
+      const before = requests(chatId);
+      service.retryDelivery(chatId);
+      await waitUntil(() => requests(chatId) === before + 1);
+      expect(launches).toHaveLength(1);
+      expect(listManagedMachines(db)).toHaveLength(1);
+    });
+  });
+
   describe('plan actions', () => {
     let planUuid: string;
     /** The plan after the last change of the test. The launches must not change it. */
@@ -565,7 +689,43 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
         position: null,
         lastError: null,
         deliveryStatus: 'pending',
+        publication: { status: 'pending', error: null },
+        results: { status: 'pending', error: null },
         machinePhase: 'finishing',
+      });
+    });
+
+    test('results of an agent run are not delivered before the server has its job', async () => {
+      startService();
+      const requestId = await startPlan('agent');
+      await waitForPlan(requestId, 'running');
+      await killProcesses();
+      await service.tick();
+      expect(planStatus(requestId).state).toBe('completed');
+      const done = { status: 'delivered' } as const;
+      const report = (): void =>
+        service.applyDeliveryReport(hostOf(requestId), {
+          type: 'launch_delivery_report',
+          requestId,
+          publication: { status: 'not_required' },
+          results: done,
+        });
+
+      report();
+      expect(planStatus(requestId)).toMatchObject({
+        deliveryStatus: 'pending',
+        publication: { status: 'not_required' },
+        results: { status: 'pending', error: 'The server does not have the final job record yet' },
+      });
+
+      const jobId = recordJobStart(db, { jobType: 'agent', projectId, launchRequestId: requestId });
+      report();
+      expect(planStatus(requestId).results.status).toBe('pending');
+      db.prepare("UPDATE job SET status = 'failed' WHERE id = ?").run(jobId);
+      report();
+      expect(planStatus(requestId)).toMatchObject({
+        deliveryStatus: 'delivered',
+        results: { status: 'delivered', error: null },
       });
     });
 

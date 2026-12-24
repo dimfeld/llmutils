@@ -110,7 +110,7 @@ A managed machine can be asleep and disconnected for a long time. Thus, while th
 
 - The automatic removal of ephemeral hosts does not remove it.
 - `tim host remove` fails. The Hosts page marks the host as **Managed** and has no **Remove** button. A removal request to the web server returns the status 409, and the runner stays connected.
-- You can revoke its token with `tim host revoke` or on the Hosts page. This is permanent for the machine: you cannot [enroll](#tailnet-and-runner-enrollment) it again, and you cannot remove and register its host until the machine is destroyed.
+- You can revoke its token with `tim host revoke` or on the Hosts page. This is permanent for the machine: you cannot [enroll](#tailnet-and-runner-enrollment) it again, and you cannot remove and register its host until the machine is destroyed. tim does not check for [undelivered work](#delivery) before this revocation. After it, the runner cannot connect, so the delivery cannot complete. Make sure that the delivery is confirmed first.
 
 After the machine is destroyed, you can remove the host. The history of the machine stays.
 
@@ -247,7 +247,7 @@ If the answer to a creation is lost, the adapter looks for the resource by its n
 
 **Deletion**
 
-`deleteMachine` deletes the resource and its files, and then confirms the result: `absent` or `deleting`. A resource that is already absent is a success. An authentication failure or a wrong organization is an error, and never an absence. The function does not check for undelivered work and does not change the phase of the machine. The caller must do that.
+`deleteMachine` deletes the resource and its files, and then confirms the result: `absent` or `deleting`. A resource that is already absent is a success. An authentication failure or a wrong organization is an error, and never an absence. The function refuses a machine with an active launch or [undelivered work](#delivery). It does not change the phase of the machine. The caller must do that.
 
 **Errors and secrets**
 
@@ -350,7 +350,7 @@ A failure records a message without secrets in `last_error` of the machine. The 
 
 #### Retirement
 
-`retireRunner()` revokes the token of the host and closes its connection. Then the server refuses both transports, and the machine cannot be enrolled again. It does not contact the machine. Its ephemeral tailnet device expires by itself. You can repeat it.
+`retireRunner()` revokes the token of the host and closes its connection. Then the server refuses both transports, and the machine cannot be enrolled again. It does not contact the machine. Its ephemeral tailnet device expires by itself. You can repeat it. It fails while the machine has an active launch or [undelivered work](#delivery), because only the runner can deliver that work.
 
 #### Security
 
@@ -510,7 +510,7 @@ managedMachines:
 2. If a slot is free, a `hibernated` machine.
 3. If a slot is free, a new machine.
 
-A machine with an active launch or undelivered work is not reused, and also not a machine that a different tim server created. If the oldest request must wait, all later requests wait, also a request that could use an idle machine.
+A machine with an active launch or [undelivered work](#delivery) is not reused, and also not a machine that a different tim server created. If the oldest request must wait, all later requests wait, also a request that could use an idle machine.
 
 **Eligibility.** `getManagedLaunchRefusal()` (`launch_eligibility.ts`) examines the oldest request, also when no slot is free, and again before the preparation starts. It refuses a request when the provider is not the enabled provider, the project was removed or a machine cannot clone it, the [host policy](#project-locations-and-host-policy) of the project is `required`, or the plan of the request is not in the project, is cancelled, or is not eligible for the action. It runs a third time after the preparation, immediately before the dispatch. At that time, the queue also refuses a plan that other work (a reservation, a session, or a locked workspace) holds. A refused request becomes `failed` with the reason. A refusal changes no plan.
 
@@ -541,7 +541,7 @@ When a launch that has a machine fails, its delivery status is `not_required`, a
 
 **Recovery.** `start()` and `reconcile()` continue the launches that have no work in progress. An `assigned` launch repeats the eligibility check and the preparation. An `unknown` launch goes only to `inspect()`, and the dispatcher never sends it again. A `running` launch does not change. Call `reconcile()` also after a connection returns.
 
-A result that arrives later (after the launch timeout, or after a server restart) is applied only when the launch is `unknown`, and only when it comes from the host of the machine. `complete()` records the exit of a `running` launch: the launch becomes `completed`, its delivery stays `pending`, and the machine becomes `finishing`.
+A result that arrives later (after the launch timeout, or after a server restart) is applied only when the launch is `unknown`, and only when it comes from the host of the machine. `complete()` records the exit of a `running` launch: the launch becomes `completed`, its delivery stays `pending`, and the machine becomes `finishing`. The [delivery check](#delivery) then starts.
 
 The queue runs at `start()`, after each new, cancelled, or failed request, and after `setMachinePhase()`. Change the phase of a machine for a release, a sleep, or a deletion with this method, so that a waiting request can start. After `stop()`, the dispatcher claims nothing and sends nothing new.
 
@@ -549,7 +549,7 @@ The queue runs at `start()`, after each new, cancelled, or failed request, and a
 
 A server request can start a repository project chat on a managed machine: a trunk chat, or a chat on the branch of a pull request. The remote function `startChatOnHost` accepts `provider`, `prNumber`, and `chatId`. **No component of the web interface sends a provider yet.** For plan actions, see [Managed plan actions](#managed-plan-actions).
 
-**Limit:** the delivery of the results is not implemented. Thus after a chat or a plan action ends, its machine stays `finishing` with delivery `pending`. It uses a slot, and the server does not reuse, sleep, or delete it.
+After a chat or a plan action ends, tim checks its [delivery](#delivery). **Limit:** tim does not release the machine yet. After a confirmed delivery the machine stays `finishing` and uses a slot. A later version releases it.
 
 **Settings.** `managedMachines` needs `provider`, `providers.sprites`, `runnerUrl`, `tailscale`, and the credentials of the executor. When the service cannot start (for example, a token is missing), the server starts, writes the error to its log, and refuses managed chats with the status 400. The service reads the config only when the web server starts, so restart the server after you correct the settings.
 
@@ -563,7 +563,7 @@ The dispatch sends one normal chat launch spec to the host of the machine. A pro
 
 When the host refuses a launch, the error of the launch has the text of the host without the known credentials. After a server restart, these credentials are not known, so the error is a fixed text.
 
-**Publication.** `tim chat` commits and pushes by the [same rules](multi-workspace-workflow.md) as on other hosts. It does not do this for a trunk chat or for a pull request from a fork, and an agent can change the branch during a chat. Thus the end of a chat does not show that its work was published.
+**Publication.** `tim chat` commits and pushes by the [same rules](multi-workspace-workflow.md) as on other hosts. It does not do this for a trunk chat or for a pull request from a fork, and an agent can change the branch during a chat. Thus the end of a chat does not show that its work was published. The [delivery check](#delivery) shows it.
 
 **Exit** (`ephemeral/managed_launch_service.ts`). A session is evidence of a launch only when it has the chat ID or the launch request ID, and runs on the host of the machine. The launch completes when one of these is true:
 
@@ -577,7 +577,7 @@ A disconnect, an offline host, a `session_sync` without the session, or a launch
 
 ### Managed plan actions
 
-A server request can run `generate`, `agent`, `review`, or `proof` on a managed machine. The remote functions `startGenerate`, `startAgent`, `startReview`, and `startProof` accept `provider` and `requestId`. **No component of the web interface sends a provider yet.** Other actions, automatic plan execution, and draft preparation do not use managed machines. The settings, the exit rules, the leases, and the limit of [managed project chats](#managed-project-chats) also apply to plan actions.
+A server request can run `generate`, `agent`, `review`, or `proof` on a managed machine. The remote functions `startGenerate`, `startAgent`, `startReview`, and `startProof` accept `provider` and `requestId`. **No component of the web interface sends a provider yet.** Other actions, automatic plan execution, and draft preparation do not use managed machines. The settings, the exit rules, the leases, the [delivery check](#delivery), and the limit of [managed project chats](#managed-project-chats) also apply to plan actions.
 
 **Request.** `launchAction()` (`src/lib/server/action_launch.ts`) does all checks before it queues the request. A refusal has the status 400 and creates no queue row and no reservation. It refuses:
 
@@ -610,6 +610,49 @@ In other cases, the preparation uses the trunk. The command itself then selects 
 **Session and job.** The launch gets the connection ID of its session and the UUID of its job when they arrive. A process that ends in about 2 seconds can have no session. `tim review` records no job.
 
 **Draft preparation.** An agent run can request a [draft preparation](#background-work). The host of a managed machine is [reserved](#reserved-hosts), so the steps run on the policy host. If the project is not there, the preparation waits.
+
+### Delivery
+
+The end of a process, the publication of the repository work, and the delivery of the results are three different facts. After a managed launch is `completed`, tim confirms the last two. It never starts the job or the agent again for this.
+
+Until both are confirmed, the machine is not reused and not destroyed. The registry, `deleteMachine()` of the provider adapter, and the [retirement](#retirement) of the runner refuse these changes. The server also keeps the machine awake, and wakes it if it sleeps. When the provider reports that a resource is absent, tim can still record `destroyed`.
+
+**Request and report.** The server sends `launch_delivery_request` to the host of the machine when the launch completes, when the host connects, and at each periodic check (each minute) while the delivery is not confirmed. The runner does one check at a time and answers with `launch_delivery_report`. The report has a status (`pending`, `delivered`, `failed`, or `not_required`) and an error text for the publication and for the results. The runner removes known secrets from the text. A confirmed status (`delivered` or `not_required`) stays confirmed. The server accepts a report only from the host of the machine, and only for a `completed` launch. For `generate`, `agent`, and `proof`, the results stay `pending` until the server has the final job. A disconnect changes nothing. A runner without the `launch-delivery` capability gets no request, so the delivery stays `pending` without an error. Only `retryManagedDelivery` tells you to update tim on the machine.
+
+The delivery status of the launch comes from the two parts: `failed` when one part failed, else `pending` when one part is pending, else `not_required` when both are `not_required`, else `delivered`.
+
+**Record on the machine.** Before the process of a managed launch starts, the runner records the launch in `runner/launches/<requestId>/` in the tim data directory, with the local work that each checkout of the project has at that time. The process of tim adds its process ID, the branch that it publishes, and its end. A request ID without a record gives `failed`. A launch request whose record exists starts no second process, also after a restart of the runner. While the process of a launch runs, the report is `pending`.
+
+**Publication.** The check fetches `origin` and reads each checkout of the project on the machine, not only the branch of the launch. It passes when:
+
+- each checkout has no uncommitted change, and
+- `origin` has each local commit that is not empty, on any branch. This includes a detached `HEAD` and the stash, and for jj each visible commit.
+
+Work that a checkout had before the launch, for example from a setup script, does not count while it does not change. The head of a pull request from a fork and commits that an earlier delivery confirmed also do not count. A local branch without new commits does not need a push. A fetch or status error is a failure. **Ignored files are not repository work**, and tim does not keep them. A file that a setup script or a command leaves untracked blocks the delivery, so add such files to `.gitignore`. On a managed machine, the report directory `.rmfilter/reviews/` of `tim review` ignores itself.
+
+The result is `not_required` when the launch made no new commit or change.
+
+When the check finds work and the launch published a branch ([round trip](multi-workspace-workflow.md#publication-on-managed-machines)), tim tries again: it commits the changes and pushes the branch, never with force. It does this only when the workspace is still on that branch. The commit and the push get the `managedMachines.environment` variables, for example the Git identity. They do not get the credentials of the agents. It does not commit or push for a trunk chat or a chat of a pull request from a fork. A push that is not a fast-forward stays `failed`.
+
+**Results.** The check passes when the server has all of these:
+
+- The final record. `generate`, `agent`, and `proof` need a job that ended. A killed job becomes `failed` and is sent. `review` records no job, so its process must record its end. A chat needs no record.
+- All [result records](#results-of-a-remote-host) of the machine.
+- The edits of plan files. Tim saves each copy in [`unsaved-plans/`](plan-operations-guide.md#conflicts-at-the-end-of-a-run), and each plan file that a killed process changed, with a three-way merge.
+- The content of the outbox, `runner/outbox/` in the tim data directory. A managed machine keeps there an artifact that it could not upload or attach, and review findings that it could not save, for any reason. It sends them in the order in which it kept them. It adds saved findings to the issues of the plan, so that newer issues stay. A newer proof file replaces an older one with the same name of the same run.
+
+A failed command can have a confirmed delivery.
+
+**When a delivery fails.** `getManagedChat` and `getManagedPlanLaunch` show both statuses and errors. The server checks again each minute. The remote function `retryManagedDelivery({ requestId })` starts a check immediately. No component of the web interface calls it yet. To remove the cause, open a shell on the machine:
+
+| Cause                                                 | Action                                                                                          |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Uncommitted changes or commits that are not on origin | Push the work, or remove it when you do not need it.                                            |
+| A rejected push                                       | Remove the cause on the remote. When `origin` has different commits, merge or rebase, and push. |
+| A plan conflict in `unsaved-plans/`                   | Make the necessary edits to the plan on the server, then delete the directory of the copy.      |
+| An artifact or review that the server always refuses  | Get the content from `runner/outbox/<id>/` if you need it, then delete that directory.          |
+
+The server shows a confirmed delivery after the next check.
 
 ### Cleanup and reserved hosts
 
@@ -740,29 +783,32 @@ Discovery runs all the time while `tim runner` runs, also when the server link i
 
 The relay and the launch operation add these messages. The messages for project setup are in [Project setup](#project-setup), and those for scheduled tasks are in [Scheduled task runs](#scheduled-task-runs) and [Result commands](#result-commands). The protocol version stays 1.
 
-| Message             | Direction        | Content                                                                                                                                          |
-| ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `session_open`      | runner to server | `sessionId`, `startedAt`. A session connected. Its full replay follows. The server removes the earlier transcript of this session.               |
-| `session_frame`     | runner to server | `sessionId`, `frame`: one headless message of the session. The server checks it with `parseHeadlessMessage` and drops frames that are not valid. |
-| `session_closed`    | runner to server | `sessionId`. The connection to the session closed. The session ended.                                                                            |
-| `session_sync`      | runner to server | `sessionIds`: all sessions that the runner tracks now. The server ends the other sessions of this host.                                          |
-| `action_config`     | runner to server | `requestId`, `ok`, and `config` or `error` (see [Host settings of actions](#host-settings-of-actions)).                                          |
-| `image_response`    | runner to server | `requestId`, `ok`, and `mimeType` and `dataBase64`, or `error`.                                                                                  |
-| `launch_result`     | runner to server | `requestId`, `ok`, `earlyExit`, `cwd` (the resolved directory that the host used), or `error`.                                                   |
-| `directory_list`    | runner to server | `requestId`, `ok`, and `path` (the resolved parent directory) and `entries`, or `error`.                                                         |
-| `session_command`   | server to runner | `sessionId`, `command`: one headless server message, for example a prompt answer or user input.                                                  |
-| `image_request`     | server to runner | `requestId`, `imageId`.                                                                                                                          |
-| `launch_request`    | server to runner | `requestId`, `launch`: a launch spec (see [Launch](#launch)).                                                                                    |
-| `list_directories`  | server to runner | `requestId`, `path`: the text in the directory field.                                                                                            |
-| `get_action_config` | server to runner | `requestId`, `repositoryId`, `target` (`path` and `projectKind`).                                                                                |
+| Message                   | Direction        | Content                                                                                                                                          |
+| ------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_open`            | runner to server | `sessionId`, `startedAt`. A session connected. Its full replay follows. The server removes the earlier transcript of this session.               |
+| `session_frame`           | runner to server | `sessionId`, `frame`: one headless message of the session. The server checks it with `parseHeadlessMessage` and drops frames that are not valid. |
+| `session_closed`          | runner to server | `sessionId`. The connection to the session closed. The session ended.                                                                            |
+| `session_sync`            | runner to server | `sessionIds`: all sessions that the runner tracks now. The server ends the other sessions of this host.                                          |
+| `action_config`           | runner to server | `requestId`, `ok`, and `config` or `error` (see [Host settings of actions](#host-settings-of-actions)).                                          |
+| `image_response`          | runner to server | `requestId`, `ok`, and `mimeType` and `dataBase64`, or `error`.                                                                                  |
+| `launch_result`           | runner to server | `requestId`, `ok`, `earlyExit`, `cwd` (the resolved directory that the host used), or `error`.                                                   |
+| `directory_list`          | runner to server | `requestId`, `ok`, and `path` (the resolved parent directory) and `entries`, or `error`.                                                         |
+| `session_command`         | server to runner | `sessionId`, `command`: one headless server message, for example a prompt answer or user input.                                                  |
+| `image_request`           | server to runner | `requestId`, `imageId`.                                                                                                                          |
+| `launch_request`          | server to runner | `requestId`, `launch`: a launch spec (see [Launch](#launch)).                                                                                    |
+| `list_directories`        | server to runner | `requestId`, `path`: the text in the directory field.                                                                                            |
+| `get_action_config`       | server to runner | `requestId`, `repositoryId`, `target` (`path` and `projectKind`).                                                                                |
+| `launch_delivery_request` | server to runner | `requestId` of a managed launch (see [Delivery](#delivery)).                                                                                     |
+| `launch_delivery_report`  | runner to server | `requestId`, `publication` and `results`, each with `status` and an optional `error`.                                                            |
 
 A runner sends its capabilities in `hello`. The protocol version stays 1. The server does not send a request that needs a capability that the runner does not have. It shows "Update tim on host X" instead.
 
-| Capability       | Meaning                                                                                                    |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| `launch-actions` | The runner can start `plan-action` and `pr-action` launch specs.                                           |
-| `action-config`  | The runner answers `get_action_config`.                                                                    |
-| `draft-review`   | The runner can run `tim pr draft-review` and can read the `execution` field of a draft preparation answer. |
+| Capability        | Meaning                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `launch-actions`  | The runner can start `plan-action` and `pr-action` launch specs.                                           |
+| `action-config`   | The runner answers `get_action_config`.                                                                    |
+| `draft-review`    | The runner can run `tim pr draft-review` and can read the `execution` field of a draft preparation answer. |
+| `launch-delivery` | The runner answers `launch_delivery_request`.                                                              |
 
 The server accepts frames only for sessions that this host opened. The runner sends a `session_command` only to a session that it tracks, and only when the command type is in `RELAYED_SESSION_COMMAND_TYPES`: `prompt_response`, `user_input`, `pty_input`, `pty_resize`, `end_session`, `force_end_session`, `terminate_executor`, `set_session_title`, `notification_subscribers_changed`, `session_tools_granted`, and `session_tool_response`. The runner ignores other commands and logs a warning.
 
@@ -1224,7 +1270,7 @@ An upload has these headers:
 | `X-Tim-Artifact-Size`      | The number of bytes. The maximum is 100 MB, or the status is 413.                                  |
 | `X-Tim-Artifact-Sha256`    | The SHA-256 as 64 lowercase hexadecimal characters.                                                |
 
-**Order of an add.** The host uploads the file, and then sends `plan_artifact.attach` with `plan-write`. The server accepts the attach only when it has a file of the same size at the path of the artifact. So an artifact row on the server always starts with a complete file. If the upload fails or the server refuses the attach, the host removes its local file, and no machine has a new row. If the answer to the attach is lost, the host also removes its local file, but the server can have the artifact (see "Was the change saved?" above). The next refresh then gets its row, and the host can download the file.
+**Order of an add.** The host uploads the file, and then sends `plan_artifact.attach` with `plan-write`. The server accepts the attach only when it has a file of the same size at the path of the artifact. So an artifact row on the server always starts with a complete file. If the upload fails or the server refuses the attach, the host removes its local file, and no machine has a new row. A [managed machine](#delivery) then keeps a copy in its outbox and sends it later. If the answer to the attach is lost, the host also removes its local file, but the server can have the artifact (see "Was the change saved?" above). The next refresh then gets its row, and the host can download the file.
 
 **Checks of an upload.** The server validates all values before it reads the body or makes a directory (see [Safe Path Handling](path-safety.md#ids-of-a-request-that-become-a-path)). It writes a temporary file, and renames it only when the size and the SHA-256 are correct. If not, the status is 400. Status 409 means that the artifact was permanently deleted, or that it exists with different content or in a different plan. A repeated upload with the same content succeeds.
 
@@ -1420,9 +1466,9 @@ The jobs, the review guides, and the proof results of a [remote host](#plan-data
 | While `tim runner` runs: at each connection, and every 30 seconds         | In the background, after the check for dead jobs                                                                |
 | `tim runner refresh`                                                      | The command waits for one attempt                                                                               |
 
-**When the server is not available,** the results stay on the host. At the end of a recorded command or a review guide, tim shows a warning. The exit code of the command does not change. A later send sends the results. This applies only to results: plan edits, [PR links, and fix items](#pr-links-and-fix-items) have no offline queue.
+**When the server is not available,** the results stay on the host. At the end of a recorded command or a review guide, tim shows a warning. The exit code of the command does not change. A later send sends the results. This applies only to results: plan edits, [PR links, and fix items](#pr-links-and-fix-items) have no offline queue. For managed machines, see [Delivery](#delivery).
 
-**Proof runs.** tim queues each change of a proof result, and sends it at the times in the table and before each read of the proof state. A new proof result does not start a send. Runs from before tim had this function are not sent, unless a fix loop changes their result later. Only the web interface writes manual checks, and a host never sends them. The evidence files are not result records and are not queued. See [Proof Generation](proof-generation.md#on-a-remote-host).
+**Proof runs.** tim queues each change of a proof result, and sends it at the times in the table and before each read of the proof state. A new proof result does not start a send. Runs from before tim had this function are not sent, unless a fix loop changes their result later. Only the web interface writes manual checks, and a host never sends them. The evidence files are not result records and are not queued. A [managed machine](#delivery) keeps files that it could not upload. See [Proof Generation](proof-generation.md#on-a-remote-host).
 
 **Proof state.** The server owns the proof runs and the manual checks. Before a command on the host uses them, `refreshProofState()` in `src/tim/results/proof_state.ts` sends the pending proof runs with one attempt, and then gets the newest run, the times of all runs, and the manual checks. It stores them in the local database, and they do not become pending. The times of the server replace the times of the host, so a wrong clock on the host does not change which sent run is the newest. A run that is still pending keeps its local content and time. When the server is not available or refuses the request, tim warns and uses the local rows. See [Proof Generation](proof-generation.md#on-a-remote-host) for the effect on the proof commands.
 
@@ -1576,6 +1622,7 @@ sudo loginctl enable-linger "$USER"
 - Host table: `src/tim/db/host.ts` (see [Hosts](database.md#hosts))
 - Managed machines: `src/tim/db/managed_machine.ts` (registry); `src/lib/server/ephemeral/` (Sprites 2 adapter and client, and `credentials.ts`, which reads credential references)
 - Launch queue of managed machines, in `src/lib/server/ephemeral/`: `launch_queue.ts` (`ManagedLaunchQueue`, the worker interface), `launch_eligibility.ts`, and `clone_refusal.ts` (project checks, shared with the preparation)
+- Delivery of managed launches: `src/tim/runner/launch_delivery.ts` (check and retry on the machine), `launch_records.ts` and `managed_machine_mode.ts` in the same directory, `src/tim/workspace/publication_check.ts`, `src/tim/results/outbox.ts`, and `recordManagedDelivery()` in `src/tim/db/managed_machine.ts`
 - Managed project chats and plan actions, in the same directory: `managed_launch_service.ts` (`ManagedLaunchService`: exits, leases, and removal of machines) and `managed_launch_worker.ts` (preparation and dispatch), and `plan_base_branch.ts`; the checks of a request: `launchChat()` in `src/lib/server/chat_launch.ts` and `launchAction()` in `src/lib/server/action_launch.ts`; eligibility of plans: `src/lib/server/plan_eligibility.ts`; reserved hosts: `requireUnmanagedHost()` in `src/lib/server/launch_host.ts`
 - Runner build and installation: `src/common/cli_build.ts` (build settings and source revision, shared with `build.ts` and `vite.config.ts`), `src/lib/server/ephemeral/runner_build.ts` (revision of the server, compilation, and cache), `runner_install.ts` in the same directory, and `src/tim/build_info.ts` (embedded values)
 - Enrollment of managed machines, in `src/lib/server/ephemeral/`: `tailscale.ts` (API client), `tailnet_join.ts` (membership of the machine), `runner_enrollment.ts` (`enrollRunner()`, `retireRunner()`), `guest_command.ts` (guest errors without secrets); `waitForLiveHost()` in `src/lib/server/runner_hub.ts`

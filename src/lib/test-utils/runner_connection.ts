@@ -5,6 +5,7 @@ import { RemoteResultCommandClient } from '#lib/server/remote_result_command.js'
 import { handleRunnerApiRequest, type RunnerApiDeps } from '#lib/server/runner_api.js';
 import { RemoteSessionRelay, type RemoteSessionRelayOptions } from '#lib/server/remote_sessions.js';
 import { RunnerHub } from '#lib/server/runner_hub.js';
+import type { RunnerDeliveryReportHandler } from '#lib/server/runner_hub.js';
 import { SessionManager } from '#lib/server/session_manager.js';
 import { startWebSocketServer } from '#lib/server/ws_server.js';
 import type { TimConfig } from '$tim/configSchema.js';
@@ -63,6 +64,7 @@ export class RunnerTestServer {
     options: RemoteLaunchClientOptions &
       Pick<RemoteSessionRelayOptions, 'onSessionSync'> & {
         resultCommandTimeoutMs?: number;
+        onDeliveryReport?: RunnerDeliveryReportHandler;
         /** While true, the runner HTTP API answers 503 and the WebSocket still works. */
         isApiDown?: () => boolean;
         mintRepositoryToken?: RunnerApiDeps['mintRepositoryToken'];
@@ -80,6 +82,7 @@ export class RunnerTestServer {
         onSessionSync: options.onSessionSync,
       })
     );
+    this.hub.setDeliveryHandler(options.onDeliveryReport ?? null);
     this.client = new RemoteLaunchClient(this.hub, options);
     this.hub.setLaunchHandler(this.client);
     this.resultCommandClient = new RemoteResultCommandClient(this.hub, {

@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { RunnerHub } from '../../lib/server/runner_hub.js';
 import { SessionManager } from '../../lib/server/session_manager.js';
@@ -219,6 +219,25 @@ describe('RunnerClient against a real server', () => {
       'inspect:inspect-1:/a:true',
       'clone:clone-1:u',
     ]);
+  });
+
+  test('a failed delivery listener does not stop the later messages', async () => {
+    const { token } = createRunnerHost(db, { name: 'laptop', hostId: 'laptop' });
+    const received: string[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    startClient(token, {
+      onLaunchDeliveryRequest: (message) => {
+        received.push(message.requestId);
+        throw new Error('listener failed');
+      },
+    });
+    await waitUntil(() => hub.isOnline('laptop'));
+
+    hub.sendToHost('laptop', { type: 'launch_delivery_request', requestId: 'one' });
+    hub.sendToHost('laptop', { type: 'launch_delivery_request', requestId: 'two' });
+    await waitUntil(() => received.length === 2);
+    expect(warn).toHaveBeenCalledWith('[runner] Message listener failed', expect.any(Error));
+    warn.mockRestore();
   });
 
   test('a missing pong makes the client reconnect', async () => {

@@ -106,7 +106,7 @@ async function waitForState(requestId: string, state: string): Promise<void> {
 }
 
 /** Runs an action until its exit, and checks its session and job. */
-async function run(action: ManagedPlanAction): Promise<void> {
+async function run(action: ManagedPlanAction): Promise<string> {
   const { db } = fixture.guest;
   // The executor waits, because a session of a very short process is not relayed.
   const hold = path.join(fixture.guest.fakeDir, 'hold');
@@ -129,7 +129,6 @@ async function run(action: ManagedPlanAction): Promise<void> {
     planUuid,
     jobUuid: jobs[0]?.uuid ?? null,
     sessionId: expect.stringMatching(new RegExp(`^${hostId}:`)),
-    deliveryStatus: 'pending',
     machinePhase: 'finishing',
     lastError: null,
   });
@@ -142,14 +141,36 @@ async function run(action: ManagedPlanAction): Promise<void> {
     if (pids.length === 0) break;
     await Bun.sleep(100);
   }
+  return requestId;
 }
 
-/** Does what the delivery of the results will do: it frees the machine for the next launch. */
-function releaseMachine(): void {
+/** The branches of origin. */
+const originBranches = async (): Promise<string[]> =>
+  (
+    await $`git for-each-ref ${'--format=%(refname:short)'} refs/heads`
+      .cwd(path.join(fixture.guest.directory, 'remotes/owner/repo.git'))
+      .text()
+  )
+    .split('\n')
+    .filter(Boolean);
+
+/**
+ * Waits for the confirmed delivery of a completed launch, and then releases its machine, which a
+ * later part of tim will do.
+ */
+async function releaseMachine(requestId: string): Promise<void> {
   const { db } = fixture.guest;
-  const [machine] = listManagedMachines(db, { phase: 'finishing' });
-  db.prepare("UPDATE managed_launch SET delivery_status = 'delivered'").run();
-  setManagedMachinePhase(db, machine.id, 'idle', {
+  const confirmed = (): boolean =>
+    ['delivered', 'not_required'].includes(status(requestId).deliveryStatus);
+  for (let i = 0; i < 600 && !confirmed(); i++) {
+    await fixture.service.tick();
+    await Bun.sleep(200);
+  }
+  if (!confirmed()) {
+    throw new Error(`Not delivered: ${JSON.stringify(status(requestId))}\n${await guestLogs()}`);
+  }
+  const machineId = getManagedLaunch(db, requestId)!.machine_id!;
+  setManagedMachinePhase(db, machineId, 'idle', {
     idleDeadlineAt: new Date(Date.now() + 60_000).toISOString(),
   });
 }
@@ -201,12 +222,12 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
 
   test('generate, agent, review, and proof give their results to the server', async () => {
     const { db } = fixture.guest;
-    await run('generate');
+    const generate = await run('generate');
     expect(plan().details).toContain('## Implementation Guide');
     expect(plan().plan_generated_at).not.toBeNull();
-    releaseMachine();
+    await releaseMachine(generate);
 
-    await run('agent');
+    const agent = await run('agent');
     expect(plan().status).toBe('needs_review');
     const branch = plan().branch!;
     expect(
@@ -214,16 +235,26 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
         .cwd(path.join(fixture.guest.directory, 'remotes/owner/repo.git'))
         .text()
     ).toBe('The feature.\n');
-    releaseMachine();
+    await releaseMachine(agent);
+    expect(status(agent)).toMatchObject({
+      publication: { status: 'delivered' },
+      results: { status: 'delivered' },
+    });
 
-    await run('review');
+    const branches = await originBranches();
+    const review = await run('review');
     await waitUntil(
       () => JSON.stringify(plan().review_issues).includes('The fake review found this.'),
       10_000
     );
-    releaseMachine();
+    await releaseMachine(review);
+    expect(status(review)).toMatchObject({
+      publication: { status: 'not_required' },
+      results: { status: 'delivered' },
+    });
+    expect(await originBranches()).toEqual(branches);
 
-    await run('proof');
+    const proof = await run('proof');
     await waitUntil(() => readLatestProofRun(db, planUuid) !== null, 10_000);
     expect(readLatestProofRun(db, planUuid)).toMatchObject({
       run: { result: { scenarios: [{ id: 'ADD-1' }] } },
@@ -235,6 +266,11 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
         ),
       10_000
     );
+    await releaseMachine(proof);
+    expect(status(proof)).toMatchObject({
+      publication: { status: 'not_required' },
+      results: { status: 'delivered' },
+    });
     // One new machine did all the work.
     expect(listManagedMachines(db)).toHaveLength(2);
   });

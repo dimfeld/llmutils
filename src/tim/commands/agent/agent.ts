@@ -474,6 +474,7 @@ export async function timAgent(
         workspacePath: currentBaseDir,
         workspaceSyncEnabled: options.workspaceSync !== false,
         branchCreatedDuringSetup: workspaceResult.branchCreatedDuringSetup,
+        commitMessage: initialPlanData.title,
       });
     }
 
@@ -799,7 +800,10 @@ export async function timAgent(
     if (roundTripContext && !isShuttingDown()) {
       try {
         const planTitle = lastKnownPlan?.title || path.parse(currentPlanFile).name;
-        await runPostExecutionWorkspaceSync(roundTripContext, planTitle);
+        // Do not commit or push on a different branch, when the agent moved to one.
+        await runPostExecutionWorkspaceSync(roundTripContext, planTitle, {
+          requireRefCheckedOut: true,
+        });
       } catch (err) {
         workspaceSyncError = err instanceof Error ? err : new Error(String(err));
         if (!executionError) {

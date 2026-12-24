@@ -1078,6 +1078,7 @@ describe('handleGenerateCommand', () => {
       workspacePath: '/tmp/execution-workspace',
       workspaceSyncEnabled: true,
       branchCreatedDuringSetup: true,
+      commitMessage: expect.any(String),
     });
     expect(runPreExecutionWorkspaceSyncSpy).toHaveBeenCalledTimes(1);
     expect(runPreExecutionWorkspaceSyncSpy).toHaveBeenCalledWith({

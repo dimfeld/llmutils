@@ -33,6 +33,9 @@ import {
   materializeRelatedPlans,
 } from '../plan_materialize.js';
 import { warn } from '../../logging.js';
+import { preserveUnsavedPlanEdits } from '../plan_run_save.js';
+import { recordLaunchWorkspace } from '../runner/launch_records.js';
+import { isManagedMachineMode } from '../runner/managed_machine_mode.js';
 
 export interface WorkspaceRoundTripContext {
   executionWorkspacePath: string;
@@ -46,6 +49,8 @@ export async function prepareWorkspaceRoundTrip(options: {
   workspacePath: string;
   workspaceSyncEnabled: boolean;
   branchCreatedDuringSetup?: boolean;
+  /** The message of a commit that a delivery retry of a managed launch makes. */
+  commitMessage?: string;
 }): Promise<WorkspaceRoundTripContext | null> {
   if (!options.workspaceSyncEnabled) {
     return null;
@@ -74,6 +79,12 @@ export async function prepareWorkspaceRoundTrip(options: {
     primaryWorkspace && primaryWorkspace.workspacePath !== options.workspacePath
       ? primaryWorkspace.workspacePath
       : undefined;
+
+  recordLaunchWorkspace({
+    workspacePath: options.workspacePath,
+    refName,
+    commitMessage: options.commitMessage ?? 'Save the work of a managed launch',
+  });
 
   return {
     executionWorkspacePath: options.workspacePath,
@@ -313,6 +324,7 @@ export async function runPostExecutionWorkspaceSync(
 }
 
 export async function wipeMaterializedPlans(workspacePath: string): Promise<void> {
+  if (isManagedMachineMode()) await preserveUnsavedPlanEdits(workspacePath);
   const materializedPlansPath = path.join(workspacePath, MATERIALIZED_DIR);
 
   let entries: string[];

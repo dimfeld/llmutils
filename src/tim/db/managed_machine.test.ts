@@ -23,6 +23,7 @@ import {
   listManagedLaunchesForMachine,
   listManagedMachines,
   listQueuedManagedLaunches,
+  recordManagedDelivery,
   recordManagedMachineSetup,
   refuseManagedLaunch,
   setManagedMachineError,
@@ -346,6 +347,78 @@ describe('managed machine registry', () => {
     expect(() => setManagedMachinePhase(db, machine.id, 'online')).toThrow('destroyed');
   });
 
+  test('derives the delivery from its two outcomes, and keeps confirmed outcomes', () => {
+    const machine = addMachine();
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    const delivered = { status: 'delivered' } as const;
+    const failed = { status: 'failed', error: 'push rejected' } as const;
+
+    // Only a completed launch takes a report.
+    expect(
+      recordManagedDelivery(db, 'a', { publication: delivered, results: delivered })
+    ).toMatchObject({ delivery_status: 'pending', publication_status: 'pending' });
+    updateManagedLaunch(db, 'a', { state: 'completed' });
+
+    expect(
+      recordManagedDelivery(db, 'a', {
+        publication: failed,
+        results: { status: 'pending', error: 'busy' },
+      })
+    ).toMatchObject({
+      delivery_status: 'failed',
+      publication_status: 'failed',
+      publication_error: 'push rejected',
+      results_status: 'pending',
+      results_error: 'busy',
+    });
+    // A failed delivery blocks reuse, idle, and deletion.
+    for (const phase of ['idle', 'destroying'] as const) {
+      expect(() =>
+        setManagedMachinePhase(db, machine.id, phase, { idleDeadlineAt: FUTURE })
+      ).toThrow('undelivered work');
+    }
+
+    expect(
+      recordManagedDelivery(db, 'a', { publication: failed, results: delivered })
+    ).toMatchObject({ delivery_status: 'failed', results_status: 'delivered' });
+    // A confirmed outcome stays, also when a later report cannot confirm it.
+    expect(
+      recordManagedDelivery(db, 'a', {
+        publication: { status: 'not_required' },
+        results: failed,
+      })
+    ).toMatchObject({
+      delivery_status: 'delivered',
+      publication_status: 'not_required',
+      publication_error: null,
+      results_status: 'delivered',
+      results_error: null,
+    });
+    const final = getManagedLaunch(db, 'a');
+    expect(recordManagedDelivery(db, 'a', { publication: failed, results: failed })).toEqual(final);
+    expect(setManagedMachinePhase(db, machine.id, 'destroying').phase).toBe('destroying');
+  });
+
+  test('a launch without new work and without results needs no delivery', () => {
+    const machine = addMachine();
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    updateManagedLaunch(db, 'a', { state: 'completed' });
+    const nothing = { status: 'not_required' } as const;
+    expect(
+      recordManagedDelivery(db, 'a', { publication: nothing, results: nothing }).delivery_status
+    ).toBe('not_required');
+  });
+
+  test('records that a resource with undelivered work is absent', () => {
+    const machine = addMachine();
+    enqueue('a');
+    assignManagedLaunch(db, 'a', machine.id);
+    updateManagedLaunch(db, 'a', { state: 'completed' });
+    expect(setManagedMachinePhase(db, machine.id, 'destroyed').phase).toBe('destroyed');
+  });
+
   test('lists expired idle and deletion deadlines', () => {
     const idle = addMachine('idle');
     const later = addMachine('later');
@@ -419,7 +492,7 @@ describe('managed machine registry in a database file', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 110 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 111 });
     expect(getHost(db, 'laptop')).toEqual(before);
     expect(addMachine().phase).toBe('creating');
   });

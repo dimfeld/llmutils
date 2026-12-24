@@ -125,6 +125,8 @@ import {
   partitionReviewIssues,
   reviewIssueKey,
 } from '../utils/review_issue_filters.js';
+import { queueOutboxReview } from '../results/outbox.js';
+import { isManagedMachineMode } from '../runner/managed_machine_mode.js';
 
 export { isReviewFollowUpTaskTitle } from '../plans/review_follow_up_title.js';
 
@@ -1565,6 +1567,11 @@ async function formatAndPersistReviewResult(params: {
   if (shouldSave) {
     try {
       const reviewsDir = await createReviewsDirectory(baseDir);
+      // The delivery check of a managed machine reads an untracked file as work that is not on
+      // origin. A report is not repository work, also in a repository that does not ignore it.
+      if (isManagedMachineMode()) {
+        await writeFile(join(reviewsDir, '.gitignore'), '*\n');
+      }
       if (currentCommitHash !== 'unknown') {
         const metadata: ReviewMetadata = {
           planId: targetId,
@@ -2183,6 +2190,15 @@ async function handleReviewIssueActions(params: {
         sharedExecutorOptions.baseDir
       );
     } catch (persistenceErr) {
+      // A managed machine is destroyed later, so keep the findings until the server has them.
+      // This is true for each error: the delivery would else be confirmed without the findings.
+      if (isManagedMachineMode()) {
+        queueOutboxReview({
+          repoRoot: sharedExecutorOptions.baseDir,
+          planUuid: planData.uuid!,
+          disposition,
+        });
+      }
       // The disposition is one atomic load-mutate-write, so a failure loses all of it at once:
       // no tasks appended, no non-blocking findings saved, no issues resolved. Swallowing that
       // would return `{tasksAppended: 0, issuesSaved: 0}` with a success status, which batch

@@ -827,7 +827,7 @@ Migration v95 added the `host` table for `tim runner` (see plan 446). `src/tim/d
 Migration v110 added the registry of [managed machines](runner.md#managed-machines). `src/tim/db/managed_machine.ts` is the only module that writes to these tables. The helper layer validates the enum values; the columns have no `CHECK`.
 
 - `managed_machine`: One row for each provider resource that the server creates. `resource_name` is stored before the provider call, and `(provider, resource_name)` is unique. `owner_id` is the `nodeId` of the server. `provider_id` and `host_id` are set when they become known. A partial unique index permits a `host_id` on only one machine that is not `destroyed`.
-- `managed_launch`: One row for each launch request. The integer `id` is the order of the queue, and `request_id` is unique. `state` is the outcome, and `delivery_status` (`pending`, `delivered`, `failed`, `not_required`) is the delivery of the code and results. A partial unique index permits one active launch (`assigned`, `running`, or `unknown`) for each machine.
+- `managed_launch`: One row for each launch request. The integer `id` is the order of the queue, and `request_id` is unique. `state` is the outcome, and `delivery_status` (`pending`, `delivered`, `failed`, `not_required`) is the delivery of the code and results. Migration v111 added its two parts, `publication_status` and `results_status`, with `publication_error`, `results_error`, and `delivery_reported_at`. A partial unique index permits one active launch (`assigned`, `running`, or `unknown`) for each machine.
 
 **History**: The rows stay after a machine is destroyed and after its project, plan, job, or host is removed. `project_id` uses `ON DELETE SET NULL`. `host_id`, `plan_uuid`, `job_uuid`, and `session_id` have no foreign key. Nothing cascades to these tables, and a project delete does not count their rows.
 
@@ -840,12 +840,13 @@ Migration v110 added the registry of [managed machines](runner.md#managed-machin
 - `claimNextManagedLaunch()` examines only the oldest queued launch of a provider, in one transaction. It refuses the launch, assigns a machine, or reports that it must wait. See the [launch queue](runner.md#launch-queue).
 - `listOpenManagedPlanLaunches()` gives the plan launches that are `queued` or active. The [conflict check](runner.md#managed-plan-actions) of all launches uses it.
 - `refuseManagedLaunch()` is the only way to make a launch without a machine `failed`. It sets the delivery status to `not_required`.
+- `recordManagedDelivery()` stores a [delivery report](runner.md#delivery) of a `completed` launch and derives `delivery_status` from the two parts, in one transaction. A confirmed part and a confirmed delivery do not change. `listUndeliveredManagedLaunches()` gives the completed launches that are `pending` or `failed`.
 - `countActiveManagedMachines()` counts the machines that use a slot: all that are not `hibernated` or `destroyed`, and each sleeping machine with an active launch.
 - Only a `queued` launch can be cancelled with `cancelManagedLaunch()`. A finished launch (`completed`, `failed`, `cancelled`) keeps its state, but its delivery status and links can change.
 - `assignManagedLaunch()` needs a `queued` launch and a machine with the same provider and project, without an active launch or undelivered work, and not `destroying`, `destroyed`, or `needs_attention`. It clears both deadlines of the machine. The phase does not change.
 - A machine cannot become `idle`, or get a deletion deadline as `hibernated`, when one of its launches is active or has undelivered work (`pending` or `failed`). `listIdleExpiredMachines()` and `listDeletionExpiredMachines()` also leave out such machines.
 - The end of a launch does not change its delivery status, which starts as `pending`. Thus a `completed`, `failed`, or `cancelled` launch still blocks its machine until you set `delivered` or `not_required`.
-- `setManagedMachinePhase()` replaces both deadlines. `idle` needs an idle deadline. A `hibernated` machine without a deletion deadline has no time limit, which is correct for a machine with pending work. `destroying` keeps the deletion deadline.
+- `setManagedMachinePhase()` replaces both deadlines. `idle` needs an idle deadline. A `hibernated` machine without a deletion deadline has no time limit, which is correct for a machine with pending work. `destroying` keeps the deletion deadline, and is refused while a launch is active or has undelivered work.
 - `destroyed` is terminal. Other phase changes are permitted, because recovery needs them. See [Machine phases](runner.md#machine-phases) for the meaning of each phase.
 
 ### Recent Directories

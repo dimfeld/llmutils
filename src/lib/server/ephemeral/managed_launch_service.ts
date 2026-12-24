@@ -14,15 +14,22 @@ import {
   getManagedMachine,
   listManagedLaunchesByState,
   listManagedMachines,
+  listUndeliveredManagedLaunches,
+  recordManagedDelivery,
   setManagedMachineError,
   updateManagedLaunch,
   type EnqueueManagedLaunchInput,
+  type ManagedDeliveryOutcome,
   type ManagedDeliveryStatus,
   type ManagedLaunch,
   type ManagedLaunchState,
   type ManagedMachinePhase,
   type ManagedPlanAction,
 } from '$tim/db/managed_machine.js';
+import {
+  LAUNCH_DELIVERY_CAPABILITY,
+  type LaunchDeliveryReportMessage,
+} from '$tim/runner/protocol.js';
 import { getLocalNodeId } from '$tim/sync/config.js';
 
 import { getLaunchConflict } from '../launch_lock.js';
@@ -67,12 +74,21 @@ export interface ManagedLaunchServiceOptions {
   exitCheckDelayMs?: number;
 }
 
+interface ManagedDeliveryOutcomeStatus {
+  status: ManagedDeliveryStatus;
+  error: string | null;
+}
+
 interface LaunchProgress {
   state: ManagedLaunchState;
   /** The 1-based place in the queue. Null when the launch is not queued. */
   position: number | null;
   lastError: string | null;
   deliveryStatus: ManagedDeliveryStatus;
+  /** Whether the repository work is on origin. */
+  publication: ManagedDeliveryOutcomeStatus;
+  /** Whether the server has all results. */
+  results: ManagedDeliveryOutcomeStatus;
   machinePhase: ManagedMachinePhase | null;
   /** The connection ID of the session, when it is known. */
   sessionId: string | null;
@@ -97,6 +113,8 @@ function getLaunchProgress(db: Database, launch: ManagedLaunch): LaunchProgress 
     position: getManagedLaunchQueuePosition(db, launch.request_id),
     lastError: launch.last_error,
     deliveryStatus: launch.delivery_status,
+    publication: { status: launch.publication_status, error: launch.publication_error },
+    results: { status: launch.results_status, error: launch.results_error },
     machinePhase: machine?.phase ?? null,
     sessionId: launch.session_id,
   };
@@ -172,6 +190,7 @@ export class ManagedLaunchService {
             )?.message ?? null)
           : null,
       removeMachine: (machineId) => void this.removeMachine(machineId),
+      onCompleted: (requestId) => this.requestDelivery(requestId),
     });
   }
 
@@ -225,6 +244,75 @@ export class ManagedLaunchService {
     if (this.stopped) return;
     this.queue.reconcile();
     for (const launch of this.listLaunches('running')) this.scheduleExitCheck(launch.request_id);
+    this.requestDeliveries();
+  }
+
+  /**
+   * Asks the host of a completed launch to check its delivery now, for a user. It queues and
+   * dispatches nothing. It throws when the request cannot be sent.
+   */
+  retryDelivery(requestId: string): void {
+    const launch = getManagedLaunch(this.options.db, requestId);
+    if (!launch) throw new Error(`Managed launch not found: ${requestId}`);
+    if (launch.state !== 'completed') {
+      throw new Error(
+        `Launch ${requestId} is ${launch.state}. Only a completed launch has a delivery.`
+      );
+    }
+    const problem = this.sendDeliveryRequest(launch);
+    if (problem) throw new Error(problem);
+  }
+
+  /**
+   * Records a delivery report. Only the host of the machine of the launch can give it. The server
+   * must have the final job of a launch that records one.
+   */
+  applyDeliveryReport(hostId: string, report: LaunchDeliveryReportMessage): void {
+    if (this.stopped) return;
+    const { db } = this.options;
+    const launch = getManagedLaunch(db, report.requestId);
+    const machine = launch?.machine_id ? getManagedMachine(db, launch.machine_id) : null;
+    if (launch?.state !== 'completed' || machine?.host_id !== hostId) return;
+
+    let results: ManagedDeliveryOutcome = report.results;
+    // `tim review` records no job, and a chat needs none.
+    const hasJob = launch.target.kind === 'plan' && launch.target.action !== 'review';
+    if (hasJob && results.status === 'delivered') {
+      const jobs = listJobsForLaunch(db, report.requestId);
+      if (jobs.length === 0 || jobs.some((job) => job.status === 'running')) {
+        results = { status: 'pending', error: 'The server does not have the final job record yet' };
+      }
+    }
+    recordManagedDelivery(db, report.requestId, { publication: report.publication, results });
+  }
+
+  private requestDeliveries(): void {
+    for (const launch of listUndeliveredManagedLaunches(this.options.db, 'sprites')) {
+      this.sendDeliveryRequest(launch);
+    }
+  }
+
+  private requestDelivery(requestId: string): void {
+    const launch = getManagedLaunch(this.options.db, requestId);
+    if (launch) this.sendDeliveryRequest(launch);
+  }
+
+  /** Returns why the request was not sent, or null. A disconnect changes no stored state. */
+  private sendDeliveryRequest(launch: ManagedLaunch): string | null {
+    if (this.stopped) return 'The managed launch service is stopped';
+    const { db, hub } = this.options;
+    const hostId = launch.machine_id ? getManagedMachine(db, launch.machine_id)?.host_id : null;
+    if (!hostId || !hub.isOnline(hostId)) {
+      return 'The host of the machine is not connected. tim tries again when it connects.';
+    }
+    if (!hub.hasCapability(hostId, LAUNCH_DELIVERY_CAPABILITY)) {
+      return 'Update tim on the machine: its runner cannot check a delivery.';
+    }
+    const sent = hub.sendToHost(hostId, {
+      type: 'launch_delivery_request',
+      requestId: launch.request_id,
+    });
+    return sent ? null : 'The request could not be sent to the machine';
   }
 
   /**
@@ -245,10 +333,13 @@ export class ManagedLaunchService {
   private async runTick(): Promise<void> {
     if (this.stopped) return;
     this.queue.reconcile();
-    const active = (['assigned', 'running', 'unknown'] as const).flatMap((state) =>
-      this.listLaunches(state)
-    );
+    const active = [
+      ...(['assigned', 'running', 'unknown'] as const).flatMap((state) => this.listLaunches(state)),
+      // The delivery needs the machine awake.
+      ...listUndeliveredManagedLaunches(this.options.db, 'sprites'),
+    ];
     await Promise.all(active.map((launch) => this.keepAwake(launch)));
+    this.requestDeliveries();
     for (const launch of this.listLaunches('running')) await this.checkExit(launch.request_id);
     const removals = listManagedMachines(this.options.db, { phase: 'destroying' }).filter(
       (machine) => machine.provider === 'sprites' && machine.owner_id === this.ownerId
@@ -264,9 +355,14 @@ export class ManagedLaunchService {
     try {
       const info = await this.adapter.inspectMachine(machine.id);
       if (info.state === 'asleep') await this.adapter.wakeMachine(machine.id);
-      // The launch can exit while the provider answers.
+      // The launch can fail, or its delivery can be confirmed, while the provider answers.
       const current = getManagedLaunch(this.options.db, launch.request_id);
-      if (this.stopped || current?.state === 'completed' || current?.state === 'failed') return;
+      const isDone =
+        current?.state === 'failed' ||
+        (current?.state === 'completed' &&
+          current.delivery_status !== 'pending' &&
+          current.delivery_status !== 'failed');
+      if (this.stopped || isDone) return;
       await this.adapter.holdAwake(machine.id);
     } catch (error) {
       console.warn(`[managed_launch] Could not keep machine ${machine.id} awake`, error);

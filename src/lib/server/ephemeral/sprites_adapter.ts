@@ -5,6 +5,7 @@ import type { TimConfig } from '$tim/configSchema.js';
 import {
   createManagedMachine,
   getManagedMachine,
+  hasBlockingLaunch,
   setManagedMachineProviderId,
   type ManagedMachine,
 } from '$tim/db/managed_machine.js';
@@ -275,14 +276,19 @@ export class SpritesAdapter {
   }
 
   /**
-   * Deletes the resource and its files. An absent resource is a success. The caller must check that
-   * the machine has no work to keep, and must change the phase.
+   * Deletes the resource and its files. An absent resource is a success. It refuses a machine with
+   * an active launch or undelivered work. The caller must change the phase.
    */
   async deleteMachine(id: string): Promise<'absent' | 'deleting'> {
     const machine = this.requireOwnedRow(id);
     const sprite = await this.resolve(machine);
     if (!sprite) return 'absent';
     if (sprite.status === 'deleting') return 'deleting';
+    if (hasBlockingLaunch(this.db, id)) {
+      throw new Error(
+        `Managed machine ${id} has an active launch or undelivered work, so it cannot be deleted`
+      );
+    }
     try {
       await this.client.delete(machine.resource_name);
     } catch (error) {

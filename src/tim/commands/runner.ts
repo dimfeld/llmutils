@@ -29,6 +29,7 @@ import {
   type RunnerClientResult,
   type RunnerClientState,
 } from '../runner/client.js';
+import { RunnerDeliveryHandler, withLaunchRecord } from '../runner/launch_delivery.js';
 import { withManagedSessionEnv } from '../runner/managed_session_env.js';
 import type { SpawnDetachedTimProcess } from '../launch/spawn_process.js';
 import type { RunnerCheckStatus } from '../runner/check_status.js';
@@ -261,9 +262,10 @@ export async function handleRunnerCommand(
     send: sendAndReport,
     ...commandOptions.relayOptions,
   });
-  // Only a managed machine gives credentials and all permissions to its sessions.
+  // Only a managed machine gives credentials and all permissions to its sessions, and records its
+  // launches for the delivery check.
   const managedSpawn = (spawn?: SpawnDetachedTimProcess): SpawnDetachedTimProcess | undefined =>
-    runner.managed ? withManagedSessionEnv(spawn) : spawn;
+    runner.managed ? withLaunchRecord(db, withManagedSessionEnv(spawn)) : spawn;
   const scheduledTaskRuns = new RunnerScheduledTaskRuns({
     send: (message) => client?.sendRelayMessage(message) ?? false,
     ...commandOptions.scheduledTaskOptions,
@@ -275,6 +277,10 @@ export async function handleRunnerCommand(
     startScheduledTaskRun: (spec) => scheduledTaskRuns.start(spec),
     ...commandOptions.launchOptions,
     spawn: managedSpawn(commandOptions.launchOptions?.spawn),
+  });
+  const deliveryHandler = new RunnerDeliveryHandler({
+    db,
+    send: (message) => client?.sendRelayMessage(message) ?? false,
   });
   const setupHandler = new RunnerSetupHandler({
     db,
@@ -318,6 +324,11 @@ export async function handleRunnerCommand(
     onLaunchRequest: (message) => {
       launchHandler.handleLaunchRequest(message).catch((err: unknown) => {
         writeStderr(`[runner] Failed to answer a launch request: ${String(err)}\n`);
+      });
+    },
+    onLaunchDeliveryRequest: (message) => {
+      deliveryHandler.handleRequest(message).catch((err: unknown) => {
+        writeStderr(`[runner] Failed to answer a delivery request: ${String(err)}\n`);
       });
     },
     onListDirectories: (message) => {

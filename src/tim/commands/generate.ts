@@ -246,6 +246,7 @@ export async function handleGenerateCommand(
             workspacePath: currentBaseDir,
             workspaceSyncEnabled: options.workspaceSync !== false,
             branchCreatedDuringSetup: workspaceResult.branchCreatedDuringSetup,
+            commitMessage: `generate plan for ${parsedPlan.id}: ${parsedPlan.title || parsedPlan.goal || 'plan'}`,
           });
         }
 
@@ -439,7 +440,8 @@ export async function handleGenerateCommand(
             const planId = parsedPlan.id;
             await runPostExecutionWorkspaceSync(
               roundTripContext,
-              `generate plan for ${planId}: ${planTitle}`
+              `generate plan for ${planId}: ${planTitle}`,
+              { requireRefCheckedOut: true }
             );
           } catch (err) {
             roundTripError = err;

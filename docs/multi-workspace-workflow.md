@@ -217,6 +217,14 @@ Implementation strategy:
 - **jj mode** adds a git remote pointing to the destination workspace and uses `jj git push --bookmark`.
 - When an origin-backed round trip refreshes the primary workspace in **jj mode**, tim fetches and tracks the bookmark there without running `jj new`, so the primary workspace's working copy does not move to a fresh change.
 
+## Publication on Managed Machines
+
+On all machines, `tim agent` and `tim generate` show an error, and do not commit or push, when the workspace is no longer on their branch at the end of the run.
+
+On a [managed machine](runner.md#managed-machines), tim confirms after each launch that `origin` has all repository work of all checkouts. See [Delivery](runner.md#delivery). When the launch used a workspace round trip on a branch, tim can commit and push that branch again. It does not use force, it makes no empty commit, and it does not create an empty branch on `origin`.
+
+Before tim deletes materialized plan files on a managed machine, it keeps files with unsaved edits in `unsaved-plans/`.
+
 ## Work on More Than One Host
 
 A project can run on the server and on [runner hosts](runner.md#plan-and-pr-actions). Each host has its own primary checkout and its own workspaces. Workspaces and their locks are local data of a host.

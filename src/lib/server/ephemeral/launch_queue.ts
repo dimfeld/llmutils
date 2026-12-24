@@ -92,6 +92,8 @@ export interface ManagedLaunchQueueOptions {
    * machine is then `destroying`. Without this, the machine becomes `needs_attention`.
    */
   removeMachine?: (machineId: string) => void;
+  /** A launch completed, so its delivery can be checked. */
+  onCompleted?: (requestId: string) => void;
 }
 
 function errorMessage(error: unknown): string {
@@ -219,12 +221,16 @@ export class ManagedLaunchQueue {
    */
   complete(requestId: string): void {
     const { db } = this.options;
-    db.transaction((): void => {
-      const launch = getManagedLaunch(db, requestId)!;
-      if (launch.state !== 'running') return;
-      updateManagedLaunch(db, requestId, { state: 'completed' });
-      setManagedMachinePhase(db, launch.machine_id!, 'finishing');
-    }).immediate();
+    const completed = db
+      .transaction((): boolean => {
+        const launch = getManagedLaunch(db, requestId)!;
+        if (launch.state !== 'running') return false;
+        updateManagedLaunch(db, requestId, { state: 'completed' });
+        setManagedMachinePhase(db, launch.machine_id!, 'finishing');
+        return true;
+      })
+      .immediate();
+    if (completed) this.options.onCompleted?.(requestId);
   }
 
   private check(launch: ManagedLaunch): string | null {

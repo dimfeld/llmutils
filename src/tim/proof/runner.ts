@@ -16,6 +16,7 @@ import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
 import { buildProofArtifactMessage, isProofArtifact } from '../artifacts/proof.js';
 import {
   addArtifactByPlanUuid,
+  keepArtifactForDelivery,
   listArtifactsForPlanUuid,
   softDeleteArtifact,
   type PlanArtifactWithFileState,
@@ -80,6 +81,7 @@ import {
   type StoredProofResult,
 } from './results_schema.js';
 import { buildStoredProofResult, scenarioIdKey } from './stored_result.js';
+import { isManagedMachineMode } from '../runner/managed_machine_mode.js';
 
 const DEFAULT_PROOF_ARTIFACTS_DIR = '.tim/proofs';
 /** The files that tim makes from the stored result. */
@@ -454,6 +456,12 @@ async function writeProofDocuments(
   );
 }
 
+function unsentFilesNote(): string {
+  return isManagedMachineMode()
+    ? 'tim keeps them, and uploads them at the delivery of the launch.'
+    : 'tim does not queue artifact uploads.';
+}
+
 async function attachProofFiles(options: {
   proofDir: string;
   filenames: string[];
@@ -462,8 +470,10 @@ async function attachProofFiles(options: {
   config: TimConfig;
 }): Promise<string[]> {
   const uuids: string[] = [];
+  /** The first failure. A managed machine keeps all other files of the run too. */
+  let failure: { error: unknown } | undefined;
   for (const filename of options.filenames) {
-    const artifact = await addArtifactByPlanUuid({
+    const file = {
       planUuid: options.planUuid,
       sourcePath: path.join(options.proofDir, filename),
       // Retain the subpath relative to the proofs directory so grouped proof
@@ -471,9 +481,19 @@ async function attachProofFiles(options: {
       originalFilename: filename,
       message: buildProofArtifactMessage(options.runId),
       config: options.config,
-    });
-    uuids.push(artifact.uuid);
+    };
+    if (failure) {
+      await keepArtifactForDelivery(file);
+      continue;
+    }
+    try {
+      uuids.push((await addArtifactByPlanUuid(file)).uuid);
+    } catch (error) {
+      if (!isManagedMachineMode()) throw error;
+      failure = { error };
+    }
   }
+  if (failure) throw failure.error;
   return uuids;
 }
 
@@ -520,7 +540,7 @@ export async function updateStoredProofResult(options: {
     } catch (err) {
       if (!(err instanceof PlanServerUnavailableError)) throw err;
       options.logger.warn(
-        `The proof result is saved on this machine, but its updated documents were not uploaded because the tim server is not available. tim does not queue artifact uploads.`
+        `The proof result is saved on this machine, but its updated documents were not uploaded because the tim server is not available. ${unsentFilesNote()}`
       );
       return proofRun;
     }
@@ -843,7 +863,7 @@ export async function runProofGeneration(options: RunProofGenerationOptions): Pr
   } catch (err) {
     if (!(err instanceof PlanServerUnavailableError)) throw err;
     options.logger.warn(
-      `The proof result is saved on this machine, but its evidence files were not uploaded because the tim server is not available. The files stay in ${absoluteArtifactsDir}; tim does not queue artifact uploads.`
+      `The proof result is saved on this machine, but its evidence files were not uploaded because the tim server is not available. The files stay in ${absoluteArtifactsDir}. ${unsentFilesNote()}`
     );
     return proofResult;
   }

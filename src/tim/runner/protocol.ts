@@ -26,11 +26,15 @@ export const ACTION_CONFIG_CAPABILITY = 'action-config';
  */
 export const DRAFT_REVIEW_CAPABILITY = 'draft-review';
 
+/** The runner answers `launch_delivery_request`. */
+export const LAUNCH_DELIVERY_CAPABILITY = 'launch-delivery';
+
 /** The capabilities that this version sends in `hello`. */
 export const RUNNER_CAPABILITIES: readonly string[] = [
   LAUNCH_ACTIONS_CAPABILITY,
   ACTION_CONFIG_CAPABILITY,
   DRAFT_REVIEW_CAPABILITY,
+  LAUNCH_DELIVERY_CAPABILITY,
 ];
 
 /** The WebSocket path on the server for runner connections. */
@@ -307,7 +311,31 @@ export const scheduledTaskResultCommandDoneMessageSchema = z.object({
   error: z.string().nullable(),
 });
 
+const deliveryOutcomeSchema = z.object({
+  status: z.enum(['pending', 'delivered', 'failed', 'not_required']),
+  error: z.string().optional(),
+});
+
+/**
+ * The result of a delivery check: the repository work and the results of a managed launch. It can
+ * arrive a long time after the request. The envelope `requestId` is required here.
+ */
+export const launchDeliveryReportMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('launch_delivery_report'),
+  requestId: z.string().min(1),
+  publication: deliveryOutcomeSchema,
+  results: deliveryOutcomeSchema,
+});
+
 // Server → runner
+
+/** Asks the runner to check, and to try again, the delivery of a managed launch. */
+export const launchDeliveryRequestMessageSchema = z.object({
+  ...envelope,
+  type: z.literal('launch_delivery_request'),
+  requestId: z.string().min(1),
+});
 
 export const welcomeMessageSchema = z.object({
   ...envelope,
@@ -452,6 +480,7 @@ export const runnerToServerMessageSchema = z.discriminatedUnion('type', [
   scheduledTaskResultMessageSchema,
   scheduledTaskResultCommandDoneMessageSchema,
   actionConfigMessageSchema,
+  launchDeliveryReportMessageSchema,
 ]);
 
 export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
@@ -468,6 +497,7 @@ export const serverToRunnerMessageSchema = z.discriminatedUnion('type', [
   scheduledTaskResultAckMessageSchema,
   scheduledTaskResultCommandMessageSchema,
   getActionConfigMessageSchema,
+  launchDeliveryRequestMessageSchema,
 ]);
 
 /**
@@ -490,6 +520,8 @@ export const RELAYED_SESSION_COMMAND_TYPES: ReadonlySet<string> = new Set<
   'session_tool_response',
 ]);
 
+export type LaunchDeliveryReportMessage = z.infer<typeof launchDeliveryReportMessageSchema>;
+export type LaunchDeliveryRequestMessage = z.infer<typeof launchDeliveryRequestMessageSchema>;
 export type ActionConfigMessage = z.infer<typeof actionConfigMessageSchema>;
 export type GetActionConfigMessage = z.infer<typeof getActionConfigMessageSchema>;
 export type HelloMessage = z.infer<typeof helloMessageSchema>;

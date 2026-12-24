@@ -153,3 +153,20 @@ export const getRecentDirectories = command(
     return id ? listRecentDirectories(db, id).map((row) => row.path) : [];
   }
 );
+
+/**
+ * Asks the host of a completed managed launch (a chat or a plan action) to check its delivery now.
+ * It starts no job or agent. No component of the web interface calls it yet.
+ */
+export const retryManagedDelivery = command(
+  z.object({ requestId: z.uuid() }),
+  async ({ requestId }) => {
+    const service = getManagedLaunchService();
+    if (!service) error(400, 'Managed machines are not available on this server.');
+    try {
+      service.retryDelivery(requestId);
+    } catch (err) {
+      error(400, err instanceof Error ? err.message : String(err));
+    }
+  }
+);

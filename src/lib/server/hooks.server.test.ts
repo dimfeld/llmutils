@@ -46,6 +46,7 @@ describe('hooks.server init', () => {
         setLaunchHandler(): void {}
         setScheduledTaskHandler(): void {}
         setResultCommandHandler(): void {}
+        setDeliveryHandler(): void {}
         getServerHostId(): string {
           return 'test-node';
         }

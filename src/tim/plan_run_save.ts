@@ -1,4 +1,4 @@
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rm } from 'node:fs/promises';
 import * as path from 'node:path';
 import { getTimDataDir } from '../common/config_paths.js';
 import type { TimConfig } from './configSchema.js';
@@ -6,12 +6,15 @@ import { getDatabase } from './db/database.js';
 import { getPlanByUuid } from './db/plan.js';
 import { retryOnSqliteBusy } from './db/sqlite_retry.js';
 import {
+  diffPlanFields,
   getMaterializedPlanPath,
   getShadowPlanPath,
+  MATERIALIZED_DIR,
+  readShadowPlanFile,
   syncMaterializedPlan,
 } from './plan_materialize.js';
 import type { PlanSchema } from './planSchema.js';
-import { resolvePlanByNumericId } from './plans.js';
+import { readPlanFile, resolvePlanByNumericId } from './plans.js';
 import { SyncWriteConflictError } from './sync/errors.js';
 import type { SyncPlanSetScalarPayload } from './sync/types.js';
 import { getProjectUuidForId, writePlanSetScalar } from './sync/write_router.js';
@@ -67,9 +70,68 @@ type UnsavedPlanCopies = {
   beforeEditsFile: string | null;
 };
 
+export function getUnsavedPlansDir(): string {
+  return path.join(getTimDataDir(), 'unsaved-plans');
+}
+
+/**
+ * Moves each plan file of a workspace that has edits compared with its shadow file to the
+ * unsaved-plans directory, so that a later cleanup cannot lose them.
+ */
+export async function preserveUnsavedPlanEdits(repoRoot: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(path.join(repoRoot, MATERIALIZED_DIR));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw err;
+  }
+  for (const name of names) {
+    const match = /^(\d+)\.plan\.md$/.exec(name);
+    if (!match) continue;
+    const planId = Number(match[1]);
+    const planFile = getMaterializedPlanPath(repoRoot, planId);
+    const shadowFile = getShadowPlanPath(repoRoot, planId);
+    if (!(await Bun.file(shadowFile).exists()) || !(await hasPlanEdits(planFile, shadowFile))) {
+      continue;
+    }
+    // A failed save can have copied the same edits before.
+    if (!(await hasUnsavedCopy(planId, await Bun.file(planFile).text()))) {
+      await copyUnsavedPlanFiles(planId, repoRoot);
+    }
+    await rm(planFile, { force: true });
+    await rm(shadowFile, { force: true });
+  }
+}
+
+async function hasPlanEdits(planFile: string, shadowFile: string): Promise<boolean> {
+  try {
+    return diffPlanFields(await readShadowPlanFile(shadowFile), await readPlanFile(planFile))
+      .hasChanges;
+  } catch {
+    // A damaged file can have edits.
+    return true;
+  }
+}
+
+async function hasUnsavedCopy(planId: number, content: string): Promise<boolean> {
+  let directories: string[];
+  try {
+    directories = await readdir(getUnsavedPlansDir());
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+  for (const directory of directories) {
+    const copy = Bun.file(path.join(getUnsavedPlansDir(), directory, `${planId}.plan.md`));
+    if ((await copy.exists()) && (await copy.text()) === content) return true;
+  }
+  return false;
+}
+
 async function copyUnsavedPlanFiles(planId: number, repoRoot: string): Promise<UnsavedPlanCopies> {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const directory = path.join(getTimDataDir(), 'unsaved-plans', `${planId}-${timestamp}`);
+  const directory = path.join(getUnsavedPlansDir(), `${planId}-${timestamp}`);
 
   return {
     planFile: await copyIfExists(

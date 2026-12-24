@@ -4,6 +4,7 @@
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { $ } from 'bun';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { type RunnerTestServer, waitUntil } from '#lib/test-utils/runner_connection.js';
@@ -41,6 +42,15 @@ let origin: FakeOrigin;
 let tailscaleDir: string;
 let service: ManagedLaunchService;
 let config: TimConfig;
+
+/** Waits for a delivery report of a completed chat. */
+async function waitForDelivery(chatId: string): Promise<void> {
+  for (let i = 0; i < 600 && status(chatId).deliveryStatus === 'pending'; i++) {
+    await service.tick();
+    await Bun.sleep(200);
+  }
+  expect(status(chatId).deliveryStatus).not.toBe('pending');
+}
 
 const script = (body: string): Record<string, string> => ({
   '.tim/config/tim.yml': 'managedMachineSetupScript: setup.sh\n',
@@ -160,14 +170,46 @@ describe.skipIf(process.platform !== 'linux')('managed project chats', { timeout
 
     expect(server.manager.endSession(sessionOf(chatId)!.connectionId)).toBe(true);
     await waitForState(chatId, 'completed');
-    expect(status(chatId)).toMatchObject({
-      deliveryStatus: 'pending',
-      machinePhase: 'finishing',
-      lastError: null,
-    });
-    // Without a delivery, the machine is not reused.
+    expect(status(chatId)).toMatchObject({ machinePhase: 'finishing', lastError: null });
+    // Without a release, the machine is not reused.
     await service.tick();
     expect(status(waiting.chatId).state).toBe('queued');
+
+    // The chat changed nothing and has no job.
+    await waitForDelivery(chatId);
+    expect(status(chatId)).toMatchObject({
+      publication: { status: 'not_required' },
+      results: { status: 'delivered' },
+      machinePhase: 'finishing',
+    });
+  });
+
+  test('a trunk chat that leaves changes keeps its machine until the work is safe', async () => {
+    const { chatId } = await start({ initialPrompt: 'Edit' });
+    await waitForState(chatId, 'running');
+    await waitUntil(() => transcript(chatId).includes('fixture-'), 60_000);
+    const workspace = sessionOf(chatId)!.sessionInfo.workspacePath!;
+    await $`git checkout -b side`.cwd(workspace).quiet();
+    await fs.writeFile(path.join(workspace, 'left-over.txt'), 'edit\n');
+    server.manager.endSession(sessionOf(chatId)!.connectionId);
+    await waitForState(chatId, 'completed');
+
+    await waitForDelivery(chatId);
+    expect(status(chatId)).toMatchObject({
+      deliveryStatus: 'failed',
+      publication: { status: 'failed', error: expect.stringContaining(workspace) },
+      results: { status: 'delivered' },
+      machinePhase: 'finishing',
+    });
+    const machine = machineOf(chatId);
+    await expect(guest.adapter.deleteMachine(machine.id)).rejects.toThrow('undelivered work');
+    expect((await $`git status --porcelain`.cwd(workspace).text()).trim()).toBe('?? left-over.txt');
+
+    // The user removes the change, and asks for a new check.
+    await fs.rm(path.join(workspace, 'left-over.txt'));
+    service.retryDelivery(chatId);
+    await waitUntil(() => status(chatId).deliveryStatus !== 'failed', 60_000);
+    expect(status(chatId).publication.status).toBe('not_required');
   });
 
   test('a pull request chat runs on the branch and is shown for the pull request', async () => {

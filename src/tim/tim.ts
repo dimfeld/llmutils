@@ -60,7 +60,7 @@ import {
   unregisterSessionProcessOwner,
 } from '../common/session_process_control.js';
 import { isDeferSignalExit, isShuttingDown, setShuttingDown } from './shutdown_state.js';
-import { consumeLaunchRequestId } from './session_environment.js';
+import { recordLaunchProcessStart } from './runner/launch_records.js';
 import { prFixItemRefSchema } from './launch/action_spec.js';
 import {
   getPlanParameters,
@@ -227,7 +227,7 @@ program.hook('preAction', async (_program, actionCommand) => {
   const commandName = getFullCommandName(actionCommand);
   // Remove the ID before the command starts other processes. The daemon commands must keep it for
   // the process that they start.
-  if (!COMMANDS_WITHOUT_PLAN_SERVER.includes(commandName)) consumeLaunchRequestId();
+  if (!COMMANDS_WITHOUT_PLAN_SERVER.includes(commandName)) recordLaunchProcessStart();
   await activatePlanServer(commandName);
 });
 

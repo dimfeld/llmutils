@@ -27,6 +27,7 @@ import { runnerServerHttpUrl } from '../runner/server_api.js';
 import { createPlanServerClient, PlanServerUnavailableError } from './client.js';
 import { attachPlanServer, getPlanServer } from './mode.js';
 import { getLastRefreshTime, PlanRefreshInterruptedError, refreshPlanData } from './refresh.js';
+import { setManagedMachineMode } from '../runner/managed_machine_mode.js';
 
 /** Internal commands that start before anything else. They must not open the database. */
 export const COMMANDS_WITHOUT_PLAN_SERVER = ['__daemon-launch', '__daemon-monitor'];
@@ -203,6 +204,7 @@ export async function activatePlanServer(
   if (isInCommandList(commandName, COMMANDS_WITHOUT_PLAN_SERVER)) return;
   if (isInCommandList(commandName, COMMANDS_FOR_GITHUB_ACCESS)) return;
   setGitHubTokenProvider(null);
+  setManagedMachineMode(false);
   const withoutRefresh = skipsRefresh(commandName);
   const onlyOnServer = runsOnlyOnServer(commandName);
 
@@ -217,7 +219,10 @@ export async function activatePlanServer(
   }
   if (!runner) return;
   // This makes no request until a command needs a token.
-  if (runner.managed) setGitHubTokenProvider(createManagedGitHubTokenProvider(runner));
+  if (runner.managed) {
+    setGitHubTokenProvider(createManagedGitHubTokenProvider(runner));
+    setManagedMachineMode(true);
+  }
   if (onlyOnServer) {
     throw new Error(
       `\`tim ${commandName}\` works only on the server, because the server has the data. Run it on the server at ${runnerServerHttpUrl(runner.serverUrl)}.`

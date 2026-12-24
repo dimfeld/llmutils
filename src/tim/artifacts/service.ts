@@ -15,6 +15,8 @@ import { getPlanByUuid } from '../db/plan.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { getPlanServer } from '../plan_server/mode.js';
+import { queueOutboxArtifact } from '../results/outbox.js';
+import { isManagedMachineMode } from '../runner/managed_machine_mode.js';
 import { parsePlanIdFromCliArg, PlanNotFoundError, resolvePlanByNumericId } from '../plans.js';
 import {
   getProjectUuidForId,
@@ -268,9 +270,60 @@ async function addArtifactForResolvedPlan(options: {
     }
     return artifact;
   } catch (error) {
+    // A managed machine is destroyed later, so keep the file until the server has it.
+    if (isManagedMachineMode()) {
+      queueOutboxArtifact(
+        {
+          id: artifactUuid,
+          projectUuid,
+          planUuid,
+          filename: options.filename,
+          mimeType: stored.mimeType,
+          size: stored.size,
+          sha256: stored.sha256,
+          message: options.message,
+        },
+        stored.storagePath
+      );
+    }
     await removeArtifactFile(stored.storagePath).catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * On a managed machine, keeps the file of an artifact for the delivery of the launch without an
+ * upload, for example when the server is already known to be unavailable.
+ */
+export async function keepArtifactForDelivery(
+  options: AddArtifactByPlanUuidOptions
+): Promise<void> {
+  const resolvedSourcePath = await assertReadableRegularFile(options.sourcePath);
+  const { db, planUuid, projectUuid } = resolveArtifactPlanByUuid(options);
+  const filename = safeOriginalFilename(resolvedSourcePath, options.originalFilename);
+  const artifactUuid = randomUUID();
+  const stored = await storeArtifactFile(
+    resolvedSourcePath,
+    projectUuid,
+    planUuid,
+    artifactUuid,
+    filename,
+    db
+  );
+  queueOutboxArtifact(
+    {
+      id: artifactUuid,
+      projectUuid,
+      planUuid,
+      filename,
+      mimeType: stored.mimeType,
+      size: stored.size,
+      sha256: stored.sha256,
+      message: options.message,
+    },
+    stored.storagePath
+  );
+  await removeArtifactFile(stored.storagePath);
 }
 
 export async function addArtifact(options: AddArtifactOptions): Promise<PlanArtifact> {
