@@ -1,6 +1,6 @@
 # Session Tools
 
-With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host.
+With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools).
 
 ## Terms
 
@@ -27,6 +27,12 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `StopTimSession`        | End a session. `force` stops the process immediately                                                                 |
 | `StartTimSessions`      | Only for the overseer and project agents: start 1 to 20 child sessions together                                      |
 | `DelegateToTimAgent`    | Only for the overseer: send a request to the agent of a project                                                      |
+| `SearchTimPlans`        | Only for agents: search plans by text and status                                                                     |
+| `GetTimPlan`            | Only for agents: read one plan, with its relationships, tasks, details, and revision                                 |
+| `ListReadyTimPlans`     | Only for agents: list the ready plans, as `tim ready` does                                                           |
+| `CreateTimPlan`         | Only for agents: create a plan                                                                                       |
+| `UpdateTimPlan`         | Only for agents: change fields of a plan                                                                             |
+| `DeleteTimPlan`         | Only for agents: propose to delete a plan                                                                            |
 
 The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
 
@@ -42,12 +48,23 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
-- `manager`: all tools except `StartTimSessions` and `DelegateToTimAgent`. An ordinary chat gets this set.
-- `agent`: the tools of `manager` and `StartTimSessions`. A project agent gets this set.
+- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, and the [plan tools](#plan-tools). An ordinary chat gets this set.
+- `agent`: the tools of `manager`, `StartTimSessions`, and the plan tools. A project agent gets this set.
 - `overseer`: the tools of `agent` and `DelegateToTimAgent`.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
 The server selects the set again for each request from the authorization of the chat. Thus an installed tool gives no permission.
+
+### Plan tools
+
+The overseer uses the plans of all projects, and a project agent only the plans of its project. For a project agent, a plan of another project is the same as a plan that does not exist. `src/lib/server/agent_plan_tools.ts` runs the tools.
+
+- A plan is named by its UUID, or by its number. A number belongs to one project. When the overseer gives no `project` and more than one project has the number, the tool refuses and lists the plans.
+- A parent and dependencies must be in the project of the plan.
+- `CreateTimPlan` and `UpdateTimPlan` use the plan writes of the web interface. `UpdateTimPlan` needs the revision from `GetTimPlan`, and writes nothing when the plan changed after that.
+- `DeleteTimPlan` creates an [approval card](agent-conversations.md#approvals). A change of the plan before the decision makes the approval stale.
+- Without `project`, the lists of the overseer have only the projects that the user added. They do not have archived projects, or projects that a command only found. The overseer can still use a plan of such a project by its UUID or number, or name the project.
+- A list has at most 50 plans, and says when it is cut. `ListReadyTimPlans` sorts the plans in each project, not across projects. Thus a cut list of all projects can omit an urgent plan of a later project. Give `project` for a full view.
 
 ### Start a batch
 

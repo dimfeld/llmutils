@@ -11,7 +11,13 @@ import {
   isSessionManagementToolName,
   runSessionManagementTool,
   SESSION_TOOL_LIMITS,
+  type createPlanArgumentsSchema,
   type delegateArgumentsSchema,
+  type deletePlanArgumentsSchema,
+  type getPlanArgumentsSchema,
+  type listReadyPlansArgumentsSchema,
+  type searchPlansArgumentsSchema,
+  type updatePlanArgumentsSchema,
   type listSessionsArgumentsSchema,
   type readSessionArgumentsSchema,
   type sendParentMessageArgumentsSchema,
@@ -24,6 +30,7 @@ import {
 } from '$tim/executors/shared/session_management_tools.js';
 
 import { checkAgentAction, MAX_UNAPPROVED_SESSIONS } from './agent_action_policy.js';
+import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
 import type { AgentConversationService } from './agent_conversations.js';
 import type { SessionData, SessionManager, SessionToolRequestEvent } from './session_manager.js';
 import { getSessionLastActivityMs } from './session_retention.js';
@@ -242,7 +249,49 @@ export class SessionToolService {
         return this.stopSession(caller, args as z.infer<typeof stopSessionArgumentsSchema>);
       case 'DelegateToTimAgent':
         return this.delegate(caller, args as z.infer<typeof delegateArgumentsSchema>);
+      case 'SearchTimPlans':
+        return this.planTools(caller).search(args as z.infer<typeof searchPlansArgumentsSchema>);
+      case 'GetTimPlan':
+        return this.planTools(caller).get(args as z.infer<typeof getPlanArgumentsSchema>);
+      case 'ListReadyTimPlans':
+        return this.planTools(caller).listReady(
+          args as z.infer<typeof listReadyPlansArgumentsSchema>
+        );
+      case 'CreateTimPlan':
+        return this.planTools(caller).create(args as z.infer<typeof createPlanArgumentsSchema>);
+      case 'UpdateTimPlan':
+        return this.planTools(caller).update(args as z.infer<typeof updatePlanArgumentsSchema>);
+      case 'DeleteTimPlan':
+        return this.deletePlan(caller, args as z.infer<typeof deletePlanArgumentsSchema>);
     }
+  }
+
+  /** `toolSetOf()` permits the plan tools only for agents. */
+  private planTools(caller: Caller): AgentPlanTools {
+    const { access } = caller;
+    if (access.kind !== 'all' && access.kind !== 'project') throw new Error(NO_PERMISSION_ERROR);
+    return new AgentPlanTools(this.deps.db, access);
+  }
+
+  private async deletePlan(
+    caller: Caller,
+    args: z.infer<typeof deletePlanArgumentsSchema>
+  ): Promise<string> {
+    const plan = this.planTools(caller).resolvePlan(args.plan, args.project);
+    const conversations = this.deps.agentConversations;
+    const conversation = getAgentConversationByChatId(this.deps.db, caller.row.chat_id);
+    if (!conversations || !conversation) throw new Error('Approvals are not available now.');
+    const payload: PlanDeletion = { planUuid: plan.uuid };
+    const { id } = await conversations.requestApproval({
+      conversationId: conversation.id,
+      operation: 'delete_plan',
+      payload,
+    });
+    return [
+      'The plan was not deleted. The deletion needs the approval of the user.',
+      `Approval ID: ${id}`,
+      'The user approves or rejects it on the card in this conversation. A message cannot approve it. The decision arrives automatically, and after an approval tim deletes the plan. Do not poll, and do not delete it in another way.',
+    ].join('\n');
   }
 
   /** `toolSetOf()` permits this tool only for the overseer. */

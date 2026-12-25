@@ -1,11 +1,14 @@
 import * as z from 'zod/v4';
 
 import { isRecord } from '../../../common/type_guards.js';
+import { prioritySchema, statusSchema } from '../../planSchema.js';
 
 /**
  * The session tools let the agent of an authorized chat start and manage independent chats on the
  * server or on a runner host. The agent of a child session gets only `SendTimSessionMessage`, for
  * messages to its parent. The Claude and Codex adapters and the server share this contract.
+ *
+ * The agents of the server conversations also get the `*TimPlan*` tools, with the same contract.
  *
  * An installed tool gives no permission. The server decides for each request if the session can use
  * it. These tools are not the `*TimAgent` tools, which control subagents inside one session.
@@ -22,10 +25,12 @@ export const SESSION_TOOL_LIMITS = {
   listedSessions: 50,
   /** The sessions in one `StartTimSessions` request. */
   batchSessions: 20,
+  listedPlans: 50,
 } as const;
 
 /**
- * `manager` is the tools for sessions. `agent`, for a project agent, also has `StartTimSessions`.
+ * `manager` is the tools for sessions. `agent`, for a project agent, also has `StartTimSessions`
+ * and the plan tools.
  * `overseer` is `agent` with `DelegateToTimAgent`. `child` is only the message to the parent.
  */
 export const SESSION_TOOL_SETS = ['manager', 'child', 'agent', 'overseer'] as const;
@@ -39,6 +44,12 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'SendTimSessionMessage',
   'StopTimSession',
   'StartTimSessions',
+  'SearchTimPlans',
+  'GetTimPlan',
+  'ListReadyTimPlans',
+  'CreateTimPlan',
+  'UpdateTimPlan',
+  'DeleteTimPlan',
   'DelegateToTimAgent',
 ] as const;
 export type SessionManagementToolName = (typeof SESSION_MANAGEMENT_TOOL_NAMES)[number];
@@ -160,6 +171,84 @@ export const delegateArgumentsSchema = z
   })
   .strict();
 
+const projectSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .describe(
+    'Project ID, name, or repository ID. A project agent has only its own project and can omit it'
+  );
+const planReferenceSchema = z
+  .union([z.string().trim().min(1).max(100), z.number().int().positive()])
+  .describe(
+    'Plan UUID, or plan number. A number belongs to one project, so the overseer also gives `project`'
+  );
+
+export const searchPlansArgumentsSchema = z
+  .object({
+    query: z
+      .string()
+      .trim()
+      .max(500)
+      .optional()
+      .describe('Text in the title, goal, or details. Without it, each plan matches'),
+    status: statusSchema.optional(),
+    project: projectSchema.optional(),
+  })
+  .strict();
+
+export const getPlanArgumentsSchema = z
+  .object({ plan: planReferenceSchema, project: projectSchema.optional() })
+  .strict();
+
+export const listReadyPlansArgumentsSchema = z
+  .object({ project: projectSchema.optional() })
+  .strict();
+
+const planFields = {
+  goal: z.string().max(SESSION_TOOL_LIMITS.messageCharacters).optional(),
+  details: z
+    .string()
+    .max(SESSION_TOOL_LIMITS.messageCharacters)
+    .optional()
+    .describe('Markdown. It replaces all details'),
+  note: z.string().max(SESSION_TOOL_LIMITS.messageCharacters).optional(),
+  status: statusSchema.optional(),
+  priority: prioritySchema.optional(),
+  simple: z.boolean().optional().describe('The plan can run without a generated guide'),
+  tags: z.array(z.string().trim().min(1).max(100)).max(50).optional().describe('All tags'),
+};
+const planDependenciesSchema = z
+  .array(planReferenceSchema)
+  .max(100)
+  .optional()
+  .describe('All plans that this plan depends on, in the same project');
+
+export const createPlanArgumentsSchema = z
+  .object({
+    project: projectSchema.optional(),
+    title: z.string().trim().min(1).max(500),
+    ...planFields,
+    parent: planReferenceSchema.optional(),
+    dependencies: planDependenciesSchema,
+  })
+  .strict();
+
+export const updatePlanArgumentsSchema = z
+  .object({
+    plan: planReferenceSchema,
+    project: projectSchema.optional(),
+    revision: z.number().int().describe('The revision of the plan from GetTimPlan'),
+    title: z.string().trim().min(1).max(500).optional(),
+    ...planFields,
+    parent: planReferenceSchema.nullable().optional().describe('null removes the parent'),
+    dependencies: planDependenciesSchema,
+  })
+  .strict();
+
+export const deletePlanArgumentsSchema = getPlanArgumentsSchema;
+
 export interface SessionManagementToolDefinition {
   readonly name: SessionManagementToolName;
   readonly description: string;
@@ -207,6 +296,43 @@ const MANAGER_TOOLS: readonly SessionManagementToolDefinition[] = [
   },
 ];
 
+const PLAN_TOOLS: readonly SessionManagementToolDefinition[] = [
+  {
+    name: 'SearchTimPlans',
+    description: 'Search the tim plans by text and status.',
+    schema: searchPlansArgumentsSchema,
+  },
+  {
+    name: 'GetTimPlan',
+    description:
+      'Read one tim plan: its fields, relationships, tasks, details, and the revision that UpdateTimPlan needs.',
+    schema: getPlanArgumentsSchema,
+  },
+  {
+    name: 'ListReadyTimPlans',
+    description:
+      'List the plans that are ready for work, as `tim ready` does: not complete, and each dependency is complete. A plan that says "needs a guide" has no generated guide yet.',
+    schema: listReadyPlansArgumentsSchema,
+  },
+  {
+    name: 'CreateTimPlan',
+    description: 'Create a tim plan. A parent and dependencies must be in the same project.',
+    schema: createPlanArgumentsSchema,
+  },
+  {
+    name: 'UpdateTimPlan',
+    description:
+      'Change fields of a tim plan. Only the given fields change. It needs the revision from GetTimPlan, and refuses the change when the plan changed after that.',
+    schema: updatePlanArgumentsSchema,
+  },
+  {
+    name: 'DeleteTimPlan',
+    description:
+      'Propose to delete a tim plan. Nothing is deleted until the user approves it on a card in this conversation, also when the user asked for it in a message. The decision arrives automatically.',
+    schema: deletePlanArgumentsSchema,
+  },
+];
+
 const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...MANAGER_TOOLS,
   {
@@ -215,6 +341,7 @@ const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
       'Start several independent chat sessions together. Each entry has the arguments of StartTimSession. Put all sessions that you want to start at the same time in one call. An entry that is not valid starts nothing. More than three sessions in one turn need the approval of the user on a card in this conversation, also when the user asked for them in a message. Then nothing of the request starts, and the decision arrives automatically. Do not divide a batch to avoid the approval.',
     schema: startSessionsArgumentsSchema,
   },
+  ...PLAN_TOOLS,
 ];
 
 const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [

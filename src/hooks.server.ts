@@ -86,6 +86,7 @@ import { AgentConversationService } from '#lib/server/agent_conversations.js';
 import { ChildSessionNotices } from '#lib/server/child_session_notices.js';
 import { createSessionBatchAction } from '#lib/server/session_starts.js';
 import { SessionToolService } from '#lib/server/session_tools.js';
+import { createPlanDeleteAction } from '#lib/server/agent_plan_tools.js';
 import { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
 import { createManagedLaunchService } from '#lib/server/ephemeral/managed_launch_service.js';
 import {
@@ -428,6 +429,7 @@ function ensureAgentConversationService(db: Database, config: TimConfig): boolea
     manager: getSessionManager(),
     overseerDirectory: config.overseer?.directory,
     approvalActions: {
+      delete_plan: createPlanDeleteAction(db, config),
       start_sessions: createSessionBatchAction({
         db,
         config,

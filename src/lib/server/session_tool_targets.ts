@@ -18,7 +18,7 @@ import { listLaunchHosts, type ManagedLaunchAvailability } from './chat_launch_h
 const MAX_LISTED_NAMES = 50;
 
 /** The projects that the user added. The database also has projects that a command only found. */
-function listAvailableProjects(db: Database): Project[] {
+export function listAvailableProjects(db: Database): Project[] {
   return listProjects(db).filter(
     (project) => project.origin !== 'discovered' && !project.archived_at
   );
