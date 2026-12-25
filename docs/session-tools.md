@@ -117,9 +117,9 @@ This section applies to plan actions and to [PR actions](#pr-status-and-pr-actio
 
 tim does not start the same work again:
 
-- A call with the `requestId` of an earlier call returns the earlier launch, in each state.
-- While a launch of the same plan or PR and action is `queued`, `unconfirmed`, or `running` in the conversation, a call returns that launch.
-- An `unconfirmed` launch of a runner host keeps its reservation. It becomes `running` when its session appears. It becomes `failed` only when the host reports late that the start failed, or after the user clears the launch on the plan page.
+- A call with the `requestId` of an earlier call for the same plan or PR and action returns the earlier launch, in each state.
+- While a launch of the same plan or PR and action is `queued`, `unconfirmed`, or `running` in the conversation, a call returns that launch. The host and `stack` are not compared: a `pr-fix` of the stack returns the `pr-fix` of the single PR that is in progress.
+- An `unconfirmed` launch of a runner host keeps its reservation. It becomes `running` when its session appears. It becomes `failed` only when the host reports late that the start failed, or after the user clears the launch on the page of the plan or PR.
 
 `ReadTimAction` returns the state, the host, the session ID, and the job ID. For a finished or failed launch, it also returns the last result of the session, or the end of the transcript. The output limits are those of `ReadTimSession`.
 
@@ -151,7 +151,13 @@ A PR that tim has no data for is reported as unknown.
 | `stack`                        | Only for `pr-fix`: fix the whole open stack                                 |
 | `requestId`                    | Optional ID of the request. A repeated call with the same ID starts nothing |
 
-The web commands and this tool use the same functions (`src/lib/server/pr_fix_launch.ts`), so the eligibility, stack, busy, reservation, and host policy checks are the same. The run is unattended, with the executor and model of the project. Managed machines do not run PR actions. A refusal gives its reason and starts nothing. More than [three starts in one turn](#start-a-batch) need a card (`start_pr_actions`). The launch is [tracked](#tracking) as a plan action is.
+The web commands and this tool use the same functions (`src/lib/server/pr_fix_launch.ts`), so the eligibility, stack, busy, reservation, and host policy checks are the same. The run is unattended, with the executor and model of the project. Managed machines do not run PR actions. A refusal gives its reason and starts nothing.
+
+- `pr-fix` needs an unresolved review thread or requested changes. With `stack`, one PR of the stack with these is sufficient.
+- `ci-fix` needs a failing check that `ciFix.ignoredChecks` does not exclude, and the author of the PR must be the GitHub user of tim. See [the web launch rules](ci-check-logs.md#web-ui-launch).
+- tim must have stored data for the PR. The checks use that data, so old data can give a wrong refusal until the user refreshes the pull requests.
+
+More than [three starts in one turn](#start-a-batch) need a card (`start_pr_actions`). The launch is [tracked](#tracking) as a plan action is.
 
 ### Project and host tools
 
