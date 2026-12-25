@@ -2059,6 +2059,51 @@ describe('executeCodexStepViaAppServer', () => {
       }
     );
 
+    test.each([
+      [undefined, '/agents/overseer/memory', false],
+      ['saved-thread', '/agents/overseer/memory', false],
+      [undefined, '/custom/memory', true],
+      ['saved-thread', '/custom/memory', true],
+    ])(
+      'lets the sandbox write the memory (resume: %s, directory: %s)',
+      async (resumeThreadId, memoryDirectory, outside) => {
+        const harness = await createHarness();
+        completeTurns(harness);
+
+        await harness.executeCodexStepViaAppServer(
+          'prompt',
+          '/agents/overseer',
+          {},
+          { persistentThread: { resumeThreadId, memoryDirectory } }
+        );
+
+        const open = resumeThreadId
+          ? harness.connection.threadResume
+          : harness.connection.threadStart;
+        expect(open.mock.calls[0]?.[0]).toMatchObject({
+          sandbox: 'workspace-write',
+          approvalPolicy: 'on-request',
+        });
+        expect(open.mock.calls[0]?.[0]).toHaveProperty('config', {
+          'memories.use_memories': false,
+          'memories.generate_memories': false,
+          ...(outside ? { 'sandbox_workspace_write.writable_roots': [memoryDirectory] } : {}),
+        });
+        expect(harness.createApprovalHandlerMock.mock.calls[0]?.[0]).toMatchObject({
+          writableRoots: ['/agents/overseer', memoryDirectory],
+        });
+      }
+    );
+
+    test('sends no config for a thread that is not persistent', async () => {
+      const harness = await createHarness();
+      completeTurns(harness);
+
+      await harness.executeCodexStepViaAppServer('prompt', '/repo', {});
+
+      expect(harness.connection.threadStart.mock.calls[0]?.[0]).not.toHaveProperty('config');
+    });
+
     test('answers tool calls after a resume, which sends no tool definitions', async () => {
       const harness = await createHarness();
       completeTurns(harness);

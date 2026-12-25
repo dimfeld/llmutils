@@ -1,3 +1,6 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, vi, test } from 'vitest';
 import type { TimConfig } from '../configSchema.js';
 
@@ -261,6 +264,40 @@ describe('handleChatCommand', () => {
       }
     );
 
+    test.each(['codex', 'claude'])(
+      'gives a fresh %s thread the current memory index',
+      async (executor) => {
+        const memory = await fs.mkdtemp(path.join(os.tmpdir(), 'chat-memory-'));
+        const index = path.join(memory, 'MEMORY.md');
+        const instructions = async (): Promise<string> => {
+          vi.mocked(buildExecutorAndLog).mockClear();
+          await handleChatCommand(
+            'hello',
+            { ...options, executor, agentMemoryDirectory: memory },
+            {}
+          );
+          const shared = vi.mocked(buildExecutorAndLog).mock.calls[0]![1];
+          expect(shared.persistentThread?.memoryDirectory).toBe(memory);
+          return shared.persistentThread!.developerInstructions!;
+        };
+        try {
+          await fs.writeFile(index, '- [Color](color.md) — the color is blue\n');
+          expect(await instructions()).toContain('the color is blue');
+          expect(await instructions()).toContain('tim overseer');
+
+          await fs.writeFile(index, '- [Color](color.md) — the color is green\n');
+          const corrected = await instructions();
+          expect(corrected).toContain('the color is green');
+          expect(corrected).not.toContain('blue');
+
+          await fs.writeFile(index, '# Memory\n');
+          expect(await instructions()).not.toContain('the color is');
+        } finally {
+          await fs.rm(memory, { recursive: true, force: true });
+        }
+      }
+    );
+
     test('does not add a persistent thread to an ordinary chat', async () => {
       await handleChatCommand('hello', { executor: 'codex', projectChatId }, {});
 
@@ -277,6 +314,11 @@ describe('handleChatCommand', () => {
         { executor: 'codex', projectChatId, resumeThread: 'saved-thread' },
         '--resume-thread requires --agent-conversation',
       ],
+      [
+        { executor: 'codex', projectChatId, agentMemoryDirectory: '/notes' },
+        '--agent-memory-directory requires --agent-conversation',
+      ],
+      [{ ...options, agentMemoryDirectory: 'notes' }, 'must be an absolute path'],
     ])('rejects %o before the session starts', async (invalid, message) => {
       await expect(handleChatCommand('hello', invalid, {})).rejects.toThrow(message);
 

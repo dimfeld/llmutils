@@ -41,6 +41,7 @@ describe('agent conversation remote functions', () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-conversations-remote-'));
     vi.stubEnv('XDG_CACHE_HOME', path.join(tempDir, 'cache'));
     vi.stubEnv('XDG_DATA_HOME', path.join(tempDir, 'data'));
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, 'config'));
     currentDb = openDatabase(path.join(tempDir, 'tim.db'));
     startError = null;
     manager = new SessionManager(currentDb, { autoPruneIntervalMs: 0 });

@@ -761,6 +761,25 @@ export const timConfigSchema = z
       .describe(
         'Machine-local settings for `tim runner`, which connects this machine to a tim server. It is used only in the global config. Set it with `tim runner configure`.'
       ),
+    /** Settings of the overseer agent. Read from the global config only. */
+    overseer: z
+      .object({
+        directory: z
+          .string()
+          .refine(
+            (value) => path.isAbsolute(value) || value.startsWith('~/'),
+            'Must be an absolute path or a path that starts with "~/"'
+          )
+          .optional()
+          .describe(
+            'Directory of the overseer agent, which holds its memory. Default: `agents/overseer` in the tim configuration directory.'
+          ),
+      })
+      .strict()
+      .optional()
+      .describe(
+        'Machine-local settings of the overseer agent. It is used only in the global config.'
+      ),
     /** Settings of server-created machines. Read from the global config only. */
     managedMachines: managedMachinesConfigSchema
       .optional()

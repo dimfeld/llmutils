@@ -776,6 +776,15 @@ The server also needs a [GitHub App](docs/runner.md#github-access) for the repos
 
 The web server can run a long-lived Codex or Claude conversation, the overseer, which works outside any project and manages sessions. Open **Overseer** in the header (`/overseer`) to talk to it. No project is necessary. The overseer starts when it gets a message, stops after 30 idle minutes, and resumes the same thread later, also after a server restart. The history stays in the database. If the overseer cannot resume, the page shows the error and you can start a new conversation. The earlier conversations stay readable.
 
+The overseer keeps durable facts, such as your preferences and decisions, as Markdown notes on the server machine: one file for each fact and the index `MEMORY.md`. Each new process of a conversation gets the current index, and you can read or edit the files. By default they are in `~/.config/tim/agents/overseer/memory`. To use a different directory for the overseer, set it in the global config and restart the web server. The notes are then in its `memory` subdirectory, and tim does not move the earlier notes:
+
+```yaml
+overseer:
+  directory: ~/notes/overseer
+```
+
+See [memory](docs/agent-conversations.md#memory).
+
 Select **New conversation** to start a task conversation beside the main one. Each conversation has its own history, provider thread, and process, and you can switch between them while the agent works.
 
 New conversations use Codex unless you save a different default. The button next to **New conversation** selects the agent (Codex or Claude) and model of one conversation, or saves them as the default. A conversation keeps its agent and model. Claude has no OS sandbox like Codex, so its permission rules are the protection. Claude also deletes old transcripts (`cleanupPeriodDays`), after which such a conversation cannot resume. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
@@ -1475,6 +1484,7 @@ Important config areas:
 - `nodeId` - global config: the stable ID of this machine. tim writes it when it first needs an ID. The automatic plan queue uses it to find the machine that runs the queue, so do not change it
 - `runner` - global config: `serverUrl`, `hostId`, `name`, and `token` for `tim runner`. Set it with `tim runner configure`. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md))
 - `managedMachines` - global config: the provider, credentials, and limits for machines that the server creates. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md#managed-machines))
+- `overseer.directory` - global config: the directory of the overseer agent, with its [memory](docs/agent-conversations.md#memory). An absolute path or a path that starts with `~/` (default `agents/overseer` in the tim config directory). tim ignores it in a repository config
 - `managedMachineSetupScript` - project config: the setup script for managed machines, relative to the repository root
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured

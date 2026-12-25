@@ -1015,6 +1015,10 @@ program
     '--resume-thread <id>',
     'Used by the tim server with --agent-conversation: resume this Codex thread or Claude session'
   )
+  .option(
+    '--agent-memory-directory <path>',
+    'Used by the tim server with --agent-conversation: the absolute path of the memory notes of the agent'
+  )
   .option('--non-interactive', 'Disable interactive terminal input')
   .option('--no-terminal-input', 'Disable terminal input forwarding')
   .option(

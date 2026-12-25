@@ -2550,6 +2550,35 @@ defaultExecutor: direct-call
       }
     });
 
+    test('the overseer directory comes only from the global config', async () => {
+      const originalEnv = process.env.TIM_LOAD_GLOBAL_CONFIG;
+      delete process.env.TIM_LOAD_GLOBAL_CONFIG;
+
+      try {
+        const repoConfig = yaml.stringify({ overseer: { directory: '/repo/notes' } });
+        await fs.writeFile(path.join(configDir, 'tim.yml'), repoConfig, 'utf-8');
+        await fs.writeFile(path.join(configDir, 'tim.local.yml'), repoConfig, 'utf-8');
+
+        // Without a global section, the repository values are dropped.
+        expect((await loadEffectiveConfig()).overseer).toBeUndefined();
+
+        const globalConfigPath = path.join(fakeHomeDir, '.config', 'tim', 'config.yml');
+        await fs.mkdir(path.dirname(globalConfigPath), { recursive: true });
+        await fs.writeFile(
+          globalConfigPath,
+          yaml.stringify({ overseer: { directory: '~/notes' } }),
+          'utf-8'
+        );
+        clearConfigCache();
+
+        expect((await loadEffectiveConfig()).overseer).toEqual({ directory: '~/notes' });
+      } finally {
+        if (originalEnv !== undefined) {
+          process.env.TIM_LOAD_GLOBAL_CONFIG = originalEnv;
+        }
+      }
+    });
+
     describe('managed machines', () => {
       let originalEnv: string | undefined;
       let globalConfigPath: string;

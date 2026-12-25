@@ -22,6 +22,7 @@ const config = value('--mcp-config');
 fs.writeFileSync(process.env.FAKE_CLAUDE_LAUNCH, JSON.stringify({
   args,
   cwd: process.cwd(),
+  autoMemoryOff: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null,
   mcpServers: config ? Object.keys(JSON.parse(fs.readFileSync(config, 'utf8')).mcpServers) : [],
 }));
 const id = value('--session-id') ?? value('--resume') ?? 'ordinary';
@@ -62,6 +63,7 @@ interface Launch {
   args: string[];
   cwd: string;
   mcpServers: string[];
+  autoMemoryOff: string | null;
 }
 
 describe('ClaudeCodeExecutor persistent thread', () => {
@@ -180,6 +182,21 @@ describe('ClaudeCodeExecutor persistent thread', () => {
     expect(argument(second.args, '--permission-prompt-tool')).toBeDefined();
     expect(second.mcpServers).toContain('tim');
     expect(errors).toEqual([]);
+  });
+
+  test('lets the agent write its memory, and turns off the memory of Claude Code', async () => {
+    vi.stubEnv('CLAUDE_CODE_DISABLE_AUTO_MEMORY', undefined);
+    const memoryDirectory = path.join(tempDir, 'notes', 'memory');
+
+    await run({ persistentThread: { memoryDirectory } });
+    const first = await launch();
+    expect(argument(first.args, '--add-dir')).toBe(memoryDirectory);
+    expect(first.autoMemoryOff).toBe('1');
+
+    await run({ persistentThread: undefined });
+    const ordinary = await launch();
+    expect(ordinary.args).not.toContain('--add-dir');
+    expect(ordinary.autoMemoryOff).toBeNull();
   });
 
   test('ignores allow-all from the environment and from the config', async () => {
