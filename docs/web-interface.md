@@ -610,6 +610,7 @@ The management commands return `{ projectId, displayName, name, description, ori
   - **Remove** shows for each location on a runner host. It asks for a confirmation, which says that the files on the host are not deleted. Use it also for a "Setting up" location that stays after a server restart.
   - The page loads this data with the `getProjectHosts` query, and not in the page loader. On a `host:updated` event it refreshes only the query, so that unsaved settings stay.
 - **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The server controls the preparation. Its steps run on the host of the agent run or on the policy host (see [Background work](runner.md#background-work)). See `pr_draft_preparation` in [the database guide](database.md).
+- **Project Agent** (`projectAgent` object, default off): Enables the agent of the project, and sets its default agent and model and its events. A save applies at once, so a disable stops the processes of the agent. See [the setting](agent-conversations.md#setting).
 
 ### Hosts Page
 
