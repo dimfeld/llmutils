@@ -9,6 +9,7 @@ import { prioritySchema, statusSchema } from '../../planSchema.js';
  * messages to its parent. The Claude and Codex adapters and the server share this contract.
  *
  * The agents of the server conversations also get the `*TimPlan*` tools, with the same contract.
+ * Only the overseer gets the tools that administer projects and hosts.
  *
  * An installed tool gives no permission. The server decides for each request if the session can use
  * it. These tools are not the `*TimAgent` tools, which control subagents inside one session.
@@ -31,7 +32,8 @@ export const SESSION_TOOL_LIMITS = {
 /**
  * `manager` is the tools for sessions. `agent`, for a project agent, also has `StartTimSessions`
  * and the plan tools.
- * `overseer` is `agent` with `DelegateToTimAgent`. `child` is only the message to the parent.
+ * `overseer` is `agent` with `DelegateToTimAgent` and the project and host tools. `child` is only
+ * the message to the parent.
  */
 export const SESSION_TOOL_SETS = ['manager', 'child', 'agent', 'overseer'] as const;
 export type SessionToolSet = (typeof SESSION_TOOL_SETS)[number];
@@ -51,6 +53,14 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'UpdateTimPlan',
   'DeleteTimPlan',
   'DelegateToTimAgent',
+  'ListTimProjects',
+  'CreateTimProject',
+  'UpdateTimProject',
+  'DeleteTimProject',
+  'ListTimHosts',
+  'AddTimHost',
+  'RevokeTimHost',
+  'RemoveTimHost',
 ] as const;
 export type SessionManagementToolName = (typeof SESSION_MANAGEMENT_TOOL_NAMES)[number];
 
@@ -177,7 +187,7 @@ const projectSchema = z
   .min(1)
   .max(500)
   .describe(
-    'Project ID, name, or repository ID. A project agent has only its own project and can omit it'
+    'Project ID, UUID, name, or repository ID. A project agent has only its own project and can omit it'
   );
 const planReferenceSchema = z
   .union([z.string().trim().min(1).max(100), z.number().int().positive()])
@@ -248,6 +258,65 @@ export const updatePlanArgumentsSchema = z
   .strict();
 
 export const deletePlanArgumentsSchema = getPlanArgumentsSchema;
+
+const shortText = z.string().trim().min(1).max(500);
+const pathText = z.string().trim().min(1).max(4096);
+const adminProjectSchema = shortText.describe(
+  'Project UUID, ID, name, or repository ID, from ListTimProjects'
+);
+const hostReferenceSchema = shortText.describe('Host ID or name, from ListTimHosts');
+
+export const listProjectsArgumentsSchema = z.object({}).strict();
+
+export const createProjectArgumentsSchema = z
+  .object({
+    source: z
+      .enum(['local', 'git-url', 'directory'])
+      .describe(
+        'local: an existing Git or jj checkout (`path`). git-url: clone a repository (`url`). directory: a plain directory, Git is not necessary (`path`)'
+      ),
+    path: pathText.optional().describe('Absolute path on the host, for local and directory'),
+    url: z.string().trim().min(1).max(2000).optional().describe('Only for git-url'),
+    directory: pathText.optional().describe('Only for git-url: the clone target'),
+    create: z.boolean().optional().describe('Only for directory: create it when it does not exist'),
+    name: shortText.optional(),
+    description: z.string().trim().max(10_000).optional(),
+    host: hostReferenceSchema
+      .optional()
+      .describe('Host ID or name of a runner host. Without it, the project is on the server'),
+    hostPolicy: z
+      .enum(['required', 'default', 'any'])
+      .optional()
+      .describe('Only with `host`: where sessions of the project can run. Default: required'),
+  })
+  .strict();
+
+export const updateProjectArgumentsSchema = z
+  .object({
+    project: adminProjectSchema,
+    name: shortText.optional(),
+    description: z.string().trim().max(10_000).optional().describe('An empty text removes it'),
+    archived: z.boolean().optional().describe('true archives, false unarchives'),
+    adopt: z
+      .boolean()
+      .optional()
+      .describe('true makes a discovered project a user project, with `name` if given'),
+  })
+  .strict();
+
+export const deleteProjectArgumentsSchema = z.object({ project: adminProjectSchema }).strict();
+
+export const listHostsArgumentsSchema = z.object({}).strict();
+
+export const addHostArgumentsSchema = z
+  .object({
+    name: shortText,
+    hostId: z.string().trim().min(1).max(64).optional().describe('A readable, stable ID'),
+    ephemeral: z.boolean().optional().describe('Remove it after 24 hours offline'),
+  })
+  .strict();
+
+export const hostTargetArgumentsSchema = z.object({ host: hostReferenceSchema }).strict();
 
 export interface SessionManagementToolDefinition {
   readonly name: SessionManagementToolName;
@@ -344,6 +413,57 @@ const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...PLAN_TOOLS,
 ];
 
+const PROPOSAL_ONLY_TEXT =
+  'Nothing changes until the user approves it on a card in this conversation, also when the user asked for it in a message. The decision arrives automatically.';
+
+/** Only for the overseer. */
+const ADMIN_TOOLS: readonly SessionManagementToolDefinition[] = [
+  {
+    name: 'ListTimProjects',
+    description:
+      'List all tim projects, also archived and discovered ones, with their IDs, UUIDs, and state.',
+    schema: listProjectsArgumentsSchema,
+  },
+  {
+    name: 'CreateTimProject',
+    description:
+      'Create a tim project on the server or on a runner host. The new project has no project agent.',
+    schema: createProjectArgumentsSchema,
+  },
+  {
+    name: 'UpdateTimProject',
+    description:
+      'Change the name or description of a project, archive or unarchive it, or adopt a discovered project.',
+    schema: updateProjectArgumentsSchema,
+  },
+  {
+    name: 'DeleteTimProject',
+    description: `Propose to delete a project and all of its tim records. Files on disk stay. ${PROPOSAL_ONLY_TEXT}`,
+    schema: deleteProjectArgumentsSchema,
+  },
+  {
+    name: 'ListTimHosts',
+    description: 'List the registered hosts with their state.',
+    schema: listHostsArgumentsSchema,
+  },
+  {
+    name: 'AddTimHost',
+    description:
+      'Register a runner host. The result has no enrollment token: the user gets it from the Hosts page. Never ask the user to send you a token.',
+    schema: addHostArgumentsSchema,
+  },
+  {
+    name: 'RevokeTimHost',
+    description: `Propose to revoke the token of a runner host. ${PROPOSAL_ONLY_TEXT}`,
+    schema: hostTargetArgumentsSchema,
+  },
+  {
+    name: 'RemoveTimHost',
+    description: `Propose to remove a runner host. ${PROPOSAL_ONLY_TEXT}`,
+    schema: hostTargetArgumentsSchema,
+  },
+];
+
 const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...AGENT_TOOLS,
   {
@@ -352,6 +472,7 @@ const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [
       'Send a request to the agent of one project. Use it when the user asks for that agent, or when its knowledge helps. The project agent cannot see this conversation, so `request` must be complete. The tool returns at once. One reply arrives automatically in this conversation, so do not poll, do not repeat the request, and do not start the same work. ListTimSessions shows the requests without a reply.',
     schema: delegateArgumentsSchema,
   },
+  ...ADMIN_TOOLS,
 ];
 
 const CHILD_TOOLS: readonly SessionManagementToolDefinition[] = [

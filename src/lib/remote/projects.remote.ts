@@ -1,31 +1,24 @@
 import { command, query } from '$app/server';
-import { error, isHttpError } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
 import { getProjectDisplayName } from '$common/project_display.js';
+import { AdminError } from '#lib/server/admin_error.js';
 import { getServerContext } from '#lib/server/init.js';
-import { LaunchHostError, resolveLaunchHostRow } from '#lib/server/launch_host.js';
-import { createProjectOnHost, detectProjectOnHost } from '#lib/server/project_host_create.js';
+import {
+  adoptDiscoveredProject,
+  changeProjectArchived,
+  changeProjectMetadata,
+  createProjectFromRequest,
+  detectProject,
+  removeProject,
+  summarizeProjectDeletion,
+} from '#lib/server/project_admin.js';
 import { getProjectHostSetupDeps } from '#lib/server/project_host_setup.js';
-import { getProjectById, getProjectNameUsername, type Project } from '$tim/db/project.js';
-import {
-  createProject as createProjectOnServer,
-  detectProjectSource,
-  ProjectCreateRefusedError,
-  type DetectedProjectSummary,
-  type ProjectDetection,
-} from '$tim/projects/create_project.js';
+import { getProjectNameUsername, type Project } from '$tim/db/project.js';
+import type { DetectedProjectSummary, ProjectDetection } from '$tim/projects/create_project.js';
 import { hostPolicySchema } from '$tim/projects/host_policy.js';
-import {
-  adoptProject as adoptProjectOnServer,
-  deleteProject as deleteProjectOnServer,
-  setProjectArchived,
-  updateProjectMetadata as updateProjectMetadataOnServer,
-} from '$tim/projects/project_management.js';
-import {
-  getProjectDeleteSummary as getProjectDeleteSummaryOnServer,
-  type ProjectDeleteSummary,
-} from '$tim/sync/project_delete.js';
+import type { ProjectDeleteSummary } from '$tim/sync/project_delete.js';
 
 const projectSourceSchema = z.discriminatedUnion('source', [
   z.object({ source: z.literal('local'), path: z.string().trim().min(1) }),
@@ -102,14 +95,12 @@ function withDisplayName(
   };
 }
 
-/** Runs a detection or a create, and turns its refusals into 400 errors with the reason. */
-async function withCreateRefusals<T>(fn: () => Promise<T>): Promise<T> {
+/** Turns a refusal into its HTTP error. */
+async function withAdminErrors<T>(fn: () => T | Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof ProjectCreateRefusedError || err instanceof LaunchHostError) {
-      error(400, err.message);
-    }
+    if (err instanceof AdminError) error(err.status, err.message);
     throw err;
   }
 }
@@ -119,11 +110,8 @@ export const detectNewProject = command(
   detectProjectSchema,
   async ({ hostId, ...source }): Promise<NewProjectDetection> => {
     const { db } = await getServerContext();
-    const deps = getProjectHostSetupDeps();
-    const detection = await withCreateRefusals(async () =>
-      resolveLaunchHostRow(db, deps.hub, hostId).kind === 'server'
-        ? detectProjectSource(db, source)
-        : detectProjectOnHost(db, deps, { hostId: hostId!, source })
+    const detection = await withAdminErrors(() =>
+      detectProject(db, getProjectHostSetupDeps(), { hostId, source })
     );
     const username = getProjectNameUsername();
     return {
@@ -139,24 +127,15 @@ export const createProject = command(
   createProjectSchema,
   async ({ hostId, hostPolicy, name, description, ...source }): Promise<CreatedProjectSummary> => {
     const { db, config } = await getServerContext();
-    const deps = getProjectHostSetupDeps();
-    const result = await withCreateRefusals(async () => {
-      if (resolveLaunchHostRow(db, deps.hub, hostId).kind === 'server') {
-        if (hostPolicy) {
-          throw new ProjectCreateRefusedError(
-            'A host policy can be set here only for a project on a runner host.'
-          );
-        }
-        return createProjectOnServer(db, config, { ...source, name, description });
-      }
-      return createProjectOnHost(db, config, deps, {
-        hostId: hostId!,
+    const result = await withAdminErrors(() =>
+      createProjectFromRequest(db, config, getProjectHostSetupDeps(), {
         source,
+        hostId,
         name,
         description,
-        hostPolicy: hostPolicy ?? { mode: 'required', hostId: hostId! },
-      });
-    });
+        hostPolicy,
+      })
+    );
     return {
       projectId: result.project.id,
       displayName: getProjectDisplayName(result.project, getProjectNameUsername()),
@@ -195,18 +174,6 @@ export interface WebProjectDeleteSummary extends Omit<ProjectDeleteSummary, 'pro
   repositoryId: string;
 }
 
-async function requireProject(projectId: number): Promise<{
-  project: Project;
-  context: Awaited<ReturnType<typeof getServerContext>>;
-}> {
-  const context = await getServerContext();
-  const project = getProjectById(context.db, projectId);
-  if (!project) {
-    error(404, `Project ${projectId} does not exist`);
-  }
-  return { project, context };
-}
-
 function toManagedSummary(project: Project): ManagedProjectSummary {
   return {
     projectId: project.id,
@@ -218,46 +185,36 @@ function toManagedSummary(project: Project): ManagedProjectSummary {
   };
 }
 
-/** Runs a service call and turns its refusals (plain `Error`s with a user message) into 400s. */
-async function withServiceRefusals<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    if (err instanceof Error && !isHttpError(err)) {
-      error(400, err.message);
-    }
-    throw err;
-  }
-}
-
 /** Changes the name and/or the description. An empty description clears it. */
 export const updateProjectMetadata = command(
   updateProjectMetadataSchema,
   async ({ projectId, name, description }): Promise<ManagedProjectSummary> => {
-    if (name !== undefined && !name) {
-      error(400, 'The project name must not be empty.');
-    }
-    const { project, context } = await requireProject(projectId);
-    const updated = await withServiceRefusals(() =>
-      updateProjectMetadataOnServer(context.db, context.config, project, { name, description })
+    const { db, config } = await getServerContext();
+    return toManagedSummary(
+      await withAdminErrors(() =>
+        changeProjectMetadata(db, config, projectId, { name, description })
+      )
     );
-    return toManagedSummary(updated);
   }
 );
 
 export const archiveProject = command(
   projectIdSchema,
   async ({ projectId }): Promise<ManagedProjectSummary> => {
-    const { project, context } = await requireProject(projectId);
-    return toManagedSummary(await setProjectArchived(context.db, context.config, project, true));
+    const { db, config } = await getServerContext();
+    return toManagedSummary(
+      await withAdminErrors(() => changeProjectArchived(db, config, projectId, true))
+    );
   }
 );
 
 export const unarchiveProject = command(
   projectIdSchema,
   async ({ projectId }): Promise<ManagedProjectSummary> => {
-    const { project, context } = await requireProject(projectId);
-    return toManagedSummary(await setProjectArchived(context.db, context.config, project, false));
+    const { db, config } = await getServerContext();
+    return toManagedSummary(
+      await withAdminErrors(() => changeProjectArchived(db, config, projectId, false))
+    );
   }
 );
 
@@ -265,14 +222,10 @@ export const unarchiveProject = command(
 export const adoptProject = command(
   adoptProjectSchema,
   async ({ projectId, name }): Promise<ManagedProjectSummary> => {
-    const { project, context } = await requireProject(projectId);
-    if (project.origin === 'created') {
-      error(409, 'The project is already user-created.');
-    }
-    const updated = await withServiceRefusals(() =>
-      adoptProjectOnServer(context.db, context.config, project, { name })
+    const { db, config } = await getServerContext();
+    return toManagedSummary(
+      await withAdminErrors(() => adoptDiscoveredProject(db, config, projectId, name))
     );
-    return toManagedSummary(updated);
   }
 );
 
@@ -280,8 +233,10 @@ export const adoptProject = command(
 export const getProjectDeleteSummary = query(
   projectIdSchema,
   async ({ projectId }): Promise<WebProjectDeleteSummary> => {
-    const { project, context } = await requireProject(projectId);
-    const { project: _project, ...counts } = getProjectDeleteSummaryOnServer(context.db, project);
+    const { db } = await getServerContext();
+    const { project, ...counts } = await withAdminErrors(() =>
+      summarizeProjectDeletion(db, projectId)
+    );
     return {
       ...counts,
       projectId: project.id,
@@ -295,8 +250,8 @@ export const getProjectDeleteSummary = query(
 export const deleteProject = command(
   projectIdSchema,
   async ({ projectId }): Promise<{ projectId: number }> => {
-    const { project, context } = await requireProject(projectId);
-    await deleteProjectOnServer(context.db, context.config, project);
+    const { db, config } = await getServerContext();
+    await withAdminErrors(() => removeProject(db, config, projectId));
     return { projectId };
   }
 );

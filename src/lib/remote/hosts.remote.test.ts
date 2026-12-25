@@ -30,7 +30,13 @@ vi.mock('#lib/server/init.js', () => ({
   getServerContext: async () => ({ config: currentConfig, db: currentDb }),
 }));
 
-import { addHost, listHostsWithStatus, removeHost, revokeHost } from './hosts.remote.js';
+import {
+  addHost,
+  createHostToken,
+  listHostsWithStatus,
+  removeHost,
+  revokeHost,
+} from './hosts.remote.js';
 
 const SERVER_HOST = { hostId: 'server-node', name: 'server', platform: 'linux', version: 'v1' };
 
@@ -293,5 +299,26 @@ describe('hosts remote functions', () => {
     setManagedMachinePhase(currentDb, machine.id, 'destroyed');
     await invokeCommand(removeHost, { hostId: 'machine' });
     expect(getHost(currentDb, 'machine')).toBeNull();
+  });
+
+  test('gives a new token only to a host that never connected', async () => {
+    const { token } = createRunnerHost(currentDb, { name: 'Laptop', hostId: 'laptop' });
+    const tokenHash = () =>
+      currentDb.prepare("SELECT token_hash FROM host WHERE host_id = 'laptop'").get();
+    const before = tokenHash();
+
+    const renewed = await invokeCommand(createHostToken, { hostId: 'laptop' });
+    expect(renewed.token).not.toBe(token);
+    expect(renewed.configureCommand).toContain(renewed.token);
+    expect(tokenHash()).not.toEqual(before);
+
+    recordHostConnected(currentDb, 'laptop', {
+      platform: 'linux',
+      version: 'v2',
+      protocolVersion: RUNNER_PROTOCOL_VERSION,
+    });
+    await expect(invokeCommand(createHostToken, { hostId: 'laptop' })).rejects.toMatchObject({
+      status: 409,
+    });
   });
 });

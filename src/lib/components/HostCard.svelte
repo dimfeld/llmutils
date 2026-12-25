@@ -14,11 +14,13 @@
     busy = false,
     onrevoke,
     onremove,
+    onnewtoken,
   }: {
     host: HostView;
     busy?: boolean;
     onrevoke?: (host: HostView) => void;
     onremove?: (host: HostView) => void;
+    onnewtoken?: (host: HostView) => void;
   } = $props();
 
   let isRunner = $derived(host.kind === 'runner');
@@ -58,6 +60,11 @@
     </div>
     {#if isRunner}
       <div class="flex gap-2">
+        {#if host.state === 'never_connected' && !host.managed}
+          <Button variant="outline" size="sm" disabled={busy} onclick={() => onnewtoken?.(host)}
+            >New token</Button
+          >
+        {/if}
         {#if host.state !== 'revoked'}
           <Button variant="outline" size="sm" disabled={busy} onclick={() => onrevoke?.(host)}
             >Revoke</Button

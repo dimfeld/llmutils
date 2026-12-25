@@ -31,17 +31,29 @@ describe('session management tools', () => {
     expect(managerNames).toEqual(
       SESSION_MANAGEMENT_TOOL_NAMES.filter(
         (name) =>
-          name !== 'StartTimSessions' && name !== 'DelegateToTimAgent' && !/TimPlans?$/.test(name)
+          name !== 'StartTimSessions' &&
+          name !== 'DelegateToTimAgent' &&
+          !/Tim(Plan|Project|Host)s?$/.test(name)
       )
     );
     const agentNames = getSessionManagementTools('agent').map((tool) => tool.name);
     expect(agentNames).toEqual(
-      SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'DelegateToTimAgent')
+      SESSION_MANAGEMENT_TOOL_NAMES.filter(
+        (name) => name !== 'DelegateToTimAgent' && !/Tim(Project|Host)s?$/.test(name)
+      )
     );
     const overseer = { toolSet: 'overseer' } as const;
     expect(getSessionManagementTools(overseer.toolSet).map((tool) => tool.name)).toEqual([
       ...agentNames,
       'DelegateToTimAgent',
+      'ListTimProjects',
+      'CreateTimProject',
+      'UpdateTimProject',
+      'DeleteTimProject',
+      'ListTimHosts',
+      'AddTimHost',
+      'RevokeTimHost',
+      'RemoveTimHost',
     ]);
     // Both providers take their definitions from the set.
     const handler = async (): Promise<string> => '';

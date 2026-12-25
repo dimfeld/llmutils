@@ -9,6 +9,7 @@
   import { Label } from '#lib/components/ui/label/index.js';
   import {
     addHost,
+    createHostToken,
     listHostsWithStatus,
     removeHost,
     revokeHost,
@@ -124,6 +125,16 @@
     );
   }
 
+  function handleNewToken(host: HostView): void {
+    void runHostAction(
+      host,
+      `Create a new token for "${host.name}"? An earlier token of this host stops working.`,
+      async (arg) => {
+        added = await createHostToken(arg);
+      }
+    );
+  }
+
   function handleRemove(host: HostView): void {
     void runHostAction(
       host,
@@ -146,7 +157,7 @@
     {#if added}
       <div class="mt-3 space-y-3" data-testid="added-host">
         <p class="text-sm">
-          Registered <strong>{added.name}</strong> with host ID
+          Token of <strong>{added.name}</strong> with host ID
           <code class="font-mono">{added.hostId}</code>. Copy the token now. It is shown only once.
         </p>
         <div class="space-y-1">
@@ -209,6 +220,7 @@
         busy={busyHostId === host.hostId}
         onrevoke={handleRevoke}
         onremove={handleRemove}
+        onnewtoken={handleNewToken}
       />
     {/each}
   </div>
