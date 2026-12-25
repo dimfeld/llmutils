@@ -580,8 +580,10 @@ describe('SessionToolService', () => {
       return { session: runningChat(chatId, { title: chatId }), agent, conversation };
     }
 
-    const projectAgent = (chatId = 'agent') =>
-      agentChat(chatId, getOrCreateProjectAgent(db, project.uuid));
+    const projectAgent = (chatId = 'agent') => {
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: true });
+      return agentChat(chatId, getOrCreateProjectAgent(db, project.uuid));
+    };
 
     /** A chat of a project, as `launchChat()` records it, with a prompt and a result. */
     function projectChat(chatId: string, projectId: number | undefined): TestSession {
@@ -676,6 +678,17 @@ describe('SessionToolService', () => {
         { project_id: project.id, session_access: null, agent_id: null },
         { project_id: project.id },
       ]);
+    });
+
+    test('the next request fails after the project agent is disabled', async () => {
+      const { session: caller } = projectAgent();
+      expect((await caller.request('ListTimSessions')).ok).toBe(true);
+
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: false });
+
+      expect((await caller.request('ListTimSessions')).ok).toBe(false);
+      expect((await caller.request('StartTimSession', { prompt: 'x' })).ok).toBe(false);
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     test('a project agent controls each chat of its project', async () => {

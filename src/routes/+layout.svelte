@@ -63,6 +63,10 @@
       : (data.projects.find((project) => String(project.id) === projectId)?.kind ?? null)
   );
 
+  let agentEnabled = $derived(
+    data.projects.find((project) => String(project.id) === projectId)?.agentEnabled ?? false
+  );
+
   // A session uses the full height of a small screen. Its header has a link back to the list.
   let fullScreenOnMobile = $derived(
     page.route.id === '/projects/[projectId]/sessions/[connectionId]'
@@ -128,7 +132,7 @@
         return !!input;
       },
       navigateTab(tabIndex: number) {
-        const slug = resolveTabSlugForIndex(projectId, tabIndex, projectKind);
+        const slug = resolveTabSlugForIndex(projectId, tabIndex, projectKind, agentEnabled);
         if (slug) {
           void goto(projectUrl(projectId, slug));
           return true;
@@ -263,7 +267,13 @@
       >
       <MobileProjectSwitcher projects={data.projects} selectedProjectId={projectId} />
       <div class="min-w-0 flex-1 [scrollbar-width:none] overflow-x-auto max-md:hidden">
-        <TabNav {projectId} {projectKind} {showSessionsAttentionDot} {showInboxDot} />
+        <TabNav
+          {projectId}
+          {projectKind}
+          {agentEnabled}
+          {showSessionsAttentionDot}
+          {showInboxDot}
+        />
       </div>
       <div class="ml-auto flex shrink-0 items-center gap-1">
         <OverseerLink />
@@ -338,6 +348,7 @@
       <MobileNav
         {projectId}
         {projectKind}
+        {agentEnabled}
         {showSessionsAttentionDot}
         {showInboxDot}
         {themeLabel}

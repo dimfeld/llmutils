@@ -1,10 +1,10 @@
 # Agent Conversations
 
-The tim web server owns long-lived agent conversations. The first one is the **overseer**, which works outside any project and uses the [session tools](session-tools.md). `AgentConversationService` (`src/lib/server/agent_conversations.ts`) runs them. The user talks to the overseer on the `/overseer` page of the [web interface](#web-page).
+The tim web server owns long-lived agent conversations. It has one **overseer**, which works outside any project, and one optional [**project agent**](#project-agents) for each project. All of them use the [session tools](session-tools.md). `AgentConversationService` (`src/lib/server/agent_conversations.ts`) runs them. The user talks to them in the [web interface](#web-page).
 
 ## Main and task conversations
 
-An agent has one `main` conversation and any number of `task` conversations. All of them use one agent identity, one [memory](#memory), and one set of [instructions](#instructions). A new conversation has the [directory of the agent](#agent-directory) as its working directory. Each one has its own transcript, provider thread, process, queue, and idle time. A message goes to the conversation with the given ID only, and the output of its process goes to that conversation only. The page that the browser shows has no effect on this.
+An agent has one `main` conversation and any number of `task` conversations. All of them use one agent identity, one [memory](#memory), and one set of [instructions](#instructions). A new conversation of the overseer has the [directory of the agent](#agent-directory) as its working directory. For a project agent, see [Working directory](#working-directory). Each one has its own transcript, provider thread, process, queue, and idle time. A message goes to the conversation with the given ID only, and the output of its process goes to that conversation only. The page that the browser shows has no effect on this.
 
 The ID of the main conversation does not change when tasks are created, used, or archived. To continue a conversation, send a message to its ID. After a server restart, this message resumes the thread of that conversation.
 
@@ -12,11 +12,46 @@ A new task has the title `New task`. The first message gives it a title: the fir
 
 The user cannot rename, close, or delete a conversation. A conversation is archived only when the user [replaces it after a failure](#start-a-new-conversation), so unused tasks stay in the selector. There is no limit on the number of tasks that run at the same time. Because they share a directory and a memory, two tasks can change the same file.
 
+## Project agents
+
+The user enables a project agent in the settings of the project. The project has one agent identity (`getOrCreateProjectAgent()`), and the title of its main conversation is the project name with `agent`.
+
+### Setting
+
+The project setting `projectAgent` (`src/tim/project_agent/settings.ts`) is the only source of the settings of a project agent:
+
+```json
+{ "enabled": true, "provider": "codex", "model": null, "events": { "sessions": false } }
+```
+
+- A missing or invalid value means: disabled, Codex with its default model, and every event selected.
+- A write through the web server checks the provider and model. A read does not, so a stored value stays readable.
+- `events` holds the events that the user selected. tim does not send events to agents yet.
+- The setting is synced like the other project settings, so runners see it. It has no paths, history, or notes. Notes, conversations, and processes stay on the server.
+
+`agent_identity.default_*` is a copy of the provider and model. The service updates it when it uses the agent or finds a change. **Save as default** on the agent page writes the project setting, with the revision that the page showed, and keeps `enabled` and `events`. A conflict gives an error.
+
+### Working directory
+
+A new conversation (main, task, or replacement) has the primary workspace of the project on this server, when that directory exists. This also applies to a directory project. Else it has the [directory of the agent](#agent-directory). The host policy of the project and offline runners have no effect: the agent runs on the server. Memory and instructions are always in the directory of the agent, never in the checkout.
+
+tim never creates a missing checkout. When the stored directory of a conversation is missing, the start fails. A new conversation selects a directory again.
+
+### Disable
+
+A project agent has access to sessions only while it is enabled (see [agent grants](session-tools.md#agent-grants)). While it is disabled, tim refuses messages, new tasks, replacements, and a change of the defaults. A message that waits fails, and starts no process.
+
+tim stops each process of the agent, main and tasks, also during a turn, with an open prompt, or with working child sessions. A process that connects later is stopped then. When a turn was in progress, the conversation gets one event that says so. This is not a failure.
+
+The conversations, history, `native_id`, notes, and instructions stay. Child sessions are not stopped. After the user enables the agent again, the next message resumes the thread, and the children move to the new process.
+
+`AgentConversationService.reconcile()` applies the settings: after a write through the web server, at the server start after the first local discovery, and each 10 seconds, because a CLI or a remote host can also write the setting.
+
 ## Providers and models
 
 A conversation runs with Codex or Claude (`provider`) and, optionally, a model. A null model means the default model of the provider: the one of the Codex configuration, or `opus` for Claude, which the executor always passes. A conversation keeps its provider on each resume. tim never changes the provider or the model after a failure.
 
-**Defaults.** Each agent identity has a default provider and model for new conversations. Without a setting, it is Codex with its default model. A change of the defaults does not change a conversation that started. There is one exception: a main conversation that is not archived and has no message, process, or provider thread takes the new defaults in the same transaction.
+**Defaults.** Each agent identity has a default provider and model for new conversations. Without a setting, it is Codex with its default model. A project agent takes them from its [project setting](#setting). A change of the defaults does not change a conversation that started. There is one exception: a main conversation that is not archived and has no message, process, or provider thread takes the new defaults in the same transaction.
 
 **Choices.** The user can select the agent and model of one new conversation, without a change of the defaults. A [replacement](#start-a-new-conversation) keeps the provider and model of the conversation that it replaces, unless the user selects different ones. `validateAgentModelChoice()` (`src/tim/agent_model_choice.ts`) checks each choice before a write. An empty model is null. A Claude model must be a recognized Claude model, and a Codex model must not be one. Codex aliases such as `spark` are resolved as in `tim chat`. A reasoning effort suffix (`opus:high`) is part of the model.
 
@@ -35,14 +70,14 @@ An effort that is not in the suffix is not stored. Each process then reads it fr
 
 `resolveAgentDirectory()` (`src/tim/agent_memory.ts`) gives the directory of an agent. It never comes from a checkout or a working directory.
 
-| Agent         | Directory                                                                             |
-| ------------- | ------------------------------------------------------------------------------------- |
-| Overseer      | `agents/overseer` below the tim configuration directory, or `overseer.directory`      |
-| Project agent | `agents/projects/<project UUID>` below the tim configuration directory. No launch yet |
+| Agent         | Directory                                                                        |
+| ------------- | -------------------------------------------------------------------------------- |
+| Overseer      | `agents/overseer` below the tim configuration directory, or `overseer.directory` |
+| Project agent | `agents/projects/<project UUID>` below the tim configuration directory           |
 
 `overseer.directory` is an absolute path or a path that starts with `~/`. Only the global config can set it. The server reads it at its start.
 
-A new conversation (main, task, or replacement) stores the directory as its `working_directory`. A conversation keeps this value, also after a change of the setting, because Claude finds a session by its directory.
+A new conversation (main, task, or replacement) stores its directory as its `working_directory` (for a project agent, see [Working directory](#working-directory)). A conversation keeps this value, also after a change of the setting, because Claude finds a session by its directory.
 
 ## Memory
 
@@ -86,13 +121,16 @@ The tables are in [database.md](database.md#agent-conversations).
 
 ## Use the service
 
-- `getOrCreateOverseer()` creates the main conversation of the overseer, with the defaults of the agent, and its [directory](#agent-directory) (mode 0700). It starts no process.
-- `createOverseerTask(choice?)` creates a task conversation of the overseer, with the choice or the defaults of the agent, and the directory of the agent. It starts no process.
-- `setOverseerDefaults(choice)` sets the [defaults](#providers-and-models). A choice is `{ provider, model }`.
-- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. A conversation that is archived or does not belong to the overseer gives an error.
+An `AgentOwner` names the agent: `{ role: 'overseer' }` or `{ role: 'project', projectUuid }`.
+
+- `getOrCreateMain(owner)` creates the main conversation, with the defaults of the agent. It starts no process.
+- `createTask(owner, choice?)` creates a task conversation, with the choice or the defaults of the agent. It starts no process.
+- `setDefaults(owner, choice, baseRevision?)` sets the [defaults](#providers-and-models). A choice is `{ provider, model }`.
+- `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. A conversation that is archived, or of a disabled agent, gives an error.
 - `getStatus(conversationId)` returns the [state](#states) and the `connectionId` of the live session. It changes nothing.
-- `loadOverseerInstructions()` and `saveOverseerInstructions(content)` read and write the [instructions](#instructions) of the overseer.
+- `loadInstructions(owner)` and `saveInstructions(owner, content)` read and write the [instructions](#instructions).
 - `startNewConversation(conversationId, choice?)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
+- `reconcile()` applies the settings of the [project agents](#project-agents).
 
 A message has at most `SESSION_TOOL_LIMITS.messageCharacters` characters. The service stores the message before delivery. If delivery fails, it adds an `event` message with the reason and throws. It never sends a message or starts a process again by itself.
 
@@ -100,9 +138,9 @@ A message that waits in the queue, or for a process that is not ready, is not st
 
 ## Processes
 
-The service starts a detached `tim chat --agent-conversation overseer` in the directory of the conversation, with `--executor` of the conversation, `--session-tools manager`, `--agent-memory-directory`, and `--agent-instructions-file`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
+The service starts a detached `tim chat --agent-conversation <overseer|project>` in the directory of the conversation, with `--executor` of the conversation, `--session-tools manager`, `--agent-memory-directory`, and `--agent-instructions-file`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
 
-Each process gets a `launched_chat` row with the agent identity of the conversation (an [agent grant](session-tools.md#agent-grants)). The overseer can read, message, and stop the chat sessions of all projects, also sessions that it did not start. The child sessions of the earlier process of the same conversation move to the new chat ID, so the conversation keeps control of them. A conversation does not get the children of other conversations. A [replacement](#start-a-new-conversation) gets the children of the conversation that it replaced. This includes chats that still wait for a managed machine. A failed start moves them back.
+Each process gets a `launched_chat` row with the agent identity of the conversation (an [agent grant](session-tools.md#agent-grants)), and for a project agent with its project. The overseer can read, message, and stop the chat sessions of all projects, also sessions that it did not start. A project agent can do this in its project only. The child sessions of the earlier process of the same conversation move to the new chat ID, so the conversation keeps control of them. A conversation does not get the children of other conversations. A [replacement](#start-a-new-conversation) gets the children of the conversation that it replaced. This includes chats that still wait for a managed machine. A failed start moves them back.
 
 One queue for each conversation orders sends, starts, and idle stops. Each operation waits for the first local session discovery. The service does not start a process while the old one can be alive: its session is connected, its session file names a process that runs, or it was started less than two minutes ago and did not connect yet. A send waits for such a process for at most two minutes.
 
@@ -151,7 +189,7 @@ A failed resume does not change `native_id`, so each new message tries the same 
 
 1. The service ends the live process, if there is one. If the process does not end, it gets no more input.
 2. It archives the conversation (`archived_at`). The messages stay, and the conversation is read-only.
-3. It creates a new conversation of the same kind with no messages and no provider thread. It has the provider and model of the old one, or the ones that the user selected. A new task has the title of the old one. The new conversation has the [directory of the agent](#agent-directory). `replaces_id` of the new conversation names the old one.
+3. It creates a new conversation of the same kind with no messages and no provider thread. It has the provider and model of the old one, or the ones that the user selected. A new task has the title of the old one. The new conversation has the directory that a new conversation of the agent gets now. `replaces_id` of the new conversation names the old one.
 
 Other conversations do not change. The child sessions of the old process move to the first process of the new conversation. If that start fails, they move back. If the new conversation is replaced before it has a process, the service follows `replaces_id` to find the children.
 
@@ -159,13 +197,13 @@ A call for a conversation that is archived already returns the current main conv
 
 ## Web page
 
-`/overseer` shows the main conversation, its state, its agent and model, and a message box. It needs no project. The page also shows the open prompt of the live session and a link to its session page. After a failure it shows the error, a selector for the agent and model (preset to those of the failed conversation), and **Start new conversation**.
+`/overseer` shows the main conversation of the overseer, its state, its agent and model, and a message box. It needs no project. `/projects/<id>/agent` shows the same for the agent of a project. Both use `AgentPage.svelte`, keyed by project. The **Agent** tab shows only for a project with an enabled agent. For a disabled agent, the page has a link to the project settings. The page also shows the open prompt of the live session and a link to its session page. After a failure it shows the error, a selector for the agent and model (preset to those of the failed conversation), and **Start new conversation**.
 
-A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`/overseer?conversation=<id>`), and puts the focus in the message box. It uses the defaults. The button next to it opens a panel that shows the default, where the user selects an agent and model and then creates a conversation with them or saves them as the default. The choices come from the `chat` setting of the global config, and each agent is always offered with its default model. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
+A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`?conversation=<id>`), and puts the focus in the message box. It uses the defaults. The button next to it opens a panel that shows the default, where the user selects an agent and model and then creates a conversation with them or saves them as the default. The choices come from the `chat` setting of the global config, and each agent is always offered with its default model. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
 
 The same panel has the editor of the [instructions](#instructions) (`AgentInstructionsEditor.svelte`). It loads the file each time the panel opens, unless there are unsaved edits. When the load fails, it shows the error and **Retry**, and no text box, so that a save cannot replace the file with an empty text. Unsaved edits stay after a failed save, after the panel closes, and after a change of conversation. They are lost when the user leaves the page.
 
-The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to the overseer: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
+The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`, with a `projectId` for a project agent. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to one agent: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
 
 ## Limits
 

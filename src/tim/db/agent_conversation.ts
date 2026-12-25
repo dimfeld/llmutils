@@ -125,6 +125,15 @@ export function getOrCreateProjectAgent(db: Database, projectUuid: string): Agen
     .immediate();
 }
 
+/** The identities of all project agents that were used, also of the disabled ones. */
+export function listProjectAgentIdentities(db: Database): AgentIdentityRow[] {
+  return db
+    .prepare<AgentIdentityRow, []>(
+      "SELECT * FROM agent_identity WHERE scope = 'project' ORDER BY created_at, id"
+    )
+    .all();
+}
+
 export function getAgentIdentity(db: Database, agentId: string): AgentIdentityRow | null {
   return db
     .prepare<AgentIdentityRow, [string]>('SELECT * FROM agent_identity WHERE id = ?')

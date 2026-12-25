@@ -1,5 +1,6 @@
 <script lang="ts">
   import Activity from '@lucide/svelte/icons/activity';
+  import Bot from '@lucide/svelte/icons/bot';
   import CalendarClock from '@lucide/svelte/icons/calendar-clock';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -22,6 +23,7 @@
   let {
     projectId,
     projectKind = null,
+    agentEnabled = false,
     showSessionsAttentionDot = false,
     showInboxDot = false,
     themeLabel,
@@ -30,6 +32,7 @@
   }: {
     projectId: string;
     projectKind?: ProjectKind | null;
+    agentEnabled?: boolean;
     showSessionsAttentionDot?: boolean;
     showInboxDot?: boolean;
     themeLabel: string;
@@ -49,10 +52,11 @@
     settings: Settings,
     corrections: Repeat,
     scheduled: CalendarClock,
+    agent: Bot,
   };
 
   let moreOpen = $state(false);
-  let tabs = $derived(splitMobileTabs(projectId, projectKind));
+  let tabs = $derived(splitMobileTabs(projectId, projectKind, agentEnabled));
   let currentSlug = $derived(page.url.pathname.split('/')[3]);
   let moreIsCurrent = $derived(tabs.more.some((tab) => tab.slug === currentSlug));
 

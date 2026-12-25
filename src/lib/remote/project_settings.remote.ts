@@ -9,6 +9,13 @@ import { autoRunSettingSchema } from '$tim/auto_run/settings.js';
 import { draftPreparationSettingSchema } from '$tim/draft_preparation/settings.js';
 import { correctSettingSchema } from '$tim/correct/settings.js';
 import { triageBotSettingSchema } from '$tim/triage_bot/settings.js';
+import { validateAgentModelChoice } from '$tim/agent_model_choice.js';
+import {
+  PROJECT_AGENT_SETTING_KEY,
+  projectAgentSettingSchema,
+  type ProjectAgentSetting,
+} from '$tim/project_agent/settings.js';
+import { getAgentConversationService } from '#lib/server/session_context.js';
 import { getProjectById } from '$tim/db/project.js';
 import {
   HOST_POLICY_SETTING_KEY,
@@ -35,6 +42,7 @@ const settingValueSchemas: Record<string, z.ZodType> = {
   triageBot: triageBotSettingSchema,
   draftPreparation: draftPreparationSettingSchema,
   correct: correctSettingSchema,
+  [PROJECT_AGENT_SETTING_KEY]: projectAgentSettingSchema,
   hostPolicy: hostPolicySchema,
 };
 
@@ -99,14 +107,37 @@ function validateProjectSettingUpdate(
     error(400, `Invalid value for setting "${setting}": ${result.error.message}`);
   }
 
+  let data = result.data;
+  if (setting === PROJECT_AGENT_SETTING_KEY) {
+    data = checkProjectAgentModel(data as ProjectAgentSetting);
+  }
+
   return {
     setting,
     // Sync operations accept only plain JSON values. A parsed object can still have keys with
     // `undefined` values (remote commands keep them), so convert it to plain JSON here.
-    value: JSON.parse(JSON.stringify(result.data)) as unknown,
+    value: JSON.parse(JSON.stringify(data)) as unknown,
     baseRevision,
     clear: false,
   };
+}
+
+/** Only a write checks the model, so that a stored value stays readable. */
+function checkProjectAgentModel(setting: ProjectAgentSetting): ProjectAgentSetting {
+  try {
+    const { provider, model } = validateAgentModelChoice({
+      provider: setting.provider ?? 'codex',
+      model: setting.model ?? null,
+    });
+    return { ...setting, provider, model };
+  } catch (caughtError) {
+    error(400, (caughtError as Error).message);
+  }
+}
+
+/** Stop or update the project agents now. The command does not wait for process ends. */
+function applyProjectAgentSetting(settings: string[]): void {
+  if (settings.includes(PROJECT_AGENT_SETTING_KEY)) getAgentConversationService()?.reconcile();
 }
 
 /** Shows the message of a conflict in the UI. SvelteKit hides the message of other errors. */
@@ -157,6 +188,7 @@ export const updateProjectSetting = command(
     } catch (caughtError) {
       throwSettingWriteError(caughtError);
     }
+    applyProjectAgentSetting([setting]);
   }
 );
 
@@ -219,5 +251,6 @@ export const updateProjectSettings = command(
     } catch (caughtError) {
       throwSettingWriteError(caughtError);
     }
+    applyProjectAgentSetting(settings.map(({ setting }) => setting));
   }
 );

@@ -791,6 +791,12 @@ Select **New conversation** to start a task conversation beside the main one. Ea
 
 New conversations use Codex unless you save a different default. The button next to **New conversation** selects the agent (Codex or Claude) and model of one conversation, or saves them as the default. A conversation keeps its agent and model. Claude has no OS sandbox like Codex, so its permission rules are the protection. Claude also deletes old transcripts (`cleanupPeriodDays`), after which such a conversation cannot resume. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
 
+### Project agents
+
+You can also enable one agent for each project, in **Settings** of the project. It gets an **Agent** tab with the same conversation view and instructions editor as the overseer. Its session tools show only its project. It runs on the web server: in the primary workspace of the project when the server has one, or else in its own directory. Its memory and instructions are in `~/.config/tim/agents/projects/<project UUID>`, never in the checkout.
+
+The settings have the default agent and model, and the events that the agent is to get. tim does not send events to agents yet. When you disable the agent, its processes stop, also during a turn. Its history, notes, and instructions stay, and other sessions that it started continue. See [project agents](docs/agent-conversations.md#project-agents).
+
 ## Session windows
 
 Select **Chat** on a plan, **Chat with plan** on a plan review guide, or **Chat with PR** on a PR or its review guide, to open a chat in a floating window. The window title includes the plan number or PR number, so minimized chats are easy to identify. Select **Open in window** in any session to display it above the current page. When the focus is in a floating window, press `Ctrl+W` (`Cmd+W` on macOS) to close it or `Ctrl+M` (`Cmd+M`) to minimize it. Closing the window does not end the session. In a normal browser tab, the browser keeps `Ctrl+W` and closes the tab, so `Ctrl+W` works only in the installed app.

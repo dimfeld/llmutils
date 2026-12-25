@@ -22,6 +22,8 @@ const SETTINGS_TAB: TabDescriptor = { label: 'Settings', slug: 'settings' };
  */
 const CORRECTIONS_TAB: TabDescriptor = { label: 'Corrections', slug: 'corrections' };
 const SCHEDULED_TAB: TabDescriptor = { label: 'Scheduled', slug: 'scheduled' };
+/** Only a project with an enabled agent. It is last, for the same reason. */
+const AGENT_TAB: TabDescriptor = { label: 'Agent', slug: 'agent' };
 /** Numeric projects only. It goes between Shepherd and Inbox. */
 const TRIAGE_TAB: TabDescriptor = { label: 'Triage', slug: 'triage' };
 
@@ -70,12 +72,14 @@ const DIRECTORY_PROJECT_TABS: readonly TabDescriptor[] = PROJECT_TABS.filter(
  */
 export function tabsForProject(
   projectId: string,
-  kind?: ProjectKind | null
+  kind?: ProjectKind | null,
+  agentEnabled?: boolean
 ): readonly TabDescriptor[] {
   if (projectId === 'all') {
     return ALL_PROJECTS_TABS;
   }
-  return kind === 'directory' ? DIRECTORY_PROJECT_TABS : PROJECT_TABS;
+  const tabs = kind === 'directory' ? DIRECTORY_PROJECT_TABS : PROJECT_TABS;
+  return agentEnabled ? [...tabs, AGENT_TAB] : tabs;
 }
 
 /**
@@ -90,7 +94,10 @@ export function tabForProjectKind(currentTab: string, kind?: ProjectKind | null)
 
 /** True for a tab that the all-projects context does not have. */
 export function isProjectOnlyTab(slug: string): boolean {
-  return projectTabSlugs.includes(slug) && !allProjectsTabSlugs.includes(slug);
+  return (
+    slug === AGENT_TAB.slug ||
+    (projectTabSlugs.includes(slug) && !allProjectsTabSlugs.includes(slug))
+  );
 }
 
 /**
@@ -100,9 +107,10 @@ export function isProjectOnlyTab(slug: string): boolean {
 export function resolveTabSlugForIndex(
   projectId: string,
   tabIndex: number,
-  kind?: ProjectKind | null
+  kind?: ProjectKind | null,
+  agentEnabled?: boolean
 ): string | undefined {
-  return tabsForProject(projectId, kind)[tabIndex - 1]?.slug;
+  return tabsForProject(projectId, kind, agentEnabled)[tabIndex - 1]?.slug;
 }
 
 /**
@@ -127,12 +135,13 @@ const MOBILE_PRIMARY_SLUGS: readonly string[] = ['sessions', 'active', 'inbox', 
 
 export function splitMobileTabs(
   projectId: string,
-  kind?: ProjectKind | null
+  kind?: ProjectKind | null,
+  agentEnabled?: boolean
 ): {
   primary: TabDescriptor[];
   more: TabDescriptor[];
 } {
-  const tabs = tabsForProject(projectId, kind);
+  const tabs = tabsForProject(projectId, kind, agentEnabled);
   return {
     primary: tabs.filter((tab) => MOBILE_PRIMARY_SLUGS.includes(tab.slug)),
     more: tabs.filter((tab) => !MOBILE_PRIMARY_SLUGS.includes(tab.slug)),

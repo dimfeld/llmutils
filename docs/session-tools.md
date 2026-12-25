@@ -61,8 +61,9 @@ The row of an agent chat names an agent identity (`agent_id`) and has no access 
 - The agent identity exists.
 - A conversation is bound to this chat ID, and it belongs to that agent.
 - The conversation is not archived.
+- For a project agent: the project exists, and its [agent is enabled](agent-conversations.md#disable).
 
-Thus the permission ends when the binding is cleared or moves to another chat, when the conversation is archived, or when the identity is deleted. Such a row never gives an ordinary or child permission. Tool arguments and `session_info` cannot select a role or a scope.
+Thus the permission ends when the binding is cleared or moves to another chat, when the conversation is archived, when the project agent is disabled, or when the identity is deleted. Such a row never gives an ordinary or child permission. Tool arguments and `session_info` cannot select a role or a scope.
 
 ### Project scope
 
@@ -82,7 +83,7 @@ For an ordinary chat, call `launchChat()` with `origin: { sessionAccess: 'childr
 For the chat of an agent, call `launchChat()` with `origin: { agentConversationId }`. Only server code can set it. `launchChat()` writes the row and binds the conversation in one transaction before the start, and a failed start restores the earlier binding. Rules:
 
 - The conversation exists and is not archived.
-- A project agent needs the `projectId` of its project, and cannot use a directory.
+- A project agent needs the `projectId` of its project, and cannot use a directory. It must be enabled.
 - The host policy of the project applies.
 - The chat cannot run on a managed machine, because the conversation cannot be bound before the machine exists.
 

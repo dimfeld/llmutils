@@ -1,5 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { getServerContext } from '#lib/server/init.js';
+import { loadChatExecutorOptionsForProject } from '#lib/server/plans_browser.js';
+import { agentModelChoices } from '#lib/utils/agent_model_choice.js';
 import { getProjectSettingsWithMetadata } from '$tim/db/project_settings.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 import type { PageServerLoad } from './$types';
@@ -31,6 +33,9 @@ export const load: PageServerLoad = async ({ params }) => {
   const hostPolicy = getProjectHostPolicy(db, numericProjectId);
 
   return {
+    agentModelOptions: agentModelChoices(
+      await loadChatExecutorOptionsForProject(db, numericProjectId)
+    ),
     settings,
     settingMetadata,
     hostPolicy,

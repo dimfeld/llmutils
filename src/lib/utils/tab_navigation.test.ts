@@ -212,3 +212,19 @@ describe('splitMobileTabs', () => {
     expect([...primary, ...more].map((tab) => tab.slug).sort()).toEqual([...slugs].sort());
   });
 });
+
+describe('project agent tab', () => {
+  test('is the last tab of a project with an enabled agent only', () => {
+    for (const kind of ['repository', 'directory'] as const) {
+      const without = tabsForProject('1', kind);
+      expect(tabsForProject('1', kind, true)).toEqual([
+        ...without,
+        { label: 'Agent', slug: 'agent' },
+      ]);
+      expect(splitMobileTabs('1', kind, true).more.map((tab) => tab.slug)).toContain('agent');
+    }
+    expect(tabsForProject('all', null, true)).toEqual(tabsForProject('all'));
+    expect(isProjectOnlyTab('agent')).toBe(true);
+    expect(resolvePreservedTabForProjectSwitch('agent')).toBe('sessions');
+  });
+});

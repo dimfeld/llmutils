@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
 import type { Database } from 'bun:sqlite';
 
+import { getProjectDisplayName } from '$common/project_display.js';
 import type { AgentConversationRole } from '$tim/agent_conversation_roles.js';
 import { agentInstructionsPath } from '$tim/agent_instructions.js';
 import {
@@ -18,13 +20,17 @@ import {
   getAgentConversation,
   getAgentDefaults,
   getAgentConversationByChatId,
+  getAgentIdentity,
   getLastRecordedSessionSeq,
   getOrCreateGlobalAgent,
   getOrCreateMainConversation,
+  getOrCreateProjectAgent,
   getReplacementAgentConversation,
   hasRecordedAgentOutput,
+  listAgentConversations,
   listAgentMessagesBySourceRef,
   listBoundAgentConversations,
+  listProjectAgentIdentities,
   recordAgentConversationNativeId,
   setAgentConversationChat,
   setAgentConversationTitle,
@@ -32,6 +38,7 @@ import {
   setAgentDefaults,
   setAgentMessageSourceRef,
   type AgentConversationRow,
+  type AgentIdentityRow,
   type AgentMessageRow,
   type AgentMessageSource,
   type AgentModelChoice,
@@ -47,13 +54,24 @@ import {
   listWaitingManagedLaunchesOfParent,
   moveManagedLaunchParent,
 } from '$tim/db/managed_machine.js';
+import { getProjectByUuid, getProjectNameUsername, type Project } from '$tim/db/project.js';
+import { getProjectSettingWithMetadata } from '$tim/db/project_settings.js';
+import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
 import {
   spawnDetachedTimProcess,
   type SpawnDetachedTimProcess,
 } from '$tim/launch/spawn_process.js';
+import type { TimConfig } from '$tim/configSchema.js';
+import { getProjectAgentSettings } from '$tim/project_agent/load.js';
+import {
+  PROJECT_AGENT_SETTING_KEY,
+  projectAgentSettingSchema,
+  type ProjectAgentSettings,
+} from '$tim/project_agent/settings.js';
 import { isProcessAlive } from '$tim/session_server/discovery.js';
 import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
+import { writeProjectSettingSet } from '$tim/sync/write_router.js';
 
 import type { AgentConversationState } from '../types/agent_conversation.js';
 
@@ -80,6 +98,9 @@ import {
  *
  * An agent has a main conversation and task conversations. Each one has its own thread, process,
  * queue, and idle time. They share the directory and the memory of the agent.
+ *
+ * The server has one overseer, and one agent for each project that enabled it. The project setting
+ * is the only source of the settings of a project agent.
  */
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -87,6 +108,10 @@ const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 /** How often to check again a process that is busy, or that did not connect yet. */
 const DEFAULT_RECHECK_MS = 5_000;
 const DEFAULT_POLL_MS = 100;
+/** A CLI or a remote host can change the settings of a project agent without this server. */
+const DEFAULT_RECONCILE_MS = 10_000;
+const DISABLED_TURN_TEXT = 'The agent was disabled during a turn. tim did not repeat it.';
+const DISABLED_ERROR = 'The agent of this project is disabled.';
 const ERROR_TEXT_LIMIT = 2_000;
 /** The title of a task conversation until its first message. */
 const NEW_TASK_TITLE = 'New task';
@@ -104,8 +129,12 @@ const ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   'prompt_answered',
 ]);
 
+/** The agent that a conversation belongs to. */
+export type AgentOwner = { role: 'overseer' } | { role: 'project'; projectUuid: string };
+
 export interface AgentConversationServiceDeps {
   db: Database;
+  config: TimConfig;
   manager: SessionManager;
   hub: Pick<RunnerHub, 'getServerHostId' | 'isOnline'> | null;
   /** `overseer.directory` of the global config. */
@@ -122,6 +151,8 @@ export interface AgentConversationServiceDeps {
   stopTimeoutMs?: number;
   recheckMs?: number;
   pollMs?: number;
+  /** How often to check the settings of the project agents. Default 10 s. */
+  reconcileMs?: number;
 }
 
 /** What is known about the process of the chat that a conversation is bound to. */
@@ -146,6 +177,13 @@ export class AgentConversationService {
   private readonly pendingSends = new Map<string, number>();
   /** The last status that the clients were told about, to report only changes. */
   private readonly reportedStatus = new Map<string, string>();
+  /** Chats that ended, or must end, because their agent was disabled. That is not a failure. */
+  private readonly disabledChats = new Set<string>();
+  /** Conversations with a queued stop of their disabled agent. */
+  private readonly disabling = new Set<string>();
+  /** The settings of each project agent at the last check, to report only changes. */
+  private readonly seenSettings = new Map<string, string>();
+  private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private discovered = false;
   private readonly discovery = Promise.withResolvers<void>();
   private unsubscribers: Array<() => void> = [];
@@ -171,6 +209,14 @@ export class AgentConversationService {
       manager.subscribe('session:disconnect', ({ session }) => handle(session.connectionId)),
     ];
     for (const session of manager.getStoredSessions()) handle(session.connectionId);
+    this.reconcileTimer = setInterval(() => {
+      try {
+        this.reconcile();
+      } catch (err) {
+        console.error('[agent_conversation] Failed to check the project agents', err);
+      }
+    }, this.deps.reconcileMs ?? DEFAULT_RECONCILE_MS);
+    this.reconcileTimer.unref?.();
   }
 
   /**
@@ -183,6 +229,8 @@ export class AgentConversationService {
     this.unsubscribers = [];
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    if (this.reconcileTimer) clearInterval(this.reconcileTimer);
+    this.reconcileTimer = null;
     this.discovery.resolve();
   }
 
@@ -193,22 +241,64 @@ export class AgentConversationService {
     for (const conversation of listBoundAgentConversations(this.deps.db)) {
       this.settleLater(conversation.id);
     }
+    this.reconcile();
   }
 
-  /** The main conversation of the overseer. It is created on the first call. No process starts. */
-  getOrCreateOverseer(): AgentConversationRow {
-    return this.getOrCreateMain();
+  /**
+   * Apply the current settings of the project agents: give them their defaults, and stop every
+   * process of a disabled agent. The processes end in the background.
+   */
+  reconcile(): void {
+    if (this.stopped) return;
+    const { db, manager } = this.deps;
+    for (const agent of listProjectAgentIdentities(db)) {
+      const project = getProjectByUuid(db, agent.project_uuid!);
+      const settings = project ? getProjectAgentSettings(db, project.id) : null;
+      if (settings) this.mirrorDefaults(agent.id, settings);
+      const conversations = listAgentConversations(db, agent.id);
+
+      const seen = JSON.stringify(settings);
+      if (this.seenSettings.get(agent.id) !== seen) {
+        this.seenSettings.set(agent.id, seen);
+        const main = conversations.find((each) => each.kind === 'main' && !each.archived_at);
+        if (main) manager.emitAgentConversationUpdated(main.id);
+      }
+      if (settings?.enabled) continue;
+      for (const conversation of conversations) {
+        if (conversation.chat_id) this.settleLater(conversation.id);
+      }
+    }
   }
 
-  /** Without a choice, a new main conversation gets the defaults of the agent. */
-  private getOrCreateMain(replacesId?: string, choice?: AgentModelChoice): AgentConversationRow {
+  /** The identity of an agent. A project agent gets the defaults of its project setting. */
+  getAgent(owner: AgentOwner): AgentIdentityRow {
     const { db } = this.deps;
-    const workingDirectory = this.overseerDirectory();
-    makeAgentDirectory(workingDirectory);
-    const agentId = getOrCreateGlobalAgent(db).id;
+    if (owner.role === 'overseer') return getOrCreateGlobalAgent(db);
+    const project = this.requireProject(owner.projectUuid);
+    const agent = getOrCreateProjectAgent(db, owner.projectUuid);
+    this.mirrorDefaults(agent.id, getProjectAgentSettings(db, project.id));
+    return agent;
+  }
+
+  /**
+   * The main conversation of an agent. It is created on the first call, without a choice with the
+   * defaults of the agent. No process starts.
+   */
+  getOrCreateMain(
+    owner: AgentOwner,
+    replacesId?: string,
+    choice?: AgentModelChoice
+  ): AgentConversationRow {
+    const { db } = this.deps;
+    const workingDirectory = this.newWorkingDirectory(owner);
+    const agentId = this.getAgent(owner).id;
     const { provider, model } = choice ?? getAgentDefaults(db, agentId);
+    const title =
+      owner.role === 'overseer'
+        ? 'Overseer'
+        : `${getProjectDisplayName(this.requireProject(owner.projectUuid), getProjectNameUsername())} agent`;
     return getOrCreateMainConversation(db, agentId, {
-      title: 'Overseer',
+      title,
       provider,
       model,
       workingDirectory,
@@ -216,49 +306,125 @@ export class AgentConversationService {
     });
   }
 
-  /** The directory of the overseer for new conversations, and the place of its memory. */
-  private overseerDirectory(): string {
-    return resolveAgentDirectory(this.overseerOwner());
-  }
-
-  private overseerOwner(): AgentDirectoryOwner {
-    return { role: 'overseer', configuredDirectory: this.deps.overseerDirectory };
-  }
-
-  /** The instructions that the user wrote for the overseer. */
-  loadOverseerInstructions(): Promise<string> {
-    return loadAgentInstructions(this.overseerOwner());
+  /** The instructions that the user wrote for an agent. */
+  loadInstructions(owner: AgentOwner): Promise<string> {
+    return loadAgentInstructions(this.directoryOwner(owner));
   }
 
   /** A process that runs keeps its earlier instructions. */
-  saveOverseerInstructions(content: string): Promise<void> {
-    return saveAgentInstructions(this.overseerOwner(), content);
+  saveInstructions(owner: AgentOwner, content: string): Promise<void> {
+    return saveAgentInstructions(this.directoryOwner(owner), content);
   }
 
   /**
-   * A new task conversation of the overseer. No process starts. `choice` replaces the defaults of
-   * the agent for this conversation only.
+   * A new task conversation of an agent. No process starts. `choice` replaces the defaults of the
+   * agent for this conversation only.
    */
-  createOverseerTask(choice?: AgentModelChoice): AgentConversationRow {
+  createTask(owner: AgentOwner, choice?: AgentModelChoice): AgentConversationRow {
     const selected = choice && validateAgentModelChoice(choice);
-    const main = this.getOrCreateOverseer();
+    this.assertEnabled(owner);
+    const main = this.getOrCreateMain(owner);
     const { provider, model } = selected ?? getAgentDefaults(this.deps.db, main.agent_id);
     const task = createTaskConversation(this.deps.db, main.agent_id, {
       title: NEW_TASK_TITLE,
       provider,
       model,
-      workingDirectory: this.overseerDirectory(),
+      workingDirectory: this.newWorkingDirectory(owner),
     });
     this.deps.manager.emitAgentConversationUpdated(task.id);
     return task;
   }
 
-  /** The provider and model of new conversations. Conversations that started keep their own. */
-  setOverseerDefaults(choice: AgentModelChoice): void {
+  /**
+   * The provider and model of new conversations. Conversations that started keep their own. For a
+   * project agent, they are in the project setting, and `baseRevision` is the revision of that
+   * setting that the user saw.
+   */
+  async setDefaults(
+    owner: AgentOwner,
+    choice: AgentModelChoice,
+    baseRevision?: number
+  ): Promise<void> {
     const selected = validateAgentModelChoice(choice);
-    const main = this.getOrCreateOverseer();
-    setAgentDefaults(this.deps.db, main.agent_id, selected);
-    this.deps.manager.emitAgentConversationUpdated(main.id);
+    this.assertEnabled(owner);
+    const { db, config, manager } = this.deps;
+    const main = this.getOrCreateMain(owner);
+    if (owner.role === 'overseer') {
+      setAgentDefaults(db, main.agent_id, selected);
+      manager.emitAgentConversationUpdated(main.id);
+      return;
+    }
+
+    const project = this.requireProject(owner.projectUuid);
+    // An enabled agent has a valid setting.
+    const stored = getProjectSettingWithMetadata(db, project.id, PROJECT_AGENT_SETTING_KEY)!;
+    await writeProjectSettingSet(
+      db,
+      config,
+      project.id,
+      PROJECT_AGENT_SETTING_KEY,
+      { ...projectAgentSettingSchema.parse(stored.value), ...selected },
+      baseRevision ?? stored.revision
+    );
+    this.reconcile();
+  }
+
+  private mirrorDefaults(agentId: string, settings: ProjectAgentSettings): void {
+    const current = getAgentDefaults(this.deps.db, agentId);
+    if (current.provider === settings.provider && current.model === settings.model) return;
+    setAgentDefaults(this.deps.db, agentId, {
+      provider: settings.provider,
+      model: settings.model,
+    });
+  }
+
+  private requireProject(projectUuid: string): Project {
+    const project = getProjectByUuid(this.deps.db, projectUuid);
+    if (!project) throw new Error(`Unknown project: ${projectUuid}`);
+    return project;
+  }
+
+  private ownerOf(conversation: AgentConversationRow): AgentOwner {
+    const identity = getAgentIdentity(this.deps.db, conversation.agent_id)!;
+    return identity.scope === 'global'
+      ? { role: 'overseer' }
+      : { role: 'project', projectUuid: identity.project_uuid! };
+  }
+
+  private isEnabled(owner: AgentOwner): boolean {
+    if (owner.role === 'overseer') return true;
+    const project = getProjectByUuid(this.deps.db, owner.projectUuid);
+    return !!project && getProjectAgentSettings(this.deps.db, project.id).enabled;
+  }
+
+  private assertEnabled(owner: AgentOwner): void {
+    if (!this.isEnabled(owner)) throw new Error(DISABLED_ERROR);
+  }
+
+  private directoryOwner(owner: AgentOwner): AgentDirectoryOwner {
+    return owner.role === 'overseer'
+      ? { role: 'overseer', configuredDirectory: this.deps.overseerDirectory }
+      : owner;
+  }
+
+  /** The place of the memory and the instructions of an agent. */
+  private agentDirectory(owner: AgentOwner): string {
+    return resolveAgentDirectory(this.directoryOwner(owner));
+  }
+
+  /**
+   * The directory of a new conversation: the primary workspace of the project when it is on this
+   * server, or else the directory of the agent.
+   */
+  private newWorkingDirectory(owner: AgentOwner): string {
+    if (owner.role === 'project') {
+      const project = this.requireProject(owner.projectUuid);
+      const workspace = getPrimaryWorkspacePath(this.deps.db, project.id);
+      if (workspace && isDirectory(workspace)) return workspace;
+    }
+    const directory = this.agentDirectory(owner);
+    makeAgentDirectory(directory);
+    return directory;
   }
 
   /**
@@ -267,7 +433,8 @@ export class AgentConversationService {
    * adds an `event` message and throws. Nothing is sent again automatically.
    */
   async sendMessage(conversationId: string, content: string): Promise<void> {
-    const conversation = this.requireOverseerConversation(conversationId);
+    const conversation = this.requireConversation(conversationId);
+    this.assertEnabled(this.ownerOf(conversation));
     assertNotArchived(conversation);
     const limit = SESSION_TOOL_LIMITS.messageCharacters;
     if (content.trim().length === 0 || content.length > limit) {
@@ -328,9 +495,11 @@ export class AgentConversationService {
     conversationId: string,
     choice?: AgentModelChoice
   ): Promise<AgentConversationRow> {
-    this.requireOverseerConversation(conversationId);
+    const owner = this.ownerOf(this.requireConversation(conversationId));
+    this.assertEnabled(owner);
     const selected = choice && validateAgentModelChoice(choice);
     return this.enqueue(conversationId, async () => {
+      this.assertEnabled(owner);
       let conversation = this.requireConversation(conversationId);
       if (conversation.archived_at) return this.currentConversation(conversation);
       if (this.getStatus(conversationId).state !== 'failed') {
@@ -357,13 +526,13 @@ export class AgentConversationService {
           archiveAgentConversation(this.deps.db, conversation.agent_id, conversation.id);
           const { provider, model } = selected ?? conversation;
           if (conversation.kind === 'main') {
-            return this.getOrCreateMain(conversation.id, { provider, model });
+            return this.getOrCreateMain(owner, conversation.id, { provider, model });
           }
           return createTaskConversation(this.deps.db, conversation.agent_id, {
             title: conversation.title,
             provider,
             model,
-            workingDirectory: this.overseerDirectory(),
+            workingDirectory: this.newWorkingDirectory(owner),
             replacesId: conversation.id,
           });
         })
@@ -376,7 +545,7 @@ export class AgentConversationService {
 
   /** The conversation that the user continues instead of an archived one. */
   private currentConversation(archived: AgentConversationRow): AgentConversationRow {
-    if (archived.kind === 'main') return this.getOrCreateOverseer();
+    if (archived.kind === 'main') return this.getOrCreateMain(this.ownerOf(archived));
     let conversation = archived;
     while (conversation.archived_at) {
       const next = getReplacementAgentConversation(this.deps.db, conversation.id);
@@ -437,19 +606,15 @@ export class AgentConversationService {
     return conversation;
   }
 
-  private requireOverseerConversation(conversationId: string): AgentConversationRow {
-    const conversation = this.requireConversation(conversationId);
-    if (conversation.agent_id !== getOrCreateGlobalAgent(this.deps.db).id) {
-      throw new Error('Only conversations of the overseer can receive messages');
-    }
-    return conversation;
-  }
-
   private async deliver(conversationId: string, content: string): Promise<void> {
     const readyTimeoutMs = this.deps.readyTimeoutMs ?? LAUNCHED_CHAT_START_LIMIT_MS;
     const deadline = Date.now() + readyTimeoutMs;
+    const owner = this.ownerOf(this.requireConversation(conversationId));
+    this.assertEnabled(owner);
     this.nameTask(this.requireConversation(conversationId), content);
     for (;;) {
+      // The user can disable the agent while the message waits.
+      this.assertEnabled(owner);
       let conversation = this.requireConversation(conversationId);
       assertNotArchived(conversation);
       const process = this.processState(conversation);
@@ -522,9 +687,12 @@ export class AgentConversationService {
       childSource = this.requireConversation(childSource.replaces_id);
     }
     const childSourceChatId = childSource.chat_id;
-    makeAgentDirectory(conversation.working_directory);
+    const owner = this.ownerOf(conversation);
+    const agentDirectory = this.agentDirectory(owner);
     // The memory belongs to the agent, so also a conversation in an earlier directory gets it.
-    const memoryDirectory = ensureAgentMemory(this.overseerDirectory());
+    const memoryDirectory = ensureAgentMemory(agentDirectory);
+    const projectId =
+      owner.role === 'project' ? this.requireProject(owner.projectUuid).id : undefined;
 
     const message = db
       .transaction((): AgentMessageRow => {
@@ -535,6 +703,7 @@ export class AgentConversationService {
           hostId: hub?.getServerHostId() ?? null,
           title: conversation.title,
           agentId: conversation.agent_id,
+          projectId,
         });
         // The new process controls the sessions that the agent started before.
         if (childSourceChatId) this.moveChildren(childSourceChatId, chatId);
@@ -543,9 +712,15 @@ export class AgentConversationService {
       })
       .immediate();
 
-    const role: AgentConversationRole = 'overseer';
+    const role: AgentConversationRole = owner.role;
     let error: string | null = null;
     try {
+      // Only a directory of an agent is created. A missing checkout stays missing.
+      const directory = conversation.working_directory;
+      if (owner.role === 'overseer' || directory === agentDirectory) makeAgentDirectory(directory);
+      else if (!isDirectory(directory)) {
+        throw new Error(`The directory ${directory} does not exist. Start a new conversation.`);
+      }
       const result = await (this.deps.spawn ?? spawnDetachedTimProcess)({
         targetLabel: `agent conversation ${conversation.id}`,
         planId: null,
@@ -566,7 +741,7 @@ export class AgentConversationService {
           '--agent-memory-directory',
           memoryDirectory,
           '--agent-instructions-file',
-          agentInstructionsPath(this.overseerDirectory()),
+          agentInstructionsPath(agentDirectory),
           ...(conversation.native_id ? ['--resume-thread', conversation.native_id] : []),
           ...(conversation.model ? ['--model', conversation.model] : []),
           // A message that starts with "-" is not an option.
@@ -700,8 +875,11 @@ export class AgentConversationService {
 
     this.record(conversation, session);
     if (session.status !== 'active') this.settleLater(conversation.id);
-    // The timer checks the last activity when it fires, so new activity needs no new timer.
-    else if (!this.timers.has(conversation.id)) this.schedule(conversation.id);
+    // The timer checks the last activity when it fires, so new activity needs no new timer. A
+    // process of a disabled agent must stop as soon as it connects.
+    else if (!this.timers.has(conversation.id) || this.isDisabled(conversation)) {
+      this.schedule(conversation.id);
+    }
     this.notifyStatusChange(conversation.id);
   }
 
@@ -714,6 +892,8 @@ export class AgentConversationService {
     const { db } = this.deps;
     const chatId = conversation.chat_id!;
     const lastSeq = getLastRecordedSessionSeq(db, conversation.id, chatId);
+    // The end of a process that is stopped because of a disable is not a failure.
+    const disabled = this.disabledChats.has(chatId) || this.isDisabled(conversation);
     for (const message of session.messages) {
       if (message.seq <= lastSeq || message.body.type !== 'structured') continue;
       if (!isMainAgent(message)) continue;
@@ -739,7 +919,7 @@ export class AgentConversationService {
           this.append(conversation, 'user', structured.content, ref);
         }
       } else if (structured.type === 'agent_session_end') {
-        if (message.triggersNotification && !structured.success) {
+        if (message.triggersNotification && !structured.success && !disabled) {
           this.appendFailure(conversation, describeFailedTurn(session.messages, message.seq), ref);
         }
       }
@@ -750,11 +930,10 @@ export class AgentConversationService {
     const history = readTurnHistory(session.messages);
     // Before the first output, the marker of the delivery stays.
     if (history.current || history.completed.length > 0) {
-      this.setTurnInProgress(
-        conversation,
+      const inProgress =
         history.current !== null ||
-          listAgentMessagesBySourceRef(db, conversation.id, chatId).length > 0
-      );
+        listAgentMessagesBySourceRef(db, conversation.id, chatId).length > 0;
+      if (!inProgress || !disabled) this.setTurnInProgress(conversation, inProgress);
     }
   }
 
@@ -810,6 +989,10 @@ export class AgentConversationService {
     }
 
     this.clearTimer(conversationId);
+    if (this.disabledChats.has(chatId) || this.isDisabled(conversation)) {
+      this.noteDisabledTurn(conversation, chatId);
+      return;
+    }
     // A long transcript is trimmed and can lose its start message, so that alone proves nothing.
     const neverStarted =
       session !== null &&
@@ -853,6 +1036,12 @@ export class AgentConversationService {
     const conversation = this.requireConversation(conversationId);
     const process = this.processState(conversation);
     const recheckMs = this.deps.recheckMs ?? DEFAULT_RECHECK_MS;
+    // A disabled agent stops also when it is busy.
+    if (process.state === 'session' && this.isDisabled(conversation)) {
+      this.clearTimer(conversationId);
+      this.stopDisabledLater(conversation);
+      return;
+    }
     if (process.state === 'alive') {
       this.setTimer(conversationId, recheckMs, () => this.settleLater(conversationId));
     } else if (process.state === 'session') {
@@ -867,6 +1056,43 @@ export class AgentConversationService {
         });
       });
     }
+  }
+
+  private isDisabled(conversation: AgentConversationRow): boolean {
+    return !this.isEnabled(this.ownerOf(conversation));
+  }
+
+  private stopDisabledLater(conversation: AgentConversationRow): void {
+    const { id, chat_id: chatId } = conversation;
+    if (this.stuckChats.has(chatId!) || this.disabling.has(id)) return;
+    this.disabling.add(id);
+    void this.enqueue(id, () => this.stopDisabled(id))
+      .catch((err) => {
+        if (!this.stopped) console.error('[agent_conversation] Failed to stop a process', err);
+      })
+      .finally(() => this.disabling.delete(id));
+  }
+
+  /** End the process of a disabled agent, also during a turn. */
+  private async stopDisabled(conversationId: string): Promise<void> {
+    const conversation = this.requireConversation(conversationId);
+    const process = this.processState(conversation);
+    // The agent can be enabled again meanwhile.
+    if (process.state !== 'session' || !this.isDisabled(conversation)) {
+      this.settle(conversationId);
+      return;
+    }
+    const chatId = conversation.chat_id!;
+    this.record(conversation, process.session);
+    this.noteDisabledTurn(this.requireConversation(conversationId), chatId);
+    await this.endProcess(chatId, process.session.connectionId);
+  }
+
+  private noteDisabledTurn(conversation: AgentConversationRow, chatId: string): void {
+    this.disabledChats.add(chatId);
+    if (!conversation.turn_in_progress) return;
+    this.append(conversation, 'event', DISABLED_TURN_TEXT, `${chatId}:disabled`);
+    this.setTurnInProgress(conversation, false);
   }
 
   private isBusy(conversation: AgentConversationRow, session: Readonly<SessionData>): boolean {
@@ -942,6 +1168,10 @@ export class AgentConversationService {
     }
     return true;
   }
+}
+
+function isDirectory(directory: string): boolean {
+  return fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() ?? false;
 }
 
 function assertNotArchived(conversation: AgentConversationRow): void {

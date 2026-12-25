@@ -418,6 +418,7 @@ function ensureAgentConversationService(db: Database, config: TimConfig): boolea
   if (getAgentConversationService()) return false;
   const service = new AgentConversationService({
     db,
+    config,
     hub: getRunnerHub(),
     manager: getSessionManager(),
     overseerDirectory: config.overseer?.directory,

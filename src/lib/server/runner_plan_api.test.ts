@@ -349,6 +349,17 @@ describe('plan actions of the runner HTTP API', () => {
       expect(next.plans).toEqual(previous.plans);
     });
 
+    test('gives the project agent setting to a runner', async () => {
+      const previous = await getChanged();
+      const value = { enabled: true, provider: 'claude', events: { sessions: false } };
+      await writeProjectSettingSet(db, CONFIG, project.id, 'projectAgent', value, 'latest');
+
+      const next = await getChanged(previous.version);
+
+      expect(next.settings).toMatchObject([{ setting: 'projectAgent', value }]);
+      expect(next.plans).toEqual(previous.plans);
+    });
+
     test('a deleted plan is not in the list', async () => {
       const { version } = await getChanged();
       await writePlanDelete(db, CONFIG, project.uuid, { planUuid: PLAN_B });
