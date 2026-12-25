@@ -492,6 +492,7 @@ async function startWithRecord<T>(
         chatId,
         hostId,
         parentChatId: origin?.parentChatId,
+        prompt: request.initialPrompt,
         sessionAccess: origin?.sessionAccess,
         agentId: conversation?.agent_id,
         projectId: request.projectId,

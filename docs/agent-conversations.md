@@ -286,6 +286,26 @@ The same panel has the editor of the [instructions](#instructions) (`AgentInstru
 
 The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`, with a `projectId` for a project agent. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to one agent: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
 
+## Related work
+
+Beside the conversation, the web page lists the work that the conversation started: its child chats
+and its plan and PR actions. `listRelatedWork()` (`src/lib/server/related_work.ts`) reads it, and
+`getAgentRelatedWork` checks the agent and the conversation first. The list sends no notices.
+
+Sources and links:
+
+- Actions: the `agent_launch` rows of the conversation, with the state of `refreshAgentLaunch()`.
+- Chats: the `launched_chat` rows with its `parent_conversation_id`. The parent chat ID moves to the
+  new process of a conversation, and to the replacement of a failed one. The conversation ID does not
+  change, so each conversation keeps the list of the work that it started.
+- Chats that wait for a managed machine: the `managed_launch` rows of the present chat. The launch
+  ID is also the chat ID, so the entry is the same after the start.
+
+A chat or action on a host whose runner is offline shows `Host offline`, never as finished. A chat
+with no session that did not end yet shows `Unconfirmed`. The list shows the newest 50 entries, the
+start of each prompt, and the end of each result. It refreshes on session and managed launch events.
+Ended chats go away when their records are deleted (30 days).
+
 ## Limits
 
 - A delegated request has no time limit. It stays open while the project agent waits for a prompt, an approval, or a session.

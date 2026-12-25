@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { AgentConversationService } from '#lib/server/agent_conversations.js';
-import { setAgentConversationService } from '#lib/server/session_context.js';
+import { setAgentConversationService, setSessionManager } from '#lib/server/session_context.js';
 import { SessionManager } from '#lib/server/session_manager.js';
 import { invokeCommand, invokeQuery } from '#lib/test-utils/invoke_command.js';
 import { TestSession } from '#lib/test-utils/test_session.js';
@@ -13,6 +13,7 @@ import {
   getOrCreateMainConversation,
   getOrCreateProjectAgent,
 } from '$tim/db/agent_conversation.js';
+import { insertLaunchedChat } from '$tim/db/launched_chat.js';
 import { openDatabase } from '$tim/db/database.js';
 import { getOrCreateProject, type Project } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
@@ -28,6 +29,7 @@ import {
   decideAgentApproval,
   getAgentConversationView,
   getAgentInstructions,
+  getAgentRelatedWork,
   saveAgentInstructions,
   sendAgentConversationMessage,
   setAgentConversationDefaults,
@@ -79,10 +81,12 @@ describe('agent conversation remote functions', () => {
     service.start();
     service.localDiscoveryComplete();
     setAgentConversationService(service);
+    setSessionManager(manager);
   });
 
   afterEach(() => {
     setAgentConversationService(null);
+    setSessionManager(null);
     service.stop();
     manager.stop();
     currentDb.close(false);
@@ -248,10 +252,29 @@ describe('agent conversation remote functions', () => {
     for (const id of ['unknown', other.id]) {
       await expect(view(id)).rejects.toMatchObject({ status: 404 });
       await expect(send(id, 'hello')).rejects.toMatchObject({ status: 404 });
+      await expect(invokeQuery(getAgentRelatedWork, { conversationId: id })).rejects.toMatchObject({
+        status: 404,
+      });
       await expect(
         invokeCommand(startNewAgentConversation, { conversationId: id })
       ).rejects.toMatchObject({ status: 404 });
     }
+  });
+
+  test('lists only the related work of the requested conversation', async () => {
+    const { id } = await view();
+    await send(id, 'start a chat');
+    const chatId = agent.connectionId.replace('connection-', '');
+    insertLaunchedChat(currentDb, { chatId: 'child', hostId: null, parentChatId: chatId });
+    const task = await invokeCommand(createAgentTaskConversation, {});
+    const work = (conversationId: string) => invokeQuery(getAgentRelatedWork, { conversationId });
+
+    await expect(work(id)).resolves.toMatchObject({
+      conversationId: id,
+      entries: [{ id: 'child', kind: 'chat' }],
+      total: 1,
+    });
+    await expect(work(task.conversationId)).resolves.toMatchObject({ entries: [], total: 0 });
   });
 
   test('loads and saves the instructions of the overseer', async () => {

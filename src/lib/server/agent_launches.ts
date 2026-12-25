@@ -185,6 +185,13 @@ function findSession(deps: AgentLaunchDeps, row: AgentLaunchRow): Readonly<Sessi
   return matches.find((session) => session.status !== 'offline') ?? matches[0] ?? null;
 }
 
+/** The launch is on a remote host whose runner is not connected. */
+export function isHostOffline(deps: AgentLaunchDeps, row: AgentLaunchRow): boolean {
+  const { hub } = deps;
+  if (!hub || row.host_id === null || row.host_id === hub.getServerHostId()) return false;
+  return !hub.isOnline(row.host_id);
+}
+
 /** The result of the last turn, or else the end of the transcript. */
 function readOutput(session: Readonly<SessionData>): string | null {
   const text =
@@ -252,7 +259,8 @@ export function refreshAgentLaunch(deps: AgentLaunchDeps, row: AgentLaunchRow): 
       changes.state = 'running';
     } else if (session || jobs.length > 0) {
       changes.state = endState(jobs, session);
-    } else if (ACTIVE_STATES.has(row.state)) {
+    } else if (ACTIVE_STATES.has(row.state) && !isHostOffline(deps, row)) {
+      // An offline host can still run the work, so its state stays until it connects again.
       if (row.session_id) {
         // The session ran, and the server does not have it any more.
         changes.state = 'finished';
@@ -284,7 +292,7 @@ export function trackAgentLaunchSession(
   if (row) refreshAgentLaunch(deps, row);
 }
 
-function hostName(db: Database, row: AgentLaunchRow): string {
+export function launchHostName(db: Database, row: AgentLaunchRow): string {
   if (row.host_id) return getHost(db, row.host_id)?.name ?? row.host_id;
   if (getManagedLaunch(db, row.request_id)) return 'a managed machine';
   return row.state === 'unconfirmed' ? 'not known yet' : 'the server';
@@ -294,7 +302,7 @@ function describeLaunch(db: Database, row: AgentLaunchRow): string[] {
   return [
     `Launch ID: ${row.request_id}`,
     `State: ${row.state}`,
-    `Host: ${hostName(db, row)}`,
+    `Host: ${launchHostName(db, row)}`,
     `Session ID: ${row.session_id ?? 'not known yet'}`,
     ...(row.job_uuid ? [`Job ID: ${row.job_uuid}`] : []),
     ...(row.error ? [`Error: ${row.error}`] : []),

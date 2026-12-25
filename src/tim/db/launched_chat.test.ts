@@ -78,6 +78,8 @@ describe('launched_chat', () => {
       notified_seq: 0,
       notified_prompts: [],
       end_notified: 0,
+      parent_conversation_id: null,
+      prompt: null,
     });
 
     db.prepare('DELETE FROM project WHERE id = ?').run(project.id);
@@ -195,6 +197,9 @@ describe('launched_chat', () => {
       db.run('DROP TABLE agent_launch');
       db.run('DROP TABLE agent_approval');
       db.run('ALTER TABLE launched_chat DROP COLUMN agent_id');
+      db.run('DROP INDEX launched_chat_parent_conversation');
+      db.run('ALTER TABLE launched_chat DROP COLUMN parent_conversation_id');
+      db.run('ALTER TABLE launched_chat DROP COLUMN prompt');
       db.run('UPDATE schema_version SET version = 117');
       db.close(false);
 
