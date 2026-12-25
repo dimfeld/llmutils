@@ -28,11 +28,17 @@ export function projectLabel(project: Project): string {
 }
 
 /** Finds a project by its ID, then its name, then its repository ID. */
-export function resolveProjectReference(db: Database, reference: string): Project {
-  const project =
+export function findProjectReference(db: Database, reference: string): Project | null {
+  return (
     (/^\d+$/.test(reference) ? getProjectById(db, Number(reference)) : null) ??
     getProjectByName(db, reference) ??
-    getProject(db, reference);
+    getProject(db, reference)
+  );
+}
+
+/** As `findProjectReference()`. The error for an unknown project lists the possible projects. */
+export function resolveProjectReference(db: Database, reference: string): Project {
+  const project = findProjectReference(db, reference);
   if (project) return project;
 
   const names = listAvailableProjects(db).map(projectLabel);
@@ -47,7 +53,9 @@ export function resolveProjectReference(db: Database, reference: string): Projec
 export function formatSessionTargets(
   db: Database,
   isOnline: (hostId: string) => boolean,
-  managed: ManagedLaunchAvailability | null = null
+  managed: ManagedLaunchAvailability | null = null,
+  /** Show only this project, for a caller that cannot use other projects or directories. */
+  onlyProjectId?: number
 ): string {
   const hosts = listLaunchHosts(db, isOnline).hosts;
   const hostNames = new Map(hosts.map((host) => [host.hostId, host.name]));
@@ -66,7 +74,11 @@ export function formatSessionTargets(
     return `- ${host.name} (${id}${host.kind}): ${state}`;
   });
 
-  const projectLines = listAvailableProjects(db).map((project) => {
+  const projects =
+    onlyProjectId === undefined
+      ? listAvailableProjects(db)
+      : [getProjectById(db, onlyProjectId)].filter((project) => project !== null);
+  const projectLines = projects.map((project) => {
     const options = listLaunchHosts(db, isOnline, project.id, managed);
     // Without a host, a session goes to the provider of the policy.
     const policyProviders = options.providers
@@ -103,7 +115,8 @@ export function formatSessionTargets(
     '',
     'Projects:',
     ...(projectLines.length > 0 ? projectLines : ['none']),
-    '',
-    'A session without a project can start in each directory on an online host.',
+    ...(onlyProjectId === undefined
+      ? ['', 'A session without a project can start in each directory on an online host.']
+      : []),
   ].join('\n');
 }

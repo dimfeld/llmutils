@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -7,6 +8,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { RunnerTestServer, waitUntil } from '#lib/test-utils/runner_connection.js';
 import { TestSession, type TestSessionOptions } from '#lib/test-utils/test_session.js';
 import { openDatabase } from '$tim/db/database.js';
+import {
+  archiveAgentConversation,
+  getOrCreateGlobalAgent,
+  getOrCreateMainConversation,
+  getOrCreateProjectAgent,
+  setAgentConversationChat,
+  type AgentConversationRow,
+  type AgentIdentityRow,
+} from '$tim/db/agent_conversation.js';
 import {
   getLaunchedChat,
   insertLaunchedChat,
@@ -31,6 +41,7 @@ import { HeadlessAdapter } from '../../logging/headless_adapter.js';
 import { createRecordingAdapter } from '../../logging/test_helpers.js';
 
 import { SessionToolService, type SessionToolServiceDeps } from './session_tools.js';
+import { projectLabel } from './session_tool_targets.js';
 
 const quietLogger = { log() {}, warn() {}, error() {} };
 
@@ -539,6 +550,271 @@ describe('SessionToolService', () => {
       expect(result.text).toContain('The start is not confirmed');
       expect(result.text).toContain('Do not start it again');
       expect(result.text).toContain(`Session ID: ${row.chat_id}`);
+    });
+  });
+
+  describe('chats of agents', () => {
+    let other: Project;
+
+    beforeEach(() => {
+      setup();
+      other = getOrCreateProject(db, 'github.com__secret__other', { origin: 'created' });
+    });
+
+    interface AgentChat {
+      session: TestSession;
+      agent: AgentIdentityRow;
+      conversation: AgentConversationRow;
+    }
+
+    /** The chat of an agent, with the records that the server creates for it. */
+    function agentChat(chatId: string, agent: AgentIdentityRow): AgentChat {
+      const conversation = getOrCreateMainConversation(db, agent.id, {
+        title: chatId,
+        provider: 'codex',
+        model: null,
+        workingDirectory: tempDir,
+      });
+      insertLaunchedChat(db, { chatId, hostId: 'server-node', agentId: agent.id, title: chatId });
+      setAgentConversationChat(db, agent.id, conversation.id, chatId);
+      return { session: runningChat(chatId, { title: chatId }), agent, conversation };
+    }
+
+    const projectAgent = (chatId = 'agent') =>
+      agentChat(chatId, getOrCreateProjectAgent(db, project.uuid));
+
+    /** A chat of a project, as `launchChat()` records it, with a prompt and a result. */
+    function projectChat(chatId: string, projectId: number | undefined): TestSession {
+      insertLaunchedChat(db, { chatId, hostId: 'server-node', projectId, title: chatId });
+      const session = runningChat(chatId, { title: chatId });
+      session.endTurn(`result of ${chatId}`);
+      return session;
+    }
+
+    const notFound = (id: string) => ({
+      ok: false,
+      text: `Session ${id} not found. Use ListTimSessions to see the sessions.`,
+    });
+
+    test('AS-1: a project agent cannot see or control the chats of another project', async () => {
+      const { session: caller } = projectAgent();
+      const own = projectChat('own', project.id);
+      const foreign = projectChat('foreign', other.id);
+      foreign.prompt('foreign-request', 'foreign question');
+
+      const outputs: string[] = [];
+      const run = async (tool: string, input: Record<string, unknown> = {}) => {
+        const result = await caller.request(tool as 'ListTimSessions', input);
+        outputs.push(result.text);
+        return result;
+      };
+
+      const targets = await run('ListTimSessionTargets');
+      expect(targets.text).toContain('github.com__acme__app');
+      expect(targets.text).not.toContain('each directory');
+      const list = await run('ListTimSessions', { scope: 'all' });
+      expect(list.text).toContain('Session ID: own');
+      expect((await run('ReadTimSession', { sessionId: 'agent' })).ok).toBe(true);
+      expect((await run('ReadTimSession', { sessionId: 'own' })).text).toContain('result of own');
+
+      for (const sessionId of ['foreign', 'foreign-connection']) {
+        for (const view of ['result', 'recent']) {
+          expect(await run('ReadTimSession', { sessionId, view })).toEqual(notFound(sessionId));
+        }
+        expect(await run('SendTimSessionMessage', { sessionId, message: 'x' })).toEqual(
+          notFound(sessionId)
+        );
+        expect(await run('StopTimSession', { sessionId, force: true })).toEqual(
+          notFound(sessionId)
+        );
+      }
+      expect(foreign.inputs).toEqual([]);
+      expect(foreign.receivedTypes()).not.toContain('end_session');
+      expect(foreign.receivedTypes()).not.toContain('force_end_session');
+      expect(own.inputs).toEqual([]);
+      const all = outputs.join('\n');
+      for (const secret of [
+        'result of foreign',
+        'foreign question',
+        'secret',
+        'Session ID: foreign',
+      ]) {
+        expect(all).not.toContain(secret);
+      }
+    });
+
+    test('AS-2: a project agent cannot start a chat in a directory', async () => {
+      const { session: caller } = projectAgent();
+
+      expect(await caller.request('StartTimSession', { prompt: 'x', directory: tempDir })).toEqual({
+        ok: false,
+        text: expect.stringContaining('not in a directory'),
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(listChildLaunchedChats(db, 'agent')).toEqual([]);
+    });
+
+    test('a project agent starts chats only in its own project', async () => {
+      const { session: caller } = projectAgent();
+
+      for (const reference of [other.repository_id, String(other.id), 'missing']) {
+        const refused = await caller.request('StartTimSession', {
+          prompt: 'x',
+          project: reference,
+        });
+        expect(refused).toEqual({
+          ok: false,
+          text: `This session can only start sessions in its own project: ${projectLabel(project)}.`,
+        });
+      }
+      expect(spawn).not.toHaveBeenCalled();
+
+      for (const input of [{ prompt: 'x' }, { prompt: 'x', project: String(project.id) }]) {
+        expect(await caller.request('StartTimSession', input)).toMatchObject({ ok: true });
+      }
+      expect(listChildLaunchedChats(db, 'agent')).toMatchObject([
+        { project_id: project.id, session_access: null, agent_id: null },
+        { project_id: project.id },
+      ]);
+    });
+
+    test('a project agent controls each chat of its project', async () => {
+      const { session: caller } = projectAgent();
+      const own = projectChat('own', project.id);
+      const target = { sessionId: 'own' };
+
+      expect(
+        await caller.request('SendTimSessionMessage', { ...target, message: 'hello' })
+      ).toMatchObject({ ok: true });
+      expect(own.inputs).toHaveLength(1);
+      expect(await caller.request('StopTimSession', target)).toMatchObject({ ok: true });
+      expect(own.receivedTypes()).toContain('end_session');
+      for (const [tool, input] of [
+        ['SendTimSessionMessage', { sessionId: 'agent', message: 'x' }],
+        ['StopTimSession', { sessionId: 'agent' }],
+      ] as const) {
+        expect(await caller.request(tool, input)).toEqual({
+          ok: false,
+          text: expect.stringContaining('is this session'),
+        });
+      }
+    });
+
+    test('a project that a session only reports gives no access', async () => {
+      const { session: caller } = projectAgent();
+      projectChat('unowned', undefined);
+      // A session without a record. Its reported data names the project of the agent.
+      const claim = new TestSession(server.manager, 'claim-connection', {
+        chatId: 'claim',
+        repositoryId: project.repository_id,
+      });
+      claim.startAgent();
+      claim.endTurn('claimed result');
+      expect(server.manager.getStoredSession('claim-connection')?.projectId).toBe(project.id);
+      // The record of this chat is for a different host.
+      server.addHost('laptop', 'Laptop');
+      insertLaunchedChat(db, { chatId: 'moved', hostId: 'laptop', projectId: project.id });
+      runningChat('moved');
+
+      const list = await caller.request('ListTimSessions', { scope: 'all' });
+      expect(list.text).toBe('There are no other sessions.');
+      for (const sessionId of ['unowned', 'claim', 'claim-connection', 'moved-connection']) {
+        expect(await caller.request('ReadTimSession', { sessionId })).toEqual(notFound(sessionId));
+        expect(await caller.request('StopTimSession', { sessionId })).toEqual(notFound(sessionId));
+      }
+    });
+
+    test('a queued chat of another project is not visible', async () => {
+      // A queued launch needs a UUID as the chat ID of its parent.
+      const parent = randomUUID();
+      const { session: caller } = projectAgent(parent);
+      const enqueue = (requestId: string, projectId: number): void => {
+        enqueueManagedLaunch(db, {
+          requestId,
+          projectId,
+          provider: 'sprites',
+          target: { kind: 'project_chat' },
+          request: { parentChatId: parent, title: requestId },
+        });
+      };
+      enqueue('own-queued', project.id);
+      enqueue('foreign-queued', other.id);
+
+      const list = await caller.request('ListTimSessions');
+      expect(list.text).toContain('Session ID: own-queued');
+      expect(list.text).not.toContain('foreign-queued');
+      for (const tool of ['ReadTimSession', 'StopTimSession'] as const) {
+        expect((await caller.request(tool, { sessionId: 'own-queued' })).text).toContain(
+          'is queued'
+        );
+        expect(await caller.request(tool, { sessionId: 'foreign-queued' })).toEqual(
+          notFound('foreign-queued')
+        );
+      }
+    });
+
+    test('the overseer controls the chats of all projects and starts directory chats', async () => {
+      const { session: caller } = agentChat('overseer', getOrCreateGlobalAgent(db));
+      const chats = [projectChat('own', project.id), projectChat('foreign', other.id)];
+
+      for (const sessionId of ['own', 'foreign']) {
+        expect(
+          await caller.request('SendTimSessionMessage', { sessionId, message: 'hello' })
+        ).toMatchObject({ ok: true });
+        expect(await caller.request('StopTimSession', { sessionId })).toMatchObject({ ok: true });
+      }
+      expect(chats.map((chat) => chat.inputs.length)).toEqual([1, 1]);
+      expect(
+        await caller.request('StartTimSession', { prompt: 'x', directory: tempDir })
+      ).toMatchObject({ ok: true });
+    });
+
+    test.each(['cleared', 'archived', 'rebound', 'deleted'] as const)(
+      'the next request fails after the binding is %s',
+      async (change) => {
+        const { session: caller, agent, conversation } = projectAgent();
+        expect(caller.receivedTypes()).toContain('session_tools_granted');
+        expect((await caller.request('ListTimSessions')).ok).toBe(true);
+
+        if (change === 'archived') archiveAgentConversation(db, agent.id, conversation.id);
+        else if (change === 'deleted') db.prepare('DELETE FROM agent_identity').run();
+        else {
+          const chatId = change === 'cleared' ? null : 'next';
+          setAgentConversationChat(db, agent.id, conversation.id, chatId);
+        }
+
+        expect(await caller.request('ListTimSessions')).toEqual({
+          ok: false,
+          text: expect.stringContaining('not have permission'),
+        });
+      }
+    );
+
+    test('a role or scope that the session sends has no effect', async () => {
+      const { session: caller } = projectAgent();
+      const foreign = projectChat('foreign', other.id);
+      const claims = { role: 'overseer', scope: 'all', agentId: 'x', sessionAccess: 'all' };
+
+      for (const [name, value] of Object.entries(claims)) {
+        const refused = await caller.request('ReadTimSession', {
+          sessionId: 'foreign',
+          [name]: value,
+        });
+        expect(refused.ok).toBe(false);
+        expect(refused.text).not.toContain('result of foreign');
+      }
+      server.manager.handleWebSocketMessage(caller.connectionId, {
+        type: 'session_info',
+        sessionId: 'agent-session',
+        command: 'chat',
+        interactive: false,
+        projectChatId: 'agent',
+        ...claims,
+      } as never);
+      expect(await caller.request('ReadTimSession', { sessionId: 'foreign' })).toEqual(
+        notFound('foreign')
+      );
+      expect(foreign.inputs).toEqual([]);
     });
   });
 

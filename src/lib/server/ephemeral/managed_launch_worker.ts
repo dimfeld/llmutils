@@ -321,16 +321,14 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
     };
 
     // Only now, with the host: a row without the host looks like a chat of the server.
-    if (sessionTools) {
-      insertLaunchedChat(db, {
-        chatId: launch.request_id,
-        hostId,
-        parentChatId: request.parentChatId,
-        sessionAccess: request.sessionAccess,
-        projectId: project!.id,
-        title: request.title,
-      });
-    }
+    insertLaunchedChat(db, {
+      chatId: launch.request_id,
+      hostId,
+      parentChatId: request.parentChatId,
+      sessionAccess: request.sessionAccess,
+      projectId: project!.id,
+      title: request.title,
+    });
     return this.send(launch.request_id, hostId, spec);
   }
 

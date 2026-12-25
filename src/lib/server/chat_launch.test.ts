@@ -4,10 +4,21 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import {
+  archiveAgentConversation,
+  getAgentConversation,
+  getOrCreateGlobalAgent,
+  getOrCreateMainConversation,
+  getOrCreateProjectAgent,
+  setAgentConversationChat,
+  type AgentConversationRow,
+  type AgentIdentityRow,
+} from '$tim/db/agent_conversation.js';
+import { resolveAgentScope } from '$tim/db/agent_scope.js';
 import { openDatabase } from '$tim/db/database.js';
 import { createRunnerHost, deleteHost, revokeHost } from '$tim/db/host.js';
 import { getLaunchedChat, listChildLaunchedChats } from '$tim/db/launched_chat.js';
-import { getOrCreateProject } from '$tim/db/project.js';
+import { getOrCreateProject, type Project } from '$tim/db/project.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
 import { listRecentDirectories } from '$tim/db/recent_directory.js';
@@ -25,6 +36,8 @@ import {
   launchChat,
   listHostDirectories,
   type ChatLaunchDeps,
+  type LaunchChatRequest,
+  type LaunchChatResult,
 } from './chat_launch.js';
 import { CHAT_WAIT_INSTRUCTION } from './plan_actions.js';
 import { LAUNCH_TIMEOUT_ERROR, RemoteLaunchClient } from './remote_launch.js';
@@ -720,6 +733,179 @@ describe('chat launch service', () => {
       expect(children).toHaveLength(1);
       expect(children[0]).toMatchObject({ host_id: 'laptop', session_access: 'children' });
       expect((error as ChatLaunchError).unconfirmedChatId).toBe(children[0].chat_id);
+    });
+  });
+
+  describe('chats of agents', () => {
+    let project: Project;
+
+    beforeEach(() => {
+      startServer({ launchTimeoutMs: 2000 });
+      project = createProject('github.com/acme/app');
+    });
+
+    function createProject(repositoryId: string, kind?: 'directory'): Project {
+      const created = getOrCreateProject(db, repositoryId, { origin: 'created', kind });
+      recordWorkspace(db, {
+        projectId: created.id,
+        taskId: repositoryId,
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+      return created;
+    }
+
+    function mainConversation(agent: AgentIdentityRow): AgentConversationRow {
+      return getOrCreateMainConversation(db, agent.id, {
+        title: 'Agent',
+        provider: 'claude',
+        model: null,
+        workingDirectory: tempDir,
+      });
+    }
+
+    const overseer = () => mainConversation(getOrCreateGlobalAgent(db));
+    const projectAgent = () => mainConversation(getOrCreateProjectAgent(db, project.uuid));
+    const boundChat = (conversation: AgentConversationRow) =>
+      getAgentConversation(db, conversation.id)!.chat_id;
+
+    function launch(
+      conversation: AgentConversationRow,
+      request: Partial<LaunchChatRequest>
+    ): Promise<LaunchChatResult> {
+      return launchChat(
+        { executor: 'claude', origin: { agentConversationId: conversation.id }, ...request },
+        deps()
+      );
+    }
+
+    async function expectRefusal(promise: Promise<unknown>, message: string): Promise<void> {
+      await expect(promise).rejects.toMatchObject({
+        status: 400,
+        message: expect.stringContaining(message),
+      });
+      expect(serverSpawn).not.toHaveBeenCalled();
+      expect(db.query('SELECT * FROM launched_chat').all()).toEqual([]);
+    }
+
+    test('binds the overseer and gives it all projects', async () => {
+      const conversation = overseer();
+
+      const { chatId } = await launch(conversation, { directory: tempDir });
+
+      expect(boundChat(conversation)).toBe(chatId);
+      const row = getLaunchedChat(db, chatId)!;
+      expect(row).toMatchObject({ agent_id: conversation.agent_id, session_access: null });
+      expect(resolveAgentScope(db, row)).toEqual({ kind: 'all' });
+      const { args } = serverSpawn.mock.lastCall![0];
+      expect(args[args.indexOf('--session-tools') + 1]).toBe('manager');
+    });
+
+    test.each([undefined, 'directory'] as const)(
+      'gives a project agent its %s project',
+      async (kind) => {
+        if (kind) project = createProject('local__notes', kind);
+        const conversation = projectAgent();
+
+        const { chatId } = await launch(conversation, { projectId: project.id });
+
+        expect(boundChat(conversation)).toBe(chatId);
+        expect(resolveAgentScope(db, getLaunchedChat(db, chatId)!)).toEqual({
+          kind: 'project',
+          projectId: project.id,
+        });
+      }
+    );
+
+    test('a project agent uses the required host, and no other host', async () => {
+      addHost('laptop');
+      setProjectSetting(db, project.id, 'hostPolicy', { mode: 'required', hostId: 'laptop' });
+      setProjectHostLocation(db, {
+        projectId: project.id,
+        hostId: 'laptop',
+        path: tempDir,
+        state: 'ready',
+      });
+      const conversation = projectAgent();
+      await expectRefusal(
+        launch(conversation, { projectId: project.id, hostId: 'server-node' }),
+        'host'
+      );
+
+      recordWorkspace(runnerDb, {
+        projectId: getOrCreateProject(runnerDb, project.repository_id, { origin: 'created' }).id,
+        taskId: 'primary',
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+      const runnerSpawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true }));
+      await connectWithHandler('laptop', createRunnerHandler(runnerSpawn));
+      const result = await launch(conversation, { projectId: project.id });
+
+      expect(result.hostId).toBe('laptop');
+      expect(runnerSpawn).toHaveBeenCalledTimes(1);
+      expect(getLaunchedChat(db, result.chatId)).toMatchObject({
+        host_id: 'laptop',
+        agent_id: conversation.agent_id,
+      });
+    });
+
+    test('refuses a different project, a directory, and a managed machine', async () => {
+      const other = createProject('github.com/acme/other');
+      const conversation = projectAgent();
+
+      await expectRefusal(launch(conversation, { projectId: other.id }), 'its own project');
+      await expectRefusal(launch(conversation, { directory: tempDir }), 'its own project');
+      await expectRefusal(
+        launch(conversation, { projectId: project.id, provider: 'sprites' }),
+        'managed machine'
+      );
+      setProjectSetting(db, project.id, 'hostPolicy', { mode: 'required', provider: 'sprites' });
+      await expectRefusal(launch(conversation, { projectId: project.id }), 'managed machine');
+      expect(boundChat(conversation)).toBeNull();
+    });
+
+    test('refuses an archived conversation and an ordinary grant together with it', async () => {
+      const conversation = overseer();
+      const request = { directory: tempDir };
+      await expectRefusal(
+        launch(conversation, {
+          ...request,
+          origin: { agentConversationId: conversation.id, sessionAccess: 'all' },
+        }),
+        'access level or a parent'
+      );
+      archiveAgentConversation(db, conversation.agent_id, conversation.id);
+      await expectRefusal(launch(conversation, request), 'archived');
+    });
+
+    test('a failed start restores the earlier binding', async () => {
+      const conversation = overseer();
+      setAgentConversationChat(db, conversation.agent_id, conversation.id, 'earlier');
+      serverSpawn.mockResolvedValueOnce({ success: false, error: 'boom' });
+
+      await expect(launch(conversation, { projectId: project.id })).rejects.toThrow('boom');
+
+      expect(boundChat(conversation)).toBe('earlier');
+      expect(db.query('SELECT * FROM launched_chat').all()).toEqual([]);
+    });
+
+    test('a normal chat of a project gets a record without a permission', async () => {
+      const { chatId } = await launchChat({ executor: 'claude', projectId: project.id }, deps());
+
+      expect(getLaunchedChat(db, chatId)).toMatchObject({
+        project_id: project.id,
+        parent_chat_id: null,
+        session_access: null,
+        agent_id: null,
+      });
+      expect(serverSpawn.mock.lastCall![0].args).not.toContain('--session-tools');
+
+      serverSpawn.mockResolvedValueOnce({ success: false, error: 'boom' });
+      await expect(
+        launchChat({ executor: 'claude', projectId: project.id }, deps())
+      ).rejects.toThrow('boom');
+      expect(db.query('SELECT * FROM launched_chat').all()).toHaveLength(1);
     });
   });
 

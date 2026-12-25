@@ -8,6 +8,7 @@ With the session tools, the agent of an authorized chat can start and control ot
 - **Parent session**: a session that started another session with the session tools.
 - **Child session**: a session that a parent session started. It is a normal, independent chat. It continues when its parent ends.
 - **Authorized session**: a chat that the server started with permission to use the session tools.
+- **Agent chat**: the chat of an [agent conversation](agent-conversations.md), for the overseer or a project agent.
 - **Turn**: the work of an agent from one input until it waits for the next input. A chat stays open after a turn.
 
 The session list shows a child below its parent. See [Parent and Child Sessions](web-interface.md#parent-and-child-sessions).
@@ -39,20 +40,53 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 The `launched_chat` table is the only authorization (see [database.md](database.md)). The server creates each chat ID, and the row has the host of the chat. A session gets a permission only when its chat ID has a row and it runs on the host of that row. The chat ID in `session_info` is only a claim. The server does this check for the grant and again for each request.
 
-| Row                     | Start, list, read | Send a message and stop      |
-| ----------------------- | ----------------- | ---------------------------- |
-| Access level `children` | Yes               | Only its own child sessions  |
-| Access level `all`      | Yes               | Each chat session but itself |
-| Only a parent           | No                | Only a message to the parent |
-| No row                  | No                | No                           |
+| Row                                       | Start, list, read | Send a message and stop             |
+| ----------------------------------------- | ----------------- | ----------------------------------- |
+| Agent: the overseer                       | All sessions      | Each chat session but itself        |
+| Agent: a project agent                    | Only its project  | Each chat of its project but itself |
+| Agent without a current binding           | No                | No                                  |
+| Access level `children`                   | Yes               | Only its own child sessions         |
+| Access level `all`                        | Yes               | Each chat session but itself        |
+| Only a parent                             | No                | Only a message to the parent        |
+| Only a project (a normal chat), or no row | No                | No                                  |
 
-A child session never gets an access level from `StartTimSession`. An existing session cannot get or lose permission.
+A child session never gets an access level from `StartTimSession`. An existing session cannot get or lose an access level.
+
+**These checks cover only the tim tools.** A shell command of an agent, direct access to the database, and a child process have the permissions of the server account. A project scope is not a sandbox.
+
+### Agent grants
+
+The row of an agent chat names an agent identity (`agent_id`) and has no access level and no parent. `resolveAgentScope()` (`src/tim/db/agent_scope.ts`) gives the scope for each request. It gives one only while all of these are true:
+
+- The agent identity exists.
+- A conversation is bound to this chat ID, and it belongs to that agent.
+- The conversation is not archived.
+
+Thus the permission ends when the binding is cleared or moves to another chat, when the conversation is archived, or when the identity is deleted. Such a row never gives an ordinary or child permission. Tool arguments and `session_info` cannot select a role or a scope.
+
+### Project scope
+
+A project agent gets the tools only for its project:
+
+- The project of a session is the `project_id` of its `launched_chat` row, and nothing else. The project, Git remote, repository ID, and workspace path that a session reports are claims. A session without a row, or with a row without a project, has no known owner.
+- A session outside the project, or with an unknown owner, gives the same "not found" error as an ID that does not exist. The lists do not show it. This also applies to queued chats.
+- `ListTimSessionTargets` shows the hosts and only its project.
+- `StartTimSession` refuses a `directory` and each other project.
+
+`launchChat()` writes a row for each chat of a project, also for a normal chat of the user. Thus a project agent sees these chats. Chats that started in another way, for example `tim agent` runs or a chat from a terminal, have no row.
 
 ### Start an authorized chat from a feature
 
-Call `launchChat()` with `origin: { sessionAccess: 'children' }` or `'all'`, or call the remote function `startChatOnHost` with `sessionAccess`. `launchChat()` writes the row and installs the tools. No control in the web interface sends `sessionAccess`. Only the session tools set `origin.parentChatId`.
+For an ordinary chat, call `launchChat()` with `origin: { sessionAccess: 'children' }` or `'all'`, or call the remote function `startChatOnHost` with `sessionAccess`. `launchChat()` writes the row and installs the tools. No control in the web interface sends `sessionAccess`. Only the session tools set `origin.parentChatId`.
 
-The server also gives a `children` row to each process of an [agent conversation](agent-conversations.md). When a new process replaces an old one, the child sessions move to its chat ID.
+For the chat of an agent, call `launchChat()` with `origin: { agentConversationId }`. Only server code can set it. `launchChat()` writes the row and binds the conversation in one transaction before the start, and a failed start restores the earlier binding. Rules:
+
+- The conversation exists and is not archived.
+- A project agent needs the `projectId` of its project, and cannot use a directory.
+- The host policy of the project applies.
+- The chat cannot run on a managed machine, because the conversation cannot be bound before the machine exists.
+
+Each process of an [agent conversation](agent-conversations.md) also gets an agent row. When a new process replaces an old one, the child sessions move to its chat ID.
 
 ## States
 
