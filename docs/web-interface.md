@@ -577,7 +577,7 @@ The Settings tab (`/projects/[projectId]/settings`) has sub-tabs. `settings/+lay
 
 ### Remote Functions
 
-`src/lib/remote/projects.remote.ts` has the project management functions. They call the services in `src/tim/projects/project_management.ts` and do not write project rows directly. Each one returns `error(404)` when the project does not exist.
+`src/lib/remote/projects.remote.ts` has the project management functions. They call `src/lib/server/project_admin.ts`, which the [tools of the overseer](session-tools.md#project-and-host-tools) also use, and do not write project rows directly. Put a new check there, not in the remote function, so that it applies to both. Each one returns `error(404)` when the project does not exist.
 
 - `updateProjectMetadata` (command): `{ projectId, name?, description? }`. Values are trimmed. An empty name is refused with 400; an empty description clears it. A name in use (case-insensitive) is refused with 400 and the service message.
 - `archiveProject` and `unarchiveProject` (commands): `{ projectId }`. They call `setProjectArchived`.
@@ -616,12 +616,13 @@ The management commands return `{ projectId, displayName, name, description, ori
 
 `settings/hosts/+page.svelte` shows the server host and each runner host. It is the same in every project context. See [docs/runner.md](runner.md) for the feature.
 
-- `src/lib/remote/hosts.remote.ts`:
+- `src/lib/remote/hosts.remote.ts`. The commands call `src/lib/server/host_admin.ts`, which the [tools of the overseer](session-tools.md#project-and-host-tools) also use:
   - `listHostsWithStatus` (query) returns `HostView[]` (`src/lib/types/host.ts`). `listHostViews()` in `src/lib/server/hosts.ts` builds it. The result has no token hash. The state comes from `hostState()`: the server host is always `online`; a revoked host is `revoked`, also when it is connected; a host that the `RunnerHub` has connected is `online`; a host that never connected is `never_connected`; other hosts are `offline`. Without a hub, runner hosts are offline. Each reported project has `serverProject`, the server project with the same `repository_id`, or null ("not on server"). The report of the server host is built from the server DB with `buildRunnerReport()`.
   - `addHost` (command) returns the host ID, the token, the guessed server URL, and the `tim runner configure` command. The page shows them one time. A `HostIdError` becomes a 400 error with its message.
+  - `createHostToken` (command) replaces the token of a runner host that never connected, and returns the same data as `addHost`. It refuses a host that connected, is revoked, or belongs to a managed machine with 409. Thus it cannot cut off a runner that works.
   - `revokeHost` and `removeHost` (commands) change the DB, then call `RunnerHub.disconnectHost()`, so that a connected runner is disconnected at once. The server host cannot be revoked or removed.
-  - Each command refreshes `listHostsWithStatus`.
-- `HostCard.svelte` shows one host: state badge, markers for the server, managed, and ephemeral hosts, platform, version, last contact, last error, reported projects and workspaces, and the Revoke and Remove buttons (runner hosts only; no Remove button for the host of a [managed machine](runner.md#managed-machines)). `src/lib/utils/host_display.ts` has the labels.
+  - `addHost`, `revokeHost`, and `removeHost` refresh `listHostsWithStatus`.
+- `HostCard.svelte` shows one host: state badge, markers for the server, managed, and ephemeral hosts, platform, version, last contact, last error, reported projects and workspaces, and the New token, Revoke, and Remove buttons (runner hosts only; New token only for a host that never connected; no New token or Remove button for the host of a [managed machine](runner.md#managed-machines)). `src/lib/utils/host_display.ts` has the labels.
 - `ManagedMachines.svelte` and `ManagedMachineCard.svelte` show the [managed machines area](runner.md#status-cancel-and-retry). Hosts of managed machines show only there. The page also refreshes on the `managed:updated` event.
 - The page refreshes the query on the `host:updated` SSE event (`sessionManager.onEvent`), and every 30 seconds as a fallback.
 

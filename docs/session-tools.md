@@ -1,6 +1,6 @@
 # Session Tools
 
-With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools).
+With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools), and the overseer gets [tools for projects and hosts](#project-and-host-tools).
 
 ## Terms
 
@@ -44,7 +44,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 
 The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
 
-`StartTimSession` finds a project by ID, then by name, then by repository ID, and a host by ID or name. Without an executor, it uses the first chat executor option of the project. It uses the same checks and start as `launchChat()`. Thus the host policy of the project applies, and tim never uses a different host.
+`StartTimSession` finds a project by UUID, then by ID, then by name, then by repository ID, and a host by ID or name. Without an executor, it uses the first chat executor option of the project. It uses the same checks and start as `launchChat()`. Thus the host policy of the project applies, and tim never uses a different host.
 
 **Queued sessions.** When the policy of the project selects a [managed machine provider](runner.md#choose-a-managed-machine) and no host is given, the chat waits in the queue. `StartTimSession` returns the session ID and says that the session is queued. `ListTimSessions` shows it as `queued`. Until it starts, the other tools refuse the session ID with a message that it has not started yet. The parent gets a notice when a queued child does not start, for example after a cancel.
 
@@ -80,9 +80,10 @@ Only the overseer has these tools. The server verifies on each call that the cal
 
 - A project is named by its UUID, ID, name, or repository ID. A reference that matches more than one project is refused, and the error lists the candidates.
 - A host is named by its ID or name.
-- A new project has no project agent.
+- A new project has no project agent. The tools cannot change the [settings](web-interface.md#available-settings) of a project. `CreateTimProject` can set the host policy, but only for a project on a runner host.
 - `AddTimHost` never returns the enrollment token, because the result goes into the model transcript. The user opens the Hosts page and selects **New token** on the host. tim shows the token and the configure command one time. Only a host that never connected can get a new token.
-- `DeleteTimProject`, `RevokeTimHost`, and `RemoveTimHost` only create an [approval card](agent-conversations.md#approvals). The card of a project shows the counts of the records that the delete removes. A change of the target or of a count before the decision makes the approval stale.
+- `DeleteTimProject`, `RevokeTimHost`, and `RemoveTimHost` only create an [approval card](agent-conversations.md#approvals). The card of a project shows the counts of the records that the delete removes. A change of the target or of a count before the decision makes the approval stale. Thus, when work in the project adds a plan or a job while the card waits, the agent must propose the delete again.
+- `RemoveTimHost` refuses the host of a managed machine that is not destroyed, and creates no card. `RevokeTimHost` can propose to revoke it, with [permanent effects](runner.md#difference-from-ephemeral-hosts) that the card does not show.
 
 ### Start a batch
 
