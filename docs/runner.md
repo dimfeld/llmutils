@@ -646,7 +646,7 @@ The result is `{ status: 'queued', chatId, hostId: null }` at once. The chat ID 
 
 **Worker** (`ephemeral/managed_launch_worker.ts`). The preparation creates or wakes the machine, takes the keep-awake lease, [installs](#runner-build-and-installation) and [enrolls](#tailnet-and-runner-enrollment) the runner, and [prepares the project](#project-preparation) with the executor of the request. All of this is outside the launch timeout. The base branch is the trunk also for a pull request chat: `tim chat` checks out the branch itself, and a fork has no branch on origin.
 
-The dispatch sends one normal chat launch spec to the host of the machine. A project target can have a `pullRequest`: the chat then runs on its branch, and the session is shown for the pull request. A chat with a parent or with session access gets its `launched_chat` record immediately before the send, with the host of the machine.
+The dispatch sends one normal chat launch spec to the host of the machine. A project target can have a `pullRequest`: the chat then runs on its branch, and the session is shown for the pull request. Each chat gets its [`launched_chat` record](database.md#launched-chats) immediately before the send, with the host of the machine.
 
 When the host refuses a launch, the error of the launch has the text of the host without the known credentials. After a server restart, these credentials are not known, so the error is a fixed text.
 
