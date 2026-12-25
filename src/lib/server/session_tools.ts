@@ -2,7 +2,7 @@ import type * as z from 'zod/v4';
 
 import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
 import { formatMessageAsMarkdown } from '#lib/utils/session_export.js';
-import type { ProtectedOperation } from '$tim/db/agent_approval.js';
+import type { ApprovalTarget, ProtectedOperation } from '$tim/db/agent_approval.js';
 import { getAgentConversationByChatId } from '$tim/db/agent_conversation.js';
 import { resolveAgentScope } from '$tim/db/agent_scope.js';
 import { resolveHostReference } from '$tim/db/host.js';
@@ -34,6 +34,9 @@ import {
   type startSessionArgumentsSchema,
   type startSessionsArgumentsSchema,
   type stopSessionArgumentsSchema,
+  type startPlanActionArgumentsSchema,
+  type readPlanActionArgumentsSchema,
+  type cancelPlanActionArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 
 import {
@@ -44,6 +47,17 @@ import {
 } from './agent_admin_tools.js';
 import { checkAgentAction, MAX_UNAPPROVED_SESSIONS } from './agent_action_policy.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
+import {
+  cancelPlanLaunch,
+  describePlanActionTarget,
+  findPlanLaunch,
+  formatPlanLaunches,
+  readPlanLaunch,
+  startPlanActions,
+  trackPlanLaunchSession,
+  type PlanActionBatch,
+  type PlanActionOrigin,
+} from './agent_plan_actions.js';
 import type { AgentConversationService } from './agent_conversations.js';
 import type { SessionData, SessionManager, SessionToolRequestEvent } from './session_manager.js';
 import { getSessionLastActivityMs } from './session_retention.js';
@@ -157,9 +171,15 @@ export class SessionToolService {
     };
     this.unsubscribers = [
       manager.subscribe('session:new', ({ session }) => forget(session.connectionId)),
-      manager.subscribe('session:disconnect', ({ session }) => forget(session.connectionId)),
+      manager.subscribe('session:disconnect', ({ session }) => {
+        forget(session.connectionId);
+        trackPlanLaunchSession(this.deps, session);
+      }),
       manager.subscribe('session:dismissed', ({ connectionId }) => forget(connectionId)),
-      manager.subscribe('session:update', ({ session }) => this.grant(session)),
+      manager.subscribe('session:update', ({ session }) => {
+        this.grant(session);
+        trackPlanLaunchSession(this.deps, session);
+      }),
       manager.subscribe('session:tool-request', (request) => void this.handleRequest(request)),
     ];
     for (const session of manager.getStoredSessions()) {
@@ -276,6 +296,25 @@ export class SessionToolService {
         return this.planTools(caller).update(args as z.infer<typeof updatePlanArgumentsSchema>);
       case 'DeleteTimPlan':
         return this.deletePlan(caller, args as z.infer<typeof deletePlanArgumentsSchema>);
+      case 'StartTimPlanAction':
+        return this.startPlanAction(caller, args as z.infer<typeof startPlanActionArgumentsSchema>);
+      case 'ListTimPlanActions':
+        return formatPlanLaunches(this.deps, this.planActionOrigin(caller).conversationId);
+      case 'ReadTimPlanAction': {
+        const { launchId, maxCharacters } = args as z.infer<typeof readPlanActionArgumentsSchema>;
+        return readPlanLaunch(
+          this.deps,
+          this.planActionOrigin(caller).conversationId,
+          launchId,
+          maxCharacters
+        );
+      }
+      case 'CancelTimPlanAction':
+        return cancelPlanLaunch(
+          this.deps,
+          this.planActionOrigin(caller).conversationId,
+          (args as z.infer<typeof cancelPlanActionArgumentsSchema>).launchId
+        );
       case 'ListTimProjects':
         return this.adminTools(caller).listProjects();
       case 'CreateTimProject':
@@ -328,6 +367,51 @@ export class SessionToolService {
       after: 'deletes the plan',
       instead: 'delete it',
     });
+  }
+
+  private planActionOrigin(caller: Caller): PlanActionOrigin {
+    const conversation = getAgentConversationByChatId(this.deps.db, caller.row.chat_id);
+    if (!conversation) throw new Error(NO_PERMISSION_ERROR);
+    return { conversationId: conversation.id, chatId: caller.row.chat_id };
+  }
+
+  /** `toolSetOf()` permits this tool only for agents. */
+  private async startPlanAction(
+    caller: Caller,
+    args: z.infer<typeof startPlanActionArgumentsSchema>
+  ): Promise<string> {
+    const { db } = this.deps;
+    const plans = this.planTools(caller);
+    // Each plan must exist in the scope of the agent before any of them starts.
+    const planUuids = [...new Set(args.plans)].map((uuid) => plans.resolvePlan(uuid).uuid);
+    const batch: PlanActionBatch = {
+      action: args.action,
+      planUuids,
+      hostId: args.host ? resolveHostReference(db, args.host).host_id : null,
+      provider: args.provider ?? null,
+      callerRequestId: args.requestId ?? null,
+    };
+    const origin = this.planActionOrigin(caller);
+    // A repeated request starts nothing, so it needs no approval.
+    const fresh = planUuids.filter(
+      (planUuid) => !findPlanLaunch(this.deps, origin.conversationId, batch, planUuid)
+    );
+    if (fresh.length === 0) return (await startPlanActions(this.deps, batch, origin)).text;
+
+    const gate = this.gateStarts(
+      caller,
+      fresh.map((planUuid) => describePlanActionTarget(db, batch, planUuid))
+    );
+    if (gate.needsApproval) {
+      return gate.propose(
+        'start_plan_actions',
+        { ...batch, planUuids: fresh } satisfies PlanActionBatch,
+        `Plans in this request: ${fresh.length}.`
+      );
+    }
+    const { text, failed } = await startPlanActions(this.deps, batch, origin);
+    gate.release(failed);
+    return text;
   }
 
   /** The project and host tools. The check is on each call, also for a direct tool name. */
@@ -442,8 +526,8 @@ export class SessionToolService {
     if (caller.row.agent_id === null) {
       return startSession(this.deps, start, caller.row.chat_id);
     }
-    const gate = await this.gateStarts(caller, [start]);
-    if (gate.approvalText !== null) return gate.approvalText;
+    const gate = this.gateSessionStarts(caller, [start]);
+    if (gate.needsApproval) return gate.propose();
     try {
       return await startSession(this.deps, start, caller.row.chat_id);
     } catch (err) {
@@ -465,8 +549,8 @@ export class SessionToolService {
         throw batchEntryError(index, err);
       }
     }
-    const gate = await this.gateStarts(caller, starts);
-    if (gate.approvalText !== null) return gate.approvalText;
+    const gate = this.gateSessionStarts(caller, starts);
+    if (gate.needsApproval) return gate.propose();
     const { text, failed } = await startSessionBatch(this.deps, starts, caller.row.chat_id);
     gate.release(failed);
     return text;
@@ -488,30 +572,51 @@ export class SessionToolService {
     return resolveSessionStart(this.deps, args, project);
   }
 
+  private gateSessionStarts(
+    caller: Caller,
+    starts: SessionStart[]
+  ): { needsApproval: boolean; propose: () => Promise<string>; release: (count: number) => void } {
+    const targets = starts.map((start, index) => {
+      try {
+        return describeSessionStart(this.deps, start, caller.row.chat_id);
+      } catch (err) {
+        throw starts.length > 1 ? batchEntryError(index, err) : err;
+      }
+    });
+    const gate = this.gateStarts(caller, targets);
+    const payload: SessionBatch = { sessions: starts };
+    return {
+      ...gate,
+      propose: () =>
+        gate.propose('start_sessions', payload, `Sessions in this request: ${starts.length}.`),
+    };
+  }
+
   /**
    * Check a complete request of an agent before any part of it starts. When the agent starts more
-   * sessions in one turn than it can without the user, it creates an approval card for the request
-   * and returns the text for the agent, and the caller must start nothing.
+   * sessions in one turn than it can without the user, the caller must start nothing, and `propose`
+   * creates an approval card for the request and returns the text for the agent.
    *
    * The check and the reservation have no wait between them, so requests that arrive together count.
    */
-  private async gateStarts(
+  private gateStarts(
     caller: Caller,
-    starts: SessionStart[]
-  ): Promise<{ approvalText: string | null; release: (count: number) => void }> {
+    targets: ApprovalTarget[]
+  ): {
+    needsApproval: boolean;
+    propose: (
+      operation: 'start_sessions' | 'start_plan_actions',
+      payload: unknown,
+      size: string
+    ) => Promise<string>;
+    release: (count: number) => void;
+  } {
     const { db } = this.deps;
     const chatId = caller.row.chat_id;
     // The permission can end while the arguments are resolved.
     const scope = resolveAgentScope(db, caller.row);
     const conversation = getAgentConversationByChatId(db, chatId);
     if (!scope || !conversation) throw new Error(NO_PERMISSION_ERROR);
-    const targets = starts.map((start, index) => {
-      try {
-        return describeSessionStart(this.deps, start, chatId);
-      } catch (err) {
-        throw starts.length > 1 ? batchEntryError(index, err) : err;
-      }
-    });
 
     const turn = readTurnHistory(caller.session.messages).completed.at(-1)?.endSeq ?? 0;
     let turnStarts = this.turnStarts.get(chatId);
@@ -520,34 +625,38 @@ export class SessionToolService {
       this.turnStarts.set(chatId, turnStarts);
     }
     const reserved = turnStarts;
-    const count = reserved.count + starts.length;
+    const count = reserved.count + targets.length;
     const decision = checkAgentAction(scope, 'start_sessions', targets, count);
     reserved.count = count;
     const release = (failed: number): void => {
       reserved.count -= failed;
     };
-    if (decision === 'allowed') return { approvalText: null, release };
 
-    try {
-      const conversations = this.deps.agentConversations;
-      if (!conversations) throw new Error('Approvals are not available now. Nothing was started.');
-      const payload: SessionBatch = { sessions: starts };
-      const { id } = await conversations.requestApproval({
-        conversationId: conversation.id,
-        operation: 'start_sessions',
-        payload,
-      });
-      const approvalText = [
-        'Nothing of this request was started. It needs the approval of the user.',
-        `Approval ID: ${id}`,
-        `Sessions in this request: ${starts.length}. An agent can start at most ${MAX_UNAPPROVED_SESSIONS} sessions in one turn without an approval.`,
-        'The user approves or rejects it on the card in this conversation. A message cannot approve it. The decision arrives automatically, and after an approval tim starts the sessions. Do not poll, and do not start them in another way.',
-      ].join('\n');
-      return { approvalText, release };
-    } catch (err) {
-      release(starts.length);
-      throw err;
-    }
+    return {
+      needsApproval: decision === 'approval',
+      release,
+      propose: async (operation, payload, size) => {
+        try {
+          const conversations = this.deps.agentConversations;
+          if (!conversations)
+            throw new Error('Approvals are not available now. Nothing was started.');
+          const { id } = await conversations.requestApproval({
+            conversationId: conversation.id,
+            operation,
+            payload,
+          });
+          return [
+            'Nothing of this request was started. It needs the approval of the user.',
+            `Approval ID: ${id}`,
+            `${size} An agent can start at most ${MAX_UNAPPROVED_SESSIONS} sessions in one turn without an approval.`,
+            'The user approves or rejects it on the card in this conversation. A message cannot approve it. The decision arrives automatically, and after an approval tim starts the sessions. Do not poll, and do not start them in another way.',
+          ].join('\n');
+        } catch (err) {
+          release(targets.length);
+          throw err;
+        }
+      },
+    };
   }
 
   private resolveStartProject(caller: Caller, reference: string | undefined): Project {

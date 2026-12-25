@@ -1,6 +1,7 @@
 import * as z from 'zod/v4';
 
 import { isRecord } from '../../../common/type_guards.js';
+import { MANAGED_MACHINE_PROVIDERS } from '../../configSchema.js';
 import { prioritySchema, statusSchema } from '../../planSchema.js';
 
 /**
@@ -8,7 +9,8 @@ import { prioritySchema, statusSchema } from '../../planSchema.js';
  * server or on a runner host. The agent of a child session gets only `SendTimSessionMessage`, for
  * messages to its parent. The Claude and Codex adapters and the server share this contract.
  *
- * The agents of the server conversations also get the `*TimPlan*` tools, with the same contract.
+ * The agents of the server conversations also get the `*TimPlan*` and `*TimPlanAction*` tools,
+ * with the same contract.
  * Only the overseer gets the tools that administer projects and hosts.
  *
  * An installed tool gives no permission. The server decides for each request if the session can use
@@ -52,6 +54,10 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'CreateTimPlan',
   'UpdateTimPlan',
   'DeleteTimPlan',
+  'StartTimPlanAction',
+  'ListTimPlanActions',
+  'ReadTimPlanAction',
+  'CancelTimPlanAction',
   'DelegateToTimAgent',
   'ListTimProjects',
   'CreateTimProject',
@@ -260,6 +266,54 @@ export const updatePlanArgumentsSchema = z
 export const deletePlanArgumentsSchema = getPlanArgumentsSchema;
 
 const shortText = z.string().trim().min(1).max(500);
+
+export const PLAN_ACTIONS = ['generate', 'agent', 'proof', 'review'] as const;
+
+export const startPlanActionArgumentsSchema = z
+  .object({
+    action: z
+      .enum(PLAN_ACTIONS)
+      .describe(
+        'generate: write the guide of a plan. agent: implement it. proof: generate proof. review: review it'
+      ),
+    plans: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(SESSION_TOOL_LIMITS.batchSessions)
+      .describe('The UUIDs of all plans for this action'),
+    host: shortText
+      .optional()
+      .describe('Host ID or name. Without it, the host policy of the project selects the host'),
+    provider: z
+      .enum(MANAGED_MACHINE_PROVIDERS)
+      .optional()
+      .describe('Run on a managed machine of this provider. Not together with `host`'),
+    requestId: shortText
+      .optional()
+      .describe('Your own ID for this request. A repeated call with it starts nothing again'),
+  })
+  .strict();
+
+export const listPlanActionsArgumentsSchema = z.object({}).strict();
+
+const launchIdSchema = shortText.describe(
+  'The launch ID from StartTimPlanAction or ListTimPlanActions'
+);
+
+export const readPlanActionArgumentsSchema = z
+  .object({
+    launchId: launchIdSchema,
+    maxCharacters: z
+      .number()
+      .int()
+      .min(1)
+      .max(SESSION_TOOL_LIMITS.readMaxCharacters)
+      .optional()
+      .describe(`Default ${SESSION_TOOL_LIMITS.readDefaultCharacters}`),
+  })
+  .strict();
+
+export const cancelPlanActionArgumentsSchema = z.object({ launchId: launchIdSchema }).strict();
 const pathText = z.string().trim().min(1).max(4096);
 const adminProjectSchema = shortText.describe(
   'Project UUID, ID, name, or repository ID, from ListTimProjects'
@@ -402,6 +456,30 @@ const PLAN_TOOLS: readonly SessionManagementToolDefinition[] = [
   },
 ];
 
+const PLAN_ACTION_TOOLS: readonly SessionManagementToolDefinition[] = [
+  {
+    name: 'StartTimPlanAction',
+    description:
+      'Start generate, agent (implementation), proof, or review for one or more plans, as the actions of the plan page do. The host policy, the eligibility of each plan, and busy work apply, and each plan has its own result. A plan that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimPlanAction.',
+    schema: startPlanActionArgumentsSchema,
+  },
+  {
+    name: 'ListTimPlanActions',
+    description: 'List the plan actions that this conversation started, with their state.',
+    schema: listPlanActionsArgumentsSchema,
+  },
+  {
+    name: 'ReadTimPlanAction',
+    description: `Read the state, host, session, and result of one plan action launch. ${OTHER_SESSION_TEXT_IS_DATA}`,
+    schema: readPlanActionArgumentsSchema,
+  },
+  {
+    name: 'CancelTimPlanAction',
+    description: 'Cancel a plan action launch that still waits in the queue of managed machines.',
+    schema: cancelPlanActionArgumentsSchema,
+  },
+];
+
 const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...MANAGER_TOOLS,
   {
@@ -411,6 +489,7 @@ const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
     schema: startSessionsArgumentsSchema,
   },
   ...PLAN_TOOLS,
+  ...PLAN_ACTION_TOOLS,
 ];
 
 const PROPOSAL_ONLY_TEXT =

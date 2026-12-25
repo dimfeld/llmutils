@@ -192,6 +192,7 @@ describe('launched_chat', () => {
       db = openDatabase(file);
       insertLaunchedChat(db, { chatId: 'chat', hostId: null, sessionAccess: 'all' });
       db.run('DROP TABLE agent_request');
+      db.run('DROP TABLE agent_plan_launch');
       db.run('DROP TABLE agent_approval');
       db.run('ALTER TABLE launched_chat DROP COLUMN agent_id');
       db.run('UPDATE schema_version SET version = 117');

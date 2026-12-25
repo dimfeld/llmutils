@@ -6,7 +6,7 @@ export const AGENT_CONVERSATION_ROLES = ['overseer', 'project'] as const;
 export type AgentConversationRole = (typeof AGENT_CONVERSATION_ROLES)[number];
 
 const PLAN_INSTRUCTIONS =
-  'Use the plan tools (SearchTimPlans, ListReadyTimPlans, GetTimPlan, CreateTimPlan, UpdateTimPlan, DeleteTimPlan) to find and manage tim plans. DeleteTimPlan only proposes the deletion, and the user approves it on a card.';
+  'Use the plan tools (SearchTimPlans, ListReadyTimPlans, GetTimPlan, CreateTimPlan, UpdateTimPlan, DeleteTimPlan) to find and manage tim plans. DeleteTimPlan only proposes the deletion, and the user approves it on a card. To generate, implement, prove, or review a plan, use StartTimPlanAction, not a chat session. Then follow the work with ListTimPlanActions and ReadTimPlanAction. When a start is not confirmed or is queued, do not start the work again.';
 
 const APPROVAL_INSTRUCTIONS = [
   'To start more than one session, request the whole batch in one StartTimSessions call.',

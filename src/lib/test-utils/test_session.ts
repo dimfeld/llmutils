@@ -22,6 +22,8 @@ export interface TestSessionOptions {
   /** The remote host. Without it, the session runs on the server machine. */
   host?: SessionHost;
   repositoryId?: string;
+  /** The ID of the plan or PR launch that started the process. */
+  launchRequestId?: string;
   /** Called for each message that the server sends. */
   onReceive?: (message: HeadlessServerMessage, session: TestSession) => void;
 }
@@ -62,6 +64,7 @@ export class TestSession {
       projectChatId: this.options.chatId,
       customTitle: this.options.title,
       repositoryId: this.options.repositoryId,
+      launchRequestId: this.options.launchRequestId,
     };
     this.send({ type: 'session_info', ...info });
     this.send({ type: 'replay_start' });

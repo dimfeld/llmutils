@@ -38,6 +38,12 @@
       many: 'sessions',
       note: 'An agent needs your approval to start more than three sessions in one turn.',
     },
+    start_plan_actions: {
+      title: 'Start plan work',
+      one: 'plan',
+      many: 'plans',
+      note: 'An agent needs your approval to start more than three sessions in one turn.',
+    },
   };
 
   let operation = $derived(OPERATIONS[approval.operation]);

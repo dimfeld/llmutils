@@ -116,6 +116,8 @@ export interface ActionLaunchInput {
   beforeSpawn?: () => void | Promise<void>;
   buildSpec: (identity: ActionSpecIdentity) => ActionLaunchSpec;
   decideItemIds?: readonly number[];
+  /** For a caller that must know the ID before the launch ends. Omit for a new ID. */
+  requestId?: string;
 }
 
 /** A busy target reports that it runs, except when the project policy forbids the requested host. */
@@ -188,7 +190,7 @@ async function start(
  */
 async function queueManagedLaunch(
   input: ActionLaunchInput,
-  { provider, requestId = randomUUID() }: ManagedLaunchChoice
+  { provider, requestId = input.requestId ?? randomUUID() }: ManagedLaunchChoice
 ): Promise<LaunchQueued | LaunchAlreadyRunning> {
   const { db, projectId, checkEligibility } = input;
   if (input.hostId) error(400, 'Choose either a host or a managed machine provider.');
@@ -309,6 +311,7 @@ export async function launchAction(
   if (busy) return busy;
   const reservation = reserveLaunch(db, {
     command: input.commandName,
+    requestId: input.requestId,
     ...input.targets(),
     holdUntilSessionEnds: input.holdUntilSessionEnds,
     ...(current.kind === 'runner'

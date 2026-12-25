@@ -47,6 +47,8 @@ export interface PlanLaunchInput {
    */
   gate?: (config: ActionConfig | undefined, plan: PlanDetailResult) => void | Promise<void>;
   beforeSpawn?: (plan: PlanDetailResult, db: Database) => void | Promise<void>;
+  /** For a caller that must know the ID before the launch ends. */
+  requestId?: string;
 }
 
 /**
@@ -79,6 +81,7 @@ export async function launchPlanAction(
     managed: input.managed,
     plan: { serverConfig, planUuid, action: input.action.type },
     needsConfig: input.needsConfig,
+    requestId: input.requestId,
     checkEligibility: async (config) => {
       const latest = await getPlanDetail(db, planUuid, config?.finish);
       if (!latest) error(404, 'Plan not found');
@@ -103,19 +106,21 @@ export async function launchPlanAction(
 export interface StandardLaunchOptions {
   hostId?: string;
   managed?: ManagedLaunchChoice;
+  requestId?: string;
 }
 
 /** Start generate, agent, review, or proof. These actions can also run on a managed machine. */
 export function launchStandardAction(
   type: ManagedPlanAction,
   planUuid: string,
-  { hostId, managed }: StandardLaunchOptions = {}
+  { hostId, managed, requestId }: StandardLaunchOptions = {}
 ): Promise<ManagedCapableLaunchResult> {
   return launchPlanAction({
     commandName: type,
     planUuid,
     hostId,
     managed,
+    requestId,
     action: { type },
     needsConfig: type === 'proof',
     gate: (config, plan) => {

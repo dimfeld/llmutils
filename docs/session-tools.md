@@ -1,6 +1,6 @@
 # Session Tools
 
-With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools), and the overseer gets [tools for projects and hosts](#project-and-host-tools).
+With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools) and [tools for plan actions](#plan-actions), and the overseer gets [tools for projects and hosts](#project-and-host-tools).
 
 ## Terms
 
@@ -33,6 +33,10 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `CreateTimPlan`         | Only for agents: create a plan                                                                                       |
 | `UpdateTimPlan`         | Only for agents: change fields of a plan                                                                             |
 | `DeleteTimPlan`         | Only for agents: propose to delete a plan                                                                            |
+| `StartTimPlanAction`    | Only for agents: start generate, agent, proof, or review for one or more plans                                       |
+| `ListTimPlanActions`    | Only for agents: list the plan action launches of the conversation                                                   |
+| `ReadTimPlanAction`     | Only for agents: read the state and result of one launch                                                             |
+| `CancelTimPlanAction`   | Only for agents: cancel a launch that waits in the queue of managed machines                                         |
 | `ListTimProjects`       | Only for the overseer: list all projects, also archived and discovered ones                                          |
 | `CreateTimProject`      | Only for the overseer: create a project on the server or on a runner host                                            |
 | `UpdateTimProject`      | Only for the overseer: name, description, archive, unarchive, adopt                                                  |
@@ -56,8 +60,8 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
-- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
-- `agent`: the tools of `manager`, `StartTimSessions`, and the plan tools. A project agent gets this set.
+- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
+- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, and the plan action tools. A project agent gets this set.
 - `overseer`: the tools of `agent`, `DelegateToTimAgent`, and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
@@ -73,6 +77,53 @@ The overseer uses the plans of all projects, and a project agent only the plans 
 - `DeleteTimPlan` creates an [approval card](agent-conversations.md#approvals). A change of the plan before the decision makes the approval stale.
 - Without `project`, the lists of the overseer have only the projects that the user added. They do not have archived projects, or projects that a command only found. The overseer can still use a plan of such a project by its UUID or number, or name the project.
 - A list has at most 50 plans, and says when it is cut. `ListReadyTimPlans` sorts the plans in each project, not across projects. Thus a cut list of all projects can omit an urgent plan of a later project. Give `project` for a full view.
+
+### Plan actions
+
+The plan action tools start and follow the work of a plan. `src/lib/server/agent_plan_actions.ts` runs them.
+
+`StartTimPlanAction` has these arguments:
+
+| Argument    | Use                                                                         |
+| ----------- | --------------------------------------------------------------------------- |
+| `action`    | `generate`, `agent`, `proof`, or `review`                                   |
+| `plans`     | 1 to 20 plan UUIDs                                                          |
+| `host`      | Optional host ID or name. Without it, the host policy selects the host      |
+| `provider`  | Optional managed machine provider. Do not give it together with `host`      |
+| `requestId` | Optional ID of the request. A repeated call with the same ID starts nothing |
+
+- The server resolves all plans in the scope of the agent first. When one plan is unknown, or is outside the project of a project agent, nothing starts.
+- Each plan goes through `launchStandardAction()`, as the actions of the plan page do. Thus the Git check, the [host policy](runner.md#project-locations-and-host-policy), the [reservations](runner.md#launch), the managed machine checks, and `getPlanActionRefusal()` apply. An offline required host is a refusal. tim does not use a different host.
+- Each plan has its own result. A refusal of one plan does not stop the others.
+- There is no workspace choice. The launch path has none: each action selects a workspace automatically.
+- The [limit of three](#start-a-batch) applies to plan actions and sessions together. With more than three, nothing starts, and the user decides on a card (`start_plan_actions`).
+
+#### Tracking
+
+A plan action session has no parent chat, so tim sends no notice about it. The table `agent_plan_launch` links each launch to the conversation. The launch ID is the request ID of the launch reservation or of the managed launch. tim writes the row before the launch starts, and removes it when the launch is refused.
+
+| State         | Meaning                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| `queued`      | The launch waits for a managed machine                                                        |
+| `unconfirmed` | The host did not answer, so the work can run. No session or job shows it yet                  |
+| `running`     | The launch started, or its session or job runs                                                |
+| `finished`    | The process ended                                                                             |
+| `failed`      | The job or the last turn failed, the managed launch failed, or no session and no job appeared |
+| `cancelled`   | The queued launch was cancelled. It did not run                                               |
+
+`refreshPlanLaunch()` finds the state from the managed launch record, the jobs of the launch, and the session with the same launch request ID. `SessionToolService` also calls it for each session change, so that the session ID and the last result stay after the session is gone. A session counts only on the host of the launch.
+
+tim does not start the same work again:
+
+- A call with the `requestId` of an earlier call returns the earlier launch, in each state.
+- While a launch of the same plan and action is `queued`, `unconfirmed`, or `running` in the conversation, a call returns that launch.
+- An `unconfirmed` launch of a runner host keeps its reservation. It becomes `running` when its session appears. It becomes `failed` only when the host reports late that the start failed, or after the user clears the launch on the plan page.
+
+`ReadTimPlanAction` returns the state, the host, the session ID, and the job ID. For a finished or failed launch, it also returns the last result of the session, or the end of the transcript. The output limits are those of `ReadTimSession`.
+
+`CancelTimPlanAction` cancels only a launch that is in the managed launch queue.
+
+The session tools give only a part of their functions for the session ID of a launch, because the session is not a chat and has no `launched_chat` row. The overseer can read the session with `ReadTimSession`. A project agent gets "not found", also for a plan of its project, and must use `ReadTimPlanAction`. No agent can send a message to the session or stop it. The user does this in the web interface.
 
 ### Project and host tools
 
@@ -90,7 +141,7 @@ Only the overseer has these tools. The server verifies on each call that the cal
 An agent chat can start at most three sessions in one turn without the user. More sessions need the approval of the user on a [card](agent-conversations.md#approvals), also when the user asked for them in a message. `StartTimSession` and `StartTimSessions` of an agent use the same check:
 
 1. The server checks each session of the request: project, host policy, host, prompt length, and a directory on the server. When one session is not valid, no session starts.
-2. It adds the sessions of the request to the sessions that the agent requested since the end of its last turn. A session that did not start does not count. A session that waits on a card counts.
+2. It adds the sessions of the request to the sessions that the agent requested since the end of its last turn. The [plan actions](#plan-actions) of the turn also count. A session that did not start does not count. A session that waits on a card counts.
 3. With at most three, all sessions of the request start together. The result has one part for each session, so a failed start does not hide the others.
 4. With more than three, nothing of the request starts. The server creates a card, and the tool returns the approval ID. The outcome arrives automatically.
 
