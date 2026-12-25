@@ -2934,6 +2934,14 @@ const migrations: Migration[] = [
       ALTER TABLE agent_identity ADD COLUMN default_model TEXT;
     `,
   },
+  {
+    version: 118,
+    // The agent identity of the chat of an agent conversation. No foreign key: the ID of a deleted
+    // identity must stay non-null, so that the row never becomes an ordinary grant.
+    up: `
+      ALTER TABLE launched_chat ADD COLUMN agent_id TEXT;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

@@ -1,11 +1,13 @@
 import type { Database } from 'bun:sqlite';
 
 import { SESSION_TOOL_LIMITS } from '../executors/shared/session_management_tools.js';
+import { getAgentIdentity } from './agent_conversation.js';
+import { getProjectByUuid } from './project.js';
 
 /**
- * Chats that the agent of another session started, and chats that can use the session tools. The
- * server creates each chat ID, so a row here is the authorization of the chat. A session process
- * cannot change it.
+ * Chats of a project, chats that the agent of another session started, and chats that can use the
+ * session tools. The server creates each chat ID, so a row here gives the project and the
+ * authorization of the chat. A session process cannot change it.
  */
 
 /**
@@ -29,6 +31,11 @@ export interface LaunchedChatRow {
   title: string | null;
   /** Null when the chat cannot use the session tools, except to send messages to its parent. */
   session_access: SessionAccess | null;
+  /**
+   * The agent identity of the chat of an agent conversation, or null. The permission of such a chat
+   * comes only from the identity and the conversation that is bound to it (`resolveAgentScope()`).
+   */
+  agent_id: string | null;
   created_at: string;
   ended_at: string | null;
   /** The last assistant text of the last completed turn. Only the end of a very long text. */
@@ -51,6 +58,8 @@ export interface InsertLaunchedChatInput {
   projectId?: number;
   title?: string;
   sessionAccess?: SessionAccess;
+  /** Only without `sessionAccess` and `parentChatId`. A project agent sets the project. */
+  agentId?: string;
 }
 
 export function insertLaunchedChat(
@@ -62,24 +71,52 @@ export function insertLaunchedChat(
     throw new Error(`Invalid session access level: ${String(input.sessionAccess)}`);
   }
 
+  if (
+    input.agentId !== undefined &&
+    (input.sessionAccess !== undefined || input.parentChatId !== undefined)
+  ) {
+    throw new Error('The chat of an agent cannot have an access level or a parent');
+  }
+
   db.transaction(() => {
+    const projectId =
+      input.agentId === undefined ? input.projectId : getAgentProjectId(db, input.agentId, input);
     db.prepare('DELETE FROM launched_chat WHERE ended_at < ?').run(
       new Date(now.getTime() - LAUNCHED_CHAT_RETENTION_MS).toISOString()
     );
     db.prepare(
       `INSERT INTO launched_chat
-         (chat_id, parent_chat_id, host_id, project_id, title, session_access, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+         (chat_id, parent_chat_id, host_id, project_id, title, session_access, agent_id,
+          created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       input.chatId,
       input.parentChatId ?? null,
       input.hostId,
-      input.projectId ?? null,
+      projectId ?? null,
       input.title ?? null,
       input.sessionAccess ?? null,
+      input.agentId ?? null,
       now.toISOString()
     );
   }).immediate();
+}
+
+/** The project of the chat of an agent: the one of its identity for a project agent. */
+function getAgentProjectId(
+  db: Database,
+  agentId: string,
+  input: InsertLaunchedChatInput
+): number | undefined {
+  const identity = getAgentIdentity(db, agentId);
+  if (!identity) throw new Error(`Unknown agent: ${agentId}`);
+  if (identity.scope === 'global') return input.projectId;
+  const project = getProjectByUuid(db, identity.project_uuid!);
+  if (!project) throw new Error(`The project of agent ${agentId} does not exist`);
+  if (input.projectId !== undefined && input.projectId !== project.id) {
+    throw new Error(`Agent ${agentId} cannot have a chat of project ${input.projectId}`);
+  }
+  return project.id;
 }
 
 type RawLaunchedChatRow = Omit<LaunchedChatRow, 'notified_prompts'> & { notified_prompts: string };

@@ -1,6 +1,19 @@
 import type { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import {
+  archiveAgentConversation,
+  getOrCreateGlobalAgent,
+  getOrCreateMainConversation,
+  getOrCreateProjectAgent,
+  setAgentConversationChat,
+  type AgentConversationRow,
+  type AgentIdentityRow,
+} from './agent_conversation.js';
+import { resolveAgentScope } from './agent_scope.js';
 import { openDatabase } from './database.js';
 import { createRunnerHost, deleteHost } from './host.js';
 import {
@@ -21,7 +34,7 @@ import {
   restoreTurnNotice,
   type SessionAccess,
 } from './launched_chat.js';
-import { getOrCreateProject } from './project.js';
+import { getOrCreateProject, type Project } from './project.js';
 
 describe('launched_chat', () => {
   let db: Database;
@@ -55,6 +68,7 @@ describe('launched_chat', () => {
       project_id: project.id,
       title: 'Notes',
       session_access: 'children',
+      agent_id: null,
       created_at: '2026-01-01T00:00:00.000Z',
       ended_at: null,
       last_result: null,
@@ -69,6 +83,118 @@ describe('launched_chat', () => {
     expect(getLaunchedChat(db, 'chat')?.project_id).toBeNull();
     deleteLaunchedChat(db, 'chat');
     expect(getLaunchedChat(db, 'chat')).toBeNull();
+  });
+
+  describe('chats of agents', () => {
+    let project: Project;
+
+    beforeEach(() => {
+      project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
+    });
+
+    function mainConversation(agentId: string): AgentConversationRow {
+      return getOrCreateMainConversation(db, agentId, {
+        title: 'Agent',
+        provider: 'codex',
+        model: null,
+        workingDirectory: '/tmp/agent',
+      });
+    }
+
+    /** A record of an agent with a conversation that is bound to it. */
+    function agentChat(agent: AgentIdentityRow, chatId: string): AgentConversationRow {
+      const conversation = mainConversation(agent.id);
+      insertLaunchedChat(db, { chatId, hostId: null, agentId: agent.id });
+      setAgentConversationChat(db, agent.id, conversation.id, chatId);
+      return conversation;
+    }
+
+    const scope = (chatId: string) => resolveAgentScope(db, getLaunchedChat(db, chatId)!);
+
+    test('stores the agent without an access level, with the project of a project agent', () => {
+      const global = getOrCreateGlobalAgent(db);
+      insertLaunchedChat(db, { chatId: 'overseer', hostId: null, agentId: global.id });
+      expect(getLaunchedChat(db, 'overseer')).toMatchObject({
+        agent_id: global.id,
+        session_access: null,
+        project_id: null,
+      });
+
+      const agent = getOrCreateProjectAgent(db, project.uuid);
+      insertLaunchedChat(db, { chatId: 'project', hostId: null, agentId: agent.id });
+      expect(getLaunchedChat(db, 'project')?.project_id).toBe(project.id);
+    });
+
+    test('refuses a parent, an access level, an unknown agent, and a different project', () => {
+      const agent = getOrCreateProjectAgent(db, project.uuid);
+      const other = getOrCreateProject(db, 'github.com/acme/other', { origin: 'created' });
+      const input = { chatId: 'chat', hostId: null, agentId: agent.id };
+      expect(() => insertLaunchedChat(db, { ...input, sessionAccess: 'all' })).toThrow(
+        'access level'
+      );
+      expect(() => insertLaunchedChat(db, { ...input, parentChatId: 'parent' })).toThrow('parent');
+      expect(() => insertLaunchedChat(db, { ...input, projectId: other.id })).toThrow(
+        'cannot have a chat of project'
+      );
+      expect(() => insertLaunchedChat(db, { ...input, agentId: 'missing' })).toThrow(
+        'Unknown agent'
+      );
+      expect(getLaunchedChat(db, 'chat')).toBeNull();
+    });
+
+    test('gives a scope only while the conversation of the agent is bound to the chat', () => {
+      const global = getOrCreateGlobalAgent(db);
+      const overseer = agentChat(global, 'overseer');
+      expect(scope('overseer')).toEqual({ kind: 'all' });
+      const agent = getOrCreateProjectAgent(db, project.uuid);
+      const conversation = agentChat(agent, 'first');
+      expect(scope('first')).toEqual({ kind: 'project', projectId: project.id });
+
+      // The conversation of a different agent does not count.
+      setAgentConversationChat(db, global.id, overseer.id, null);
+      setAgentConversationChat(db, agent.id, conversation.id, 'overseer');
+      expect(scope('overseer')).toBeNull();
+      // The conversation was bound to a different chat.
+      expect(scope('first')).toBeNull();
+
+      setAgentConversationChat(db, agent.id, conversation.id, 'first');
+      setAgentConversationChat(db, agent.id, conversation.id, null);
+      expect(scope('first')).toBeNull();
+
+      setAgentConversationChat(db, agent.id, conversation.id, 'first');
+      archiveAgentConversation(db, agent.id, conversation.id);
+      expect(scope('first')).toBeNull();
+    });
+
+    test('a deleted agent leaves a record without a scope or an ordinary grant', () => {
+      const agent = getOrCreateProjectAgent(db, project.uuid);
+      agentChat(agent, 'chat');
+
+      // Deletes the identity and its conversations.
+      db.prepare('DELETE FROM project WHERE id = ?').run(project.id);
+
+      expect(getLaunchedChat(db, 'chat')).toMatchObject({
+        agent_id: agent.id,
+        session_access: null,
+      });
+      expect(scope('chat')).toBeNull();
+    });
+
+    test('the migration keeps the records of a version 117 database', () => {
+      db.close(false);
+      const directory = mkdtempSync(path.join(os.tmpdir(), 'launched-chat-'));
+      const file = path.join(directory, 'tim.db');
+      db = openDatabase(file);
+      insertLaunchedChat(db, { chatId: 'chat', hostId: null, sessionAccess: 'all' });
+      db.run('ALTER TABLE launched_chat DROP COLUMN agent_id');
+      db.run('UPDATE schema_version SET version = 117');
+      db.close(false);
+
+      db = openDatabase(file);
+
+      expect(getLaunchedChat(db, 'chat')).toMatchObject({ session_access: 'all', agent_id: null });
+      rmSync(directory, { recursive: true, force: true });
+    });
   });
 
   test('refuses an unknown access level', () => {

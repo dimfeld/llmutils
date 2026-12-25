@@ -15,6 +15,7 @@ import {
   listAgentMessages,
   type AgentConversationRow,
 } from '$tim/db/agent_conversation.js';
+import { resolveAgentScope } from '$tim/db/agent_scope.js';
 import { getLaunchedChat, insertLaunchedChat } from '$tim/db/launched_chat.js';
 import {
   cancelManagedLaunch,
@@ -238,9 +239,11 @@ describe('AgentConversationService', () => {
       '-v is a message',
     ]);
     expect(getLaunchedChat(db, chatId)).toMatchObject({
-      session_access: 'children',
+      agent_id: conversation.agent_id,
+      session_access: null,
       parent_chat_id: null,
     });
+    expect(resolveAgentScope(db, getLaunchedChat(db, chatId)!)).toEqual({ kind: 'all' });
     // A thread without a turn cannot be resumed.
     expect(current(conversation)).toMatchObject({ chat_id: chatId, native_id: null });
     expect(current(conversation).turn_in_progress).toBe(1);

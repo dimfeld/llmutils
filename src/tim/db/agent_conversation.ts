@@ -125,6 +125,12 @@ export function getOrCreateProjectAgent(db: Database, projectUuid: string): Agen
     .immediate();
 }
 
+export function getAgentIdentity(db: Database, agentId: string): AgentIdentityRow | null {
+  return db
+    .prepare<AgentIdentityRow, [string]>('SELECT * FROM agent_identity WHERE id = ?')
+    .get(agentId);
+}
+
 export function getAgentDefaults(db: Database, agentId: string): AgentModelChoice {
   const agent = db
     .prepare<AgentIdentityRow, [string]>('SELECT * FROM agent_identity WHERE id = ?')

@@ -3,6 +3,12 @@ import type { Database } from 'bun:sqlite';
 
 import type { ManagedMachineProvider, TimConfig } from '$tim/configSchema.js';
 
+import {
+  getAgentConversation,
+  getAgentIdentity,
+  setAgentConversationChat,
+  type AgentConversationRow,
+} from '$tim/db/agent_conversation.js';
 import type { HostRow } from '$tim/db/host.js';
 import {
   deleteLaunchedChat,
@@ -10,7 +16,7 @@ import {
   type SessionAccess,
 } from '$tim/db/launched_chat.js';
 import { getManagedLaunch, type ManagedLaunchTarget } from '$tim/db/managed_machine.js';
-import { getProjectById } from '$tim/db/project.js';
+import { getProjectById, getProjectByUuid } from '$tim/db/project.js';
 import { recordRecentDirectory } from '$tim/db/recent_directory.js';
 import {
   SESSION_TOOL_LIMITS,
@@ -52,6 +58,12 @@ export interface ChatLaunchOrigin {
   parentChatId?: string;
   /** Permits the chat to use the session tools. */
   sessionAccess?: SessionAccess;
+  /**
+   * The chat is the process of this agent conversation. The launch binds the conversation to it, and
+   * the chat gets the session tools with the scope of the agent. Not with `parentChatId` or
+   * `sessionAccess`.
+   */
+  agentConversationId?: string;
 }
 
 export interface LaunchChatRequest {
@@ -71,7 +83,7 @@ export interface LaunchChatRequest {
   model?: string;
   initialPrompt?: string;
   title?: string;
-  /** When set, the chat gets a `launched_chat` record. */
+  /** Who started the chat and its permission. A chat of a project always gets a record. */
   origin?: ChatLaunchOrigin;
   /** Run the chat of the project on a managed machine of this provider. */
   provider?: ManagedMachineProvider;
@@ -129,7 +141,7 @@ export class ChatLaunchError extends Error {
 export function getSessionToolSet(
   origin: ChatLaunchOrigin | undefined
 ): SessionToolSet | undefined {
-  if (origin?.sessionAccess) return 'manager';
+  if (origin?.sessionAccess || origin?.agentConversationId) return 'manager';
   return origin?.parentChatId ? 'child' : undefined;
 }
 
@@ -172,8 +184,13 @@ export async function launchChat(
     throw new ChatLaunchError('Choose either a project or a directory for the chat.', 400);
   }
 
+  const conversation = requireAgentConversation(request, deps.db);
   const provider = request.provider ?? getPolicyProvider(request, deps.db);
   if (provider) {
+    if (conversation) {
+      // The conversation cannot be bound before the machine exists.
+      throw new ChatLaunchError('The chat of an agent cannot run on a managed machine.', 400);
+    }
     return queueManagedChat(request, provider, deps);
   }
   if (request.pullRequest || request.chatId !== undefined) {
@@ -220,7 +237,7 @@ export async function launchChat(
     assertPromptLength(prompt);
 
     if (selected.kind === 'server') {
-      await startWithRecord(request, { chatId, hostId }, deps, async () => {
+      await startWithRecord(request, { chatId, hostId, conversation }, deps, async () => {
         const result = await spawnProjectChatProcess(
           { ...common, cwd: selected.path, prompt, projectKind: selected.projectKind },
           deps.spawn
@@ -235,7 +252,7 @@ export async function launchChat(
     if (!deps.remoteLaunchClient) {
       throw new ChatLaunchError(`Host ${selected.host!.name} is offline.`, 400);
     }
-    await startWithRecord(request, { chatId, hostId }, deps, () =>
+    await startWithRecord(request, { chatId, hostId, conversation }, deps, () =>
       runRemoteLaunch(selected.host!, deps, {
         kind: 'chat',
         target: {
@@ -276,7 +293,7 @@ export async function launchChat(
     ...common,
   };
 
-  const cwd = await startWithRecord(request, { chatId, hostId }, deps, async () => {
+  const cwd = await startWithRecord(request, { chatId, hostId, conversation }, deps, async () => {
     if (resolved.kind === 'runner') {
       return (await runRemoteLaunch(resolved.host, deps, spec)) ?? directory!;
     }
@@ -291,6 +308,34 @@ export async function launchChat(
     recordRecentDirectory(deps.db, hostId, cwd);
   }
   return { status: 'started', chatId, hostId };
+}
+
+/**
+ * The conversation of an agent chat, or null for other chats. Checks that the agent can have the
+ * requested chat.
+ */
+function requireAgentConversation(
+  request: LaunchChatRequest,
+  db: Database
+): AgentConversationRow | null {
+  const { origin } = request;
+  const conversationId = origin?.agentConversationId;
+  if (conversationId === undefined) return null;
+  const refuse = (message: string): ChatLaunchError => new ChatLaunchError(message, 400);
+  if (origin!.parentChatId !== undefined || origin!.sessionAccess !== undefined) {
+    throw refuse('The chat of an agent cannot have an access level or a parent.');
+  }
+  const conversation = getAgentConversation(db, conversationId);
+  if (!conversation) throw refuse(`Unknown agent conversation: ${conversationId}`);
+  if (conversation.archived_at) throw refuse('The agent conversation is archived.');
+  const identity = getAgentIdentity(db, conversation.agent_id)!;
+  if (identity.scope === 'project') {
+    const project = getProjectByUuid(db, identity.project_uuid!);
+    if (!project || request.projectId !== project.id) {
+      throw refuse('A project agent can start only a chat of its own project, not in a directory.');
+    }
+  }
+  return conversation;
 }
 
 /** The provider of the project policy for a project chat without a host choice. */
@@ -372,33 +417,52 @@ function queueManagedChat(
 }
 
 /**
- * Run `start`. A chat with an origin gets its `launched_chat` record before the start, because the
- * session can connect before the start returns. The record is deleted when the start fails, but not
- * when the chat may still appear.
+ * Run `start`. A chat of a project, and a chat with the session tools, gets its `launched_chat`
+ * record before the start, because the session can connect before the start returns. The chat of an
+ * agent also gets the binding of its conversation. A failed start undoes both, but not when the chat
+ * may still appear.
  */
 async function startWithRecord<T>(
   request: LaunchChatRequest,
-  chat: { chatId: string; hostId: string | null },
+  chat: { chatId: string; hostId: string | null; conversation: AgentConversationRow | null },
   deps: ChatLaunchDeps,
   start: () => Promise<T>
 ): Promise<T> {
   const { origin } = request;
-  if (!origin || !getSessionToolSet(origin)) {
+  const { chatId, hostId, conversation } = chat;
+  if (request.projectId === undefined && !getSessionToolSet(origin)) {
     return start();
   }
 
-  insertLaunchedChat(deps.db, {
-    ...chat,
-    parentChatId: origin.parentChatId,
-    sessionAccess: origin.sessionAccess,
-    projectId: request.projectId,
-    title: request.title,
-  });
+  const { db } = deps;
+  const previousChatId = db
+    .transaction((): string | null => {
+      insertLaunchedChat(db, {
+        chatId,
+        hostId,
+        parentChatId: origin?.parentChatId,
+        sessionAccess: origin?.sessionAccess,
+        agentId: conversation?.agent_id,
+        projectId: request.projectId,
+        title: request.title,
+      });
+      if (!conversation) return null;
+      // Read here, because the binding can change during the checks of the host.
+      const previous = getAgentConversation(db, conversation.id)!.chat_id;
+      setAgentConversationChat(db, conversation.agent_id, conversation.id, chatId);
+      return previous;
+    })
+    .immediate();
   try {
     return await start();
   } catch (err) {
     if (!(err instanceof ChatLaunchError && err.unconfirmedChatId)) {
-      deleteLaunchedChat(deps.db, chat.chatId);
+      db.transaction(() => {
+        if (conversation && getAgentConversation(db, conversation.id)?.chat_id === chatId) {
+          setAgentConversationChat(db, conversation.agent_id, conversation.id, previousChatId);
+        }
+        deleteLaunchedChat(db, chatId);
+      }).immediate();
     }
     throw err;
   }

@@ -319,6 +319,19 @@ describe.skipIf(process.platform !== 'linux')('managed launch service', { timeou
     });
   });
 
+  test('a chat without an origin gets the record of its project, without tools', async () => {
+    startService();
+    const { chatId } = await start();
+    await waitForState(chatId, 'running');
+
+    expect(launches[0].args).not.toContain('--session-tools');
+    expect(getLaunchedChat(db, chatId)).toMatchObject({
+      project_id: projectId,
+      parent_chat_id: null,
+      session_access: null,
+    });
+  });
+
   test('a policy change refuses a waiting child chat, and records its end', async () => {
     maxActiveMachines = 0;
     startService();

@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { invokeCommand } from '#lib/test-utils/invoke_command.js';
 import { openDatabase } from '$tim/db/database.js';
+import {
+  getAgentConversation,
+  getOrCreateGlobalAgent,
+  getOrCreateMainConversation,
+} from '$tim/db/agent_conversation.js';
 import { getLaunchedChat } from '$tim/db/launched_chat.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { upsertPrStatus } from '$tim/db/pr_status.js';
@@ -76,17 +81,41 @@ describe('startChatOnHost', () => {
     });
   });
 
-  test('does not accept a parent session', async () => {
+  test('does not accept a parent session or an agent grant', async () => {
+    const agent = getOrCreateGlobalAgent(db);
+    const conversation = getOrCreateMainConversation(db, agent.id, {
+      title: 'Overseer',
+      provider: 'codex',
+      model: null,
+      workingDirectory: dir,
+    });
     const request = {
       hostId: null,
       projectId,
       executor: 'claude' as const,
       parentChatId: 'other-chat',
-      origin: { parentChatId: 'other-chat', sessionAccess: 'all' },
+      agentId: agent.id,
+      agentConversationId: conversation.id,
+      origin: { parentChatId: 'other-chat', agentConversationId: conversation.id },
     };
     const result = await invokeCommand(startChatOnHost, request);
     expect(spawnMock).toHaveBeenCalledTimes(1);
-    expect(getLaunchedChat(db, result.chatId)).toBeNull();
+    expect(spawnMock.mock.calls[0]?.[0]).not.toHaveProperty('sessionTools');
+    // Only the record of the project of the chat, without a permission.
+    expect(getLaunchedChat(db, result.chatId)).toMatchObject({
+      project_id: projectId,
+      parent_chat_id: null,
+      session_access: null,
+      agent_id: null,
+    });
+    expect(getAgentConversation(db, conversation.id)?.chat_id).toBeNull();
+
+    for (const sessionAccess of ['agent', 'project']) {
+      await expect(
+        invokeCommand(startChatOnHost, { ...request, sessionAccess: sessionAccess as 'all' })
+      ).rejects.toThrow();
+    }
+    expect(spawnMock).toHaveBeenCalledTimes(1);
   });
 
   test('reads the pull request of the project for a managed chat', async () => {

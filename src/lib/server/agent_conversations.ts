@@ -534,7 +534,7 @@ export class AgentConversationService {
           chatId,
           hostId: hub?.getServerHostId() ?? null,
           title: conversation.title,
-          sessionAccess: 'children',
+          agentId: conversation.agent_id,
         });
         // The new process controls the sessions that the agent started before.
         if (childSourceChatId) this.moveChildren(childSourceChatId, chatId);

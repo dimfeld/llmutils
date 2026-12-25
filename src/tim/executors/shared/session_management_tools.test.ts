@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -8,6 +9,12 @@ import { HeadlessAdapter } from '../../../logging/headless_adapter.js';
 import { SESSION_TOOLS_NOT_GRANTED_ERROR } from '../../../logging/session_tool_requests.js';
 import { createRecordingAdapter } from '../../../logging/test_helpers.js';
 import { chatLaunchSpecSchema } from '../../launch/launch_request.js';
+import {
+  closeClaudeMcpParentServer,
+  createClaudeMcpParentServer,
+} from '../claude_code/claude_mcp_parent_server.js';
+import { cleanupForTests, createClaudeMcpServer, setParentSocket } from '../claude_code/tim_mcp.js';
+import { createSessionManagementToolProvider } from '../codex_cli/session_management_dynamic_tools.js';
 import { END_SESSION_TOOL_NAME } from './end_session_tool.js';
 import { createSessionManagementTools } from './session_management_handler.js';
 import {
@@ -112,6 +119,70 @@ describe('session management tools', () => {
         ).rejects.toThrow(SESSION_TOOLS_NOT_GRANTED_ERROR);
       } finally {
         await adapter.destroy();
+      }
+    });
+  });
+
+  describe('provider adapters', () => {
+    const valid = { prompt: 'Hi', project: 'app' };
+    const extras = [
+      { agentId: 'a' },
+      { role: 'overseer' },
+      { sessionAccess: 'all' },
+      { scope: 'project' },
+    ];
+
+    test('Codex passes a valid start and refuses extra fields', async () => {
+      const handler = vi.fn(async () => 'started');
+      const provider = createSessionManagementToolProvider({ toolSet: 'manager', handler });
+      const call = (args: Record<string, string>) =>
+        provider.handler({
+          threadId: 'thread',
+          turnId: 'turn',
+          callId: 'call',
+          tool: 'StartTimSession',
+          arguments: args,
+        });
+
+      expect(await call(valid)).toMatchObject({ success: true });
+      for (const extra of extras) {
+        expect(await call({ ...valid, ...extra })).toMatchObject({ success: false });
+      }
+      expect(handler.mock.calls).toEqual([['StartTimSession', valid]]);
+    });
+
+    test('Claude passes a valid start and refuses extra fields', async () => {
+      const handler = vi.fn(async () => 'started');
+      const child = createClaudeMcpServer({
+        interactiveApprovalEnabled: false,
+        sessionToolSet: 'manager',
+      });
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'tim-session-adapter-test-'));
+      const socketPath = path.join(directory, 'parent.sock');
+      const resources = await createClaudeMcpParentServer(socketPath, {
+        allowedToolsMap: new Map(),
+        interactiveApprovalEnabled: false,
+        sessionManagementTools: { toolSet: 'manager', handler },
+        handlePermissionRequest: async () => {},
+      });
+      const socket = net.createConnection(socketPath);
+      try {
+        await new Promise<void>((resolve) => socket.once('connect', resolve));
+        setParentSocket(socket);
+        const start = child.toolExecutors.get('StartTimSession')!;
+
+        await expect(start(valid)).resolves.toEqual({
+          content: [{ type: 'text', text: 'started' }],
+        });
+        for (const extra of extras) {
+          await expect(start({ ...valid, ...extra })).resolves.toMatchObject({ isError: true });
+        }
+        expect(handler.mock.calls).toEqual([['StartTimSession', valid]]);
+      } finally {
+        socket.destroy();
+        cleanupForTests();
+        await closeClaudeMcpParentServer(resources);
+        await rm(directory, { recursive: true, force: true });
       }
     });
   });

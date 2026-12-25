@@ -2,6 +2,7 @@ import type * as z from 'zod/v4';
 
 import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
 import { formatMessageAsMarkdown } from '#lib/utils/session_export.js';
+import { resolveAgentScope } from '$tim/db/agent_scope.js';
 import { getHost, resolveHostReference } from '$tim/db/host.js';
 import {
   getLaunchedChat,
@@ -43,6 +44,7 @@ import {
   type SessionToolTarget,
 } from './session_tool_state.js';
 import {
+  findProjectReference,
   formatSessionTargets,
   projectLabel,
   resolveProjectReference,
@@ -55,11 +57,23 @@ export interface SessionToolServiceDeps extends ChatLaunchDeps {
   now?: () => number;
 }
 
+/** What a session can do with the session tools. */
+type CallerAccess =
+  /** Start, list, and read. Message and stop only its own child sessions. */
+  | { kind: 'children' }
+  /** Also message and stop each chat session but itself. */
+  | { kind: 'all' }
+  /** As `all`, only for the sessions of one project, and without directories. */
+  | { kind: 'project'; projectId: number }
+  /** Only a message to the parent. */
+  | { kind: 'parent'; parentChatId: string };
+
 /** The session that sent a request, with the record that authorizes it. */
 interface Caller {
   connectionId: string;
   session: Readonly<SessionData>;
   row: LaunchedChatRow;
+  access: CallerAccess;
 }
 
 const NO_PERMISSION_ERROR = 'This session does not have permission to use the session tools.';
@@ -67,7 +81,8 @@ const NO_PERMISSION_ERROR = 'This session does not have permission to use the se
 /**
  * Runs the session tools of authorized chats and of child sessions. The `launched_chat` record of
  * the connection that sent a request is the only authorization. A chat ID in `session_info` is a
- * claim, so the session must also be on the host of the record.
+ * claim, so the session must also be on the host of the record. For the chat of an agent, the record
+ * names the agent, and the binding of its conversation must also be current.
  */
 export class SessionToolService {
   private readonly lookup: LaunchedChatLookup;
@@ -112,15 +127,23 @@ export class SessionToolService {
       this.granted.delete(session.connectionId);
       return;
     }
-    if (this.granted.has(session.connectionId) || !this.authorizedRow(session)) return;
+    if (this.granted.has(session.connectionId) || !this.authorize(session)) return;
     if (this.deps.manager.sendSessionToolsGranted(session.connectionId)) {
       this.granted.add(session.connectionId);
     }
   }
 
-  private authorizedRow(session: Readonly<SessionData>): LaunchedChatRow | null {
+  private authorize(session: Readonly<SessionData>): Pick<Caller, 'row' | 'access'> | null {
     const row = this.lookup.rowForSession(session);
-    return row && (row.session_access || row.parent_chat_id) ? row : null;
+    const access = row && this.accessOfRow(row);
+    return row && access ? { row, access } : null;
+  }
+
+  private accessOfRow(row: LaunchedChatRow): CallerAccess | null {
+    // The chat of an agent never gets the permission of an ordinary or child chat.
+    if (row.agent_id !== null) return resolveAgentScope(this.deps.db, row);
+    if (row.session_access) return { kind: row.session_access };
+    return row.parent_chat_id ? { kind: 'parent', parentChatId: row.parent_chat_id } : null;
   }
 
   private async handleRequest(request: SessionToolRequestEvent): Promise<void> {
@@ -135,15 +158,15 @@ export class SessionToolService {
 
   private async runTool(request: SessionToolRequestEvent): Promise<string> {
     const session = this.deps.manager.getStoredSession(request.connectionId);
-    const row = session ? this.authorizedRow(session) : null;
-    if (!session || !row) throw new Error(NO_PERMISSION_ERROR);
+    const authorization = session ? this.authorize(session) : null;
+    if (!session || !authorization) throw new Error(NO_PERMISSION_ERROR);
     if (!isSessionManagementToolName(request.tool)) {
       throw new Error(`Unknown session tool: ${request.tool}`);
     }
-    const caller: Caller = { connectionId: request.connectionId, session, row };
+    const caller: Caller = { connectionId: request.connectionId, session, ...authorization };
     return runSessionManagementTool(
       {
-        toolSet: row.session_access ? 'manager' : 'child',
+        toolSet: caller.access.kind === 'parent' ? 'child' : 'manager',
         handler: (tool, args) => this.dispatch(caller, tool, args),
       },
       request.tool,
@@ -164,21 +187,23 @@ export class SessionToolService {
           (hostId) => this.isHostOnline(hostId),
           this.deps.config
             ? { config: this.deps.config, serviceAvailable: Boolean(this.deps.managedLaunches) }
-            : null
+            : null,
+          caller.access.kind === 'project' ? caller.access.projectId : undefined
         );
       case 'StartTimSession':
         return this.startSession(caller, args as z.infer<typeof startSessionArgumentsSchema>);
       case 'ListTimSessions':
         return this.listSessions(caller, args as z.infer<typeof listSessionsArgumentsSchema>);
       case 'ReadTimSession':
-        return this.readSession(args as z.infer<typeof readSessionArgumentsSchema>);
+        return this.readSession(caller, args as z.infer<typeof readSessionArgumentsSchema>);
       case 'SendTimSessionMessage':
-        return caller.row.session_access
-          ? this.sendMessage(caller, args as z.infer<typeof sendSessionMessageArgumentsSchema>)
-          : this.sendParentMessage(
+        return caller.access.kind === 'parent'
+          ? this.sendParentMessage(
+              caller.access.parentChatId,
               caller,
               args as z.infer<typeof sendParentMessageArgumentsSchema>
-            );
+            )
+          : this.sendMessage(caller, args as z.infer<typeof sendSessionMessageArgumentsSchema>);
       case 'StopTimSession':
         return this.stopSession(caller, args as z.infer<typeof stopSessionArgumentsSchema>);
     }
@@ -189,6 +214,11 @@ export class SessionToolService {
     args: z.infer<typeof startSessionArgumentsSchema>
   ): Promise<string> {
     const { db } = this.deps;
+    if (caller.access.kind === 'project' && args.directory) {
+      throw new Error(
+        'This session can only start sessions in its own project, not in a directory.'
+      );
+    }
     if (args.project && args.directory) {
       throw new Error('Give a project or a directory, not both.');
     }
@@ -245,6 +275,9 @@ export class SessionToolService {
   }
 
   private resolveStartProject(caller: Caller, reference: string | undefined): Project {
+    if (caller.access.kind === 'project') {
+      return this.resolveOwnProject(caller.access.projectId, reference);
+    }
     if (reference) return resolveProjectReference(this.deps.db, reference);
     const projectId = caller.row.project_id ?? caller.session.projectId;
     const project = projectId === null ? null : getProjectById(this.deps.db, projectId);
@@ -252,6 +285,25 @@ export class SessionToolService {
       throw new Error('This session has no project. Give a project or a directory.');
     }
     return project;
+  }
+
+  /** The error does not name other projects. */
+  private resolveOwnProject(projectId: number, reference: string | undefined): Project {
+    const project = getProjectById(this.deps.db, projectId)!;
+    if (reference && findProjectReference(this.deps.db, reference)?.id !== projectId) {
+      throw new Error(
+        `This session can only start sessions in its own project: ${projectLabel(project)}.`
+      );
+    }
+    return project;
+  }
+
+  /**
+   * A project agent sees only the sessions whose server record has its project. The project that a
+   * session reports is a claim.
+   */
+  private canSee(caller: Caller, projectId: number | null | undefined): boolean {
+    return caller.access.kind !== 'project' || caller.access.projectId === projectId;
   }
 
   private listSessions(caller: Caller, args: z.infer<typeof listSessionsArgumentsSchema>): string {
@@ -274,7 +326,7 @@ export class SessionToolService {
 
     // A chat that waits for a managed machine has no record and no session yet.
     const waiting = listWaitingManagedLaunchesOfParent(this.deps.db, caller.row.chat_id).filter(
-      (launch) => !targets.has(launch.request_id)
+      (launch) => !targets.has(launch.request_id) && this.canSee(caller, launch.project_id)
     );
     const waitingLines = waiting.map((launch) =>
       [
@@ -286,6 +338,7 @@ export class SessionToolService {
     );
 
     const sorted = [...targets.values()]
+      .filter((target) => this.canSee(caller, target.row?.project_id))
       .map((target) => ({ target, activityMs: this.lastActivityMs(target) }))
       .toSorted((a, b) => b.activityMs - a.activityMs);
     if (sorted.length === 0 && waitingLines.length === 0) {
@@ -308,7 +361,7 @@ export class SessionToolService {
         ...(target.session && !isChatSession(target.session)
           ? [`  Command: ${target.session.sessionInfo.command}`]
           : []),
-        `  Project: ${this.projectName(target)}`,
+        `  Project: ${this.projectName(caller, target)}`,
         `  Host: ${sessionHostName(this.deps.db, target)}`,
         `  Started: ${started}`,
         `  Last activity: ${new Date(activityMs).toISOString()}`,
@@ -319,8 +372,8 @@ export class SessionToolService {
     return [header, ...lines, ...waitingLines].join('\n');
   }
 
-  private readSession(args: z.infer<typeof readSessionArgumentsSchema>): string {
-    const target = this.requireTarget(args.sessionId);
+  private readSession(caller: Caller, args: z.infer<typeof readSessionArgumentsSchema>): string {
+    const target = this.requireTarget(caller, args.sessionId);
     const limit = args.maxCharacters ?? SESSION_TOOL_LIMITS.readDefaultCharacters;
     const prompts = target.session ? describePrompts(target.session) : [];
     return [
@@ -395,11 +448,11 @@ export class SessionToolService {
   }
 
   private sendParentMessage(
+    parentChatId: string,
     caller: Caller,
     args: z.infer<typeof sendParentMessageArgumentsSchema>
   ): string {
-    const parentId = caller.row.parent_chat_id;
-    const target = parentId ? this.lookup.find(parentId) : null;
+    const target = this.lookup.find(parentChatId);
     if (!target) throw new Error('The session that started this session ended.');
     this.deliverMessage(caller, target, args.message);
     return 'The message was sent to the session that started this session.';
@@ -454,30 +507,35 @@ export class SessionToolService {
     return `The ${args.force ? 'forced stop' : 'stop'} of session ${target.id} was requested.`;
   }
 
-  private requireTarget(sessionId: string): SessionToolTarget {
+  /**
+   * The target of a tool. A session that the caller cannot see gives the same error as an ID that
+   * does not exist. Call it before the tool reads any content of the session.
+   */
+  private requireTarget(caller: Caller, sessionId: string): SessionToolTarget {
     const target = this.lookup.find(sessionId);
+    if (target && this.canSee(caller, target.row?.project_id)) return target;
     if (!target) {
-      const state = getManagedLaunch(this.deps.db, sessionId)?.state;
-      if (state === 'queued' || state === 'assigned') {
+      const launch = getManagedLaunch(this.deps.db, sessionId);
+      const isWaiting = launch?.state === 'queued' || launch?.state === 'assigned';
+      if (isWaiting && this.canSee(caller, launch.project_id)) {
         throw new Error(
           `Session ${sessionId} is queued: it has not started yet. It waits for a managed machine. Try again later.`
         );
       }
-      throw new Error(`Session ${sessionId} not found. Use ListTimSessions to see the sessions.`);
     }
-    return target;
+    throw new Error(`Session ${sessionId} not found. Use ListTimSessions to see the sessions.`);
   }
 
   /** The target of a message or a stop. Refuses a target that the access level does not permit. */
   private requireControlledTarget(caller: Caller, sessionId: string): SessionToolTarget {
-    const target = this.requireTarget(sessionId);
+    const target = this.requireTarget(caller, sessionId);
     if (
       target.session?.connectionId === caller.connectionId ||
       target.row?.chat_id === caller.row.chat_id
     ) {
       throw new Error('The target is this session. Select a different session.');
     }
-    if (caller.row.session_access !== 'all') {
+    if (caller.access.kind === 'children') {
       if (target.row?.parent_chat_id !== caller.row.chat_id) {
         throw new Error(
           `This session did not start session ${target.id}, so it can only read it. It cannot send messages to it or stop it.`
@@ -509,8 +567,9 @@ export class SessionToolService {
     return target.row ? Date.parse(target.row.ended_at ?? target.row.created_at) : 0;
   }
 
-  private projectName(target: SessionToolTarget): string {
-    const projectId = target.session?.projectId ?? target.row?.project_id ?? null;
+  private projectName(caller: Caller, target: SessionToolTarget): string {
+    const reported = caller.access.kind === 'project' ? null : target.session?.projectId;
+    const projectId = reported ?? target.row?.project_id ?? null;
     const project = projectId === null ? null : getProjectById(this.deps.db, projectId);
     return project ? projectLabel(project) : 'none';
   }
