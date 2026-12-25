@@ -548,6 +548,8 @@ export async function loadConfig(
       delete configRecord.runner;
       // A checkout cannot change the provider account or the capacity limit.
       delete configRecord.managedMachines;
+      // A checkout cannot move the directory of the overseer.
+      delete configRecord.overseer;
     }
     if (options.stripSlack) {
       delete configRecord.slack;
@@ -767,6 +769,8 @@ export async function loadEffectiveConfig(
       globalConfig?.runner ?? (configIsGlobal ? config?.runner : undefined);
     const machineLocalManagedMachines =
       globalConfig?.managedMachines ?? (configIsGlobal ? config?.managedMachines : undefined);
+    const machineLocalOverseer =
+      globalConfig?.overseer ?? (configIsGlobal ? config?.overseer : undefined);
     const machineLocalSlack = globalConfig?.slack ?? (configIsGlobal ? config?.slack : undefined);
     const machineLocalGitHubWebhooks =
       globalConfig?.githubWebhooks ?? (configIsGlobal ? config?.githubWebhooks : undefined);
@@ -840,6 +844,14 @@ export async function loadEffectiveConfig(
       effectiveConfig = { ...effectiveConfig, managedMachines: machineLocalManagedMachines };
     } else {
       const { managedMachines: _stripped, ...rest } = effectiveConfig;
+      effectiveConfig = rest as TimConfig;
+    }
+
+    // Restore the overseer settings from the global config; repo/local configs cannot set them.
+    if (machineLocalOverseer !== undefined) {
+      effectiveConfig = { ...effectiveConfig, overseer: machineLocalOverseer };
+    } else {
+      const { overseer: _stripped, ...rest } = effectiveConfig;
       effectiveConfig = rest as TimConfig;
     }
 

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
+import { clearConfigCache } from '$tim/configLoader.js';
 import {
   getAgentConversation,
   listAgentMessages,
@@ -64,6 +65,9 @@ for (const { name: providerName, choice } of PROVIDERS) {
         await fs.mkdir(configDir, { recursive: true });
         await fs.writeFile(path.join(configDir, 'config.yml'), `timPath: ${executable}\n`);
 
+        // Without this, a launch can use the `timPath` of the provider that ran before.
+        clearConfigCache();
+
         db = new Database(':memory:');
         runMigrations(db);
       });
@@ -81,9 +85,15 @@ for (const { name: providerName, choice } of PROVIDERS) {
         service.setOverseerDefaults(choice);
       }
 
-      async function startServer(idleTimeoutMs: number) {
+      async function startServer(idleTimeoutMs: number, overseerDirectory?: string) {
         const manager = new SessionManager(db);
-        const service = new AgentConversationService({ db, manager, hub: null, idleTimeoutMs });
+        const service = new AgentConversationService({
+          db,
+          manager,
+          hub: null,
+          idleTimeoutMs,
+          overseerDirectory,
+        });
         service.start();
         const discovery = new SessionDiscoveryClient(manager);
         await discovery.start();
@@ -92,6 +102,7 @@ for (const { name: providerName, choice } of PROVIDERS) {
           [...manager.getStoredSessions()].some((session) => session.status === 'active');
         return {
           service,
+          manager,
           isRunning,
           async stop(): Promise<void> {
             for (const session of manager.getStoredSessions()) {
@@ -238,14 +249,114 @@ for (const { name: providerName, choice } of PROVIDERS) {
             await turn('/compact');
             await server.stop();
             server = await startServer(60_000);
+            // A small model can follow the earlier "ok" instruction again after a compaction.
             await turn(
-              'Which word did I ask you to remember? Do not use a tool. Reply with only the word.'
+              'New question, do not reply "ok": which word did I ask you to remember? Do not use a tool. Reply with only the word.'
             );
 
             expect(messages().at(-1)!.content.toLowerCase()).toContain('pelican');
             expect(state()).toMatchObject({ native_id: sessionId, last_error: null });
           } finally {
             await server.stop();
+          }
+        },
+        TURN_TIMEOUT_MS * 4
+      );
+
+      test.each([
+        ['the default directory', false],
+        ['a custom directory outside the working directory', true],
+      ])(
+        'recalls the current notes in a fresh task, with %s',
+        async (_label, custom) => {
+          // The Codex sandbox can always write below /tmp, so this directory is not there. It is
+          // below `node_modules`, which version control ignores.
+          const cacheDirectory = fileURLToPath(
+            new URL('../../../node_modules/.cache', import.meta.url)
+          );
+          await fs.mkdir(cacheDirectory, { recursive: true });
+          const directory = await fs.mkdtemp(path.join(cacheDirectory, 'agent-memory-'));
+          const overseerDirectory = custom ? directory : undefined;
+          const memory = custom
+            ? path.join(directory, 'memory')
+            : path.join(tempDir, 'config', 'tim', 'agents', 'overseer', 'memory');
+          await fs.rm(memory, { recursive: true, force: true });
+          if (custom) {
+            await fs.mkdir(memory, { recursive: true });
+            await fs.writeFile(
+              path.join(memory, 'MEMORY.md'),
+              '- [Favorite fruit](favorite-fruit.md) — the favorite fruit of the user\n'
+            );
+            await fs.writeFile(
+              path.join(memory, 'favorite-fruit.md'),
+              'The favorite fruit of the user is the persimmon.\n'
+            );
+          }
+          // With a custom directory, the first conversation is older than the setting, so it
+          // writes outside its working directory.
+          let server = await startServer(60_000);
+          try {
+            reset(server.service);
+            const main = server.service.getOrCreateOverseer();
+            const turn = async (conversationId: string, text: string): Promise<string> => {
+              await server.service.sendMessage(conversationId, text);
+              await waitUntil(() => {
+                const { state } = server.service.getStatus(conversationId);
+                if (state === 'waiting') {
+                  const prompts = [...server.manager.getStoredSessions()].flatMap(
+                    (session) => session.activePrompts
+                  );
+                  throw new Error(`Permission prompt: ${JSON.stringify(prompts)}`);
+                }
+                return state === 'idle';
+              }, TURN_TIMEOUT_MS);
+              return listAgentMessages(db, main.agent_id, conversationId)
+                .at(-1)!
+                .content.toLowerCase();
+            };
+            await server.stop();
+            server = await startServer(60_000, overseerDirectory);
+            expect(main.working_directory).not.toBe(directory);
+
+            // With a custom directory, ask for shell commands. The approval handler accepts a patch
+            // in the memory directory, so only a command depends on the Codex sandbox setting.
+            // When Codex reviews escalated commands itself, a missing setting gives no prompt.
+            const tool = custom
+              ? ' Change the files with shell commands only, not with a patch or edit tool.'
+              : '';
+            await turn(
+              main.id,
+              `Save two facts in your memory notes: my deploy day is Tuesday, and my pet is a ferret.${tool}`
+            );
+            await turn(
+              main.id,
+              `Correction: my deploy day is Friday, not Tuesday. Also forget my pet, and delete that note.${tool}`
+            );
+
+            const notes = await Promise.all(
+              (await fs.readdir(memory)).map((name) => fs.readFile(path.join(memory, name), 'utf8'))
+            );
+            const saved = notes.join('\n').toLowerCase();
+            expect(saved).toContain('friday');
+            // A small model sometimes also writes the old day as history, so only the answer of
+            // the fresh task shows which day is current.
+            expect(saved).not.toContain('ferret');
+            if (custom) expect(saved).toContain('persimmon');
+
+            const task = server.service.createOverseerTask();
+            expect(task.working_directory).toBe(custom ? directory : main.working_directory);
+            const answer = await turn(
+              task.id,
+              'From your memory notes: what is my deploy day, what is my pet, and what is my favorite fruit? Say "unknown" for a fact that you do not have.'
+            );
+            expect(answer).toContain('friday');
+            expect(answer).not.toContain('tuesday');
+            expect(answer).not.toContain('ferret');
+            expect(answer).toContain(custom ? 'persimmon' : 'unknown');
+            expect(db.query('SELECT count(*) AS count FROM plan').get()).toEqual({ count: 0 });
+          } finally {
+            await server.stop();
+            await fs.rm(directory, { recursive: true, force: true });
           }
         },
         TURN_TIMEOUT_MS * 4

@@ -153,6 +153,7 @@ The Claude executor keeps a session that a later process can resume when `Execut
 - It checks the `session_id` of each `system/init`. On a different ID, it reports both IDs, stops the process, fails the run, and sends no more output of the process.
 - A failed start or resume ends the run with an error that names the cause, for example `Could not resume Claude session <id>: No conversation found ...`. There is no retry and no new session. Claude reports this as a `result` with `startup_failure_reason`, which gives no `agent_session_end`, because no agent ran.
 - Allow-all has no effect, and interactive approval is on also without `permissionsMcp.enabled` (`CLAUDE_CODE_MCP` still overrides it). See [permissions](agent-conversations.md#permissions).
+- The automatic memory of Claude Code is off, and the memory directory of the agent is an additional directory (`--add-dir`). See [memory](agent-conversations.md#memory).
 - A model that is not a Claude model is an error. There is no fallback to the default model.
 - The tools of the bridge are the same after a start and after a resume, because each process gets them again.
 - A turn that fails ends with `agent_session_end` without success. Claude exits with an error code when its last turn failed, so this code alone does not fail the run.

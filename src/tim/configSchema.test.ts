@@ -2342,3 +2342,16 @@ test('quality accepts only hobby or production without a schema default', () => 
   expect(getDefaultConfig().quality).toBe('production');
   expect(() => timConfigSchema.parse({ quality: 'relaxed' })).toThrow();
 });
+
+describe('overseer config', () => {
+  test.each([{}, { directory: '/notes' }, { directory: '~/notes' }])('accepts %j', (overseer) => {
+    expect(timConfigSchema.parse({ overseer }).overseer).toEqual(overseer);
+  });
+
+  test.each([{ directory: 'notes' }, { directory: '' }, { directory: '~' }, { other: true }])(
+    'rejects %j',
+    (overseer) => {
+      expect(timConfigSchema.safeParse({ overseer }).success).toBe(false);
+    }
+  );
+});

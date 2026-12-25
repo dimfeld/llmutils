@@ -68,6 +68,7 @@ describe('AgentConversationService', () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-conversations-test-'));
     process.env.XDG_CACHE_HOME = path.join(tempDir, 'cache');
     process.env.XDG_DATA_HOME = path.join(tempDir, 'data');
+    process.env.XDG_CONFIG_HOME = path.join(tempDir, 'config');
     db = new Database(':memory:');
     db.run('PRAGMA foreign_keys = ON');
     runMigrations(db);
@@ -90,6 +91,8 @@ describe('AgentConversationService', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
     process.env.XDG_CACHE_HOME = originalEnv.XDG_CACHE_HOME;
     process.env.XDG_DATA_HOME = originalEnv.XDG_DATA_HOME;
+    process.env.XDG_CONFIG_HOME = originalEnv.XDG_CONFIG_HOME;
+    if (originalEnv.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME;
     if (originalEnv.XDG_CACHE_HOME === undefined) delete process.env.XDG_CACHE_HOME;
     if (originalEnv.XDG_DATA_HOME === undefined) delete process.env.XDG_DATA_HOME;
   });
@@ -205,7 +208,7 @@ describe('AgentConversationService', () => {
     const conversation = service.getOrCreateOverseer();
     expect(service.getOrCreateOverseer().id).toBe(conversation.id);
     expect(launches).toHaveLength(0);
-    const directory = path.join(tempDir, 'data', 'tim', 'agents', 'overseer');
+    const directory = path.join(tempDir, 'config', 'tim', 'agents', 'overseer');
     expect(conversation.working_directory).toBe(directory);
     expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
 
@@ -227,6 +230,8 @@ describe('AgentConversationService', () => {
       '--no-terminal-input',
       '--agent-conversation',
       'overseer',
+      '--agent-memory-directory',
+      path.join(directory, 'memory'),
       '--',
       '-v is a message',
     ]);
@@ -1293,6 +1298,84 @@ describe('AgentConversationService', () => {
       await expect(service.sendMessage(task.id, 'hello')).rejects.toThrow('of the overseer');
       await expect(service.startNewConversation(task.id)).rejects.toThrow('of the overseer');
       expect(launches).toHaveLength(0);
+    });
+  });
+
+  describe('memory', () => {
+    const memoryArgument = (launch: Launch) =>
+      argument(launch.options.args, '--agent-memory-directory');
+
+    test('gives each kind of new conversation the configured directory', async () => {
+      const directory = path.join(tempDir, 'custom');
+      changeDeps({ overseerDirectory: directory });
+      const main = service.getOrCreateOverseer();
+      const task = service.createOverseerTask();
+      expect(main.working_directory).toBe(directory);
+      expect(task.working_directory).toBe(directory);
+
+      for (const conversation of [main, task]) {
+        await service.sendMessage(conversation.id, 'question');
+        const launch = launches.at(-1)!;
+        expect(launch.options.cwd).toBe(directory);
+        expect(memoryArgument(launch)).toBe(path.join(directory, 'memory'));
+        launch.agent.structured({
+          type: 'agent_session_end',
+          success: false,
+          turn: { id: 't', status: 'failed' },
+        });
+        launch.agent.disconnect();
+        await waitUntil(() => service.getStatus(conversation.id).state === 'failed');
+      }
+    });
+
+    test('keeps the directory of an earlier conversation, and gives it the current memory', async () => {
+      const main = service.getOrCreateOverseer();
+      const task = service.createOverseerTask();
+      const earlier = main.working_directory;
+      const directory = path.join(tempDir, 'custom');
+      changeDeps({ overseerDirectory: directory });
+
+      await service.sendMessage(main.id, 'question');
+      expect(launches[0].options.cwd).toBe(earlier);
+      expect(memoryArgument(launches[0])).toBe(path.join(directory, 'memory'));
+      expect(current(task).working_directory).toBe(earlier);
+
+      // New tasks, and replacements of both kinds, use the configured directory.
+      expect(service.createOverseerTask().working_directory).toBe(directory);
+      for (const conversation of [main, task]) {
+        if (conversation === task) await service.sendMessage(task.id, 'question');
+        const launch = launches.at(-1)!;
+        launch.agent.structured({
+          type: 'agent_session_end',
+          success: false,
+          turn: { id: 't', status: 'failed' },
+        });
+        launch.agent.disconnect();
+        await waitUntil(() => service.getStatus(conversation.id).state === 'failed');
+        const next = await service.startNewConversation(conversation.id);
+        expect(next.working_directory).toBe(directory);
+      }
+    });
+
+    test('creates a deleted memory again for a launch, and keeps existing notes', async () => {
+      const main = service.getOrCreateOverseer();
+      const memory = path.join(main.working_directory, 'memory');
+      await service.sendMessage(main.id, 'question');
+      fs.writeFileSync(path.join(memory, 'color.md'), 'blue');
+      fs.writeFileSync(path.join(memory, 'MEMORY.md'), 'the index');
+      const task = service.createOverseerTask();
+      await service.sendMessage(task.id, 'question');
+
+      expect(fs.readFileSync(path.join(memory, 'color.md'), 'utf8')).toBe('blue');
+      expect(fs.readFileSync(path.join(memory, 'MEMORY.md'), 'utf8')).toBe('the index');
+
+      fs.rmSync(memory, { recursive: true });
+      const next = service.createOverseerTask();
+      await service.sendMessage(next.id, 'question');
+
+      expect(fs.readFileSync(path.join(memory, 'MEMORY.md'), 'utf8')).toBe('# Memory\n');
+      // Notes are files only. They do not go into plan data.
+      expect(db.query('SELECT count(*) AS count FROM plan').get()).toEqual({ count: 0 });
     });
   });
 });

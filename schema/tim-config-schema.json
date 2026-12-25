@@ -62,6 +62,17 @@
       },
       "additionalProperties": false
     },
+    "overseer": {
+      "description": "Machine-local settings of the overseer agent. It is used only in the global config.",
+      "type": "object",
+      "properties": {
+        "directory": {
+          "description": "Directory of the overseer agent, which holds its memory. Default: `agents/overseer` in the tim configuration directory.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "managedMachines": {
       "description": "Settings for machines that the server creates on a provider. It is used only in the global config.",
       "type": "object",

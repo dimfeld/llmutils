@@ -1,4 +1,6 @@
 import { Database } from 'bun:sqlite';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { runMigrations } from '$tim/db/migrations.js';
@@ -31,6 +33,8 @@ describe('hooks.server init', () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    // The conversation service must not use the real tim configuration directory.
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(os.tmpdir(), 'hooks-server-test-config'));
     vi.doMock('#lib/server/auto_run.js', () => ({
       AutoRunScheduler: class {
         start(): void {}
@@ -122,6 +126,7 @@ describe('hooks.server init', () => {
     vi.doUnmock('$tim/sync/retention.js');
     vi.doUnmock('#lib/server/webhook_poller.js');
     vi.doUnmock('#lib/server/ws_server.js');
+    vi.unstubAllEnvs();
   });
 
   test('init creates the session manager and starts the websocket server once', async () => {

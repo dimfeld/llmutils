@@ -60,6 +60,8 @@ export interface ThreadStartParams {
   personality?: string;
   dynamicTools?: readonly CodexDynamicToolDefinition[];
   developerInstructions?: string;
+  /** Overrides of the Codex config for this thread. Codex ignores a key that it does not know. */
+  config?: Record<string, boolean | string[]>;
 }
 
 /** Codex restores the dynamic tools of `thread/start`, so a resume has no `dynamicTools`. */

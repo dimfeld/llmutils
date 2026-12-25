@@ -65,7 +65,8 @@ export interface CodexStepOptions {
 /**
  * A thread of a server-owned agent conversation. ALLOW_ALL_TOOLS has no effect, and the given
  * directory is the working directory. A failed start or resume ends the run: there is no retry
- * without tools, and a failed resume does not start a new thread.
+ * without tools, and a failed resume does not start a new thread. The automatic memory of the
+ * provider is off.
  *
  * Codex: the sandbox is always `workspace-write` with approvals `on-request`. Claude has no such
  * sandbox: its permission rules are the protection, and it asks for approval through the MCP bridge.
@@ -74,6 +75,8 @@ export interface PersistentThreadOptions {
   /** The Codex thread or Claude session to resume. Without it, a new one starts. */
   resumeThreadId?: string;
   developerInstructions?: string;
+  /** The memory notes of the agent. The agent can write there also outside its working directory. */
+  memoryDirectory?: string;
 }
 
 /**

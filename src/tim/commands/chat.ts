@@ -19,10 +19,12 @@ import {
   AGENT_CONVERSATION_INSTRUCTIONS,
   type AgentConversationRole,
 } from '../agent_conversation_roles.js';
+import { buildAgentMemoryInstructions } from '../agent_memory.js';
 import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
 import type { SessionToolSet } from '../executors/shared/session_management_tools.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '../executors/schemas.js';
+import type { PersistentThreadOptions } from '../executors/codex_cli/codex_runner.js';
 import { buildInteractiveExecutorOptions } from '../executors/shared/interactive_options.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
 import type { PlanSchema } from '../planSchema.js';
@@ -87,6 +89,8 @@ export interface ChatCommandOptions {
   agentConversation?: AgentConversationRole;
   /** With `agentConversation`: the Codex thread or Claude session to resume. */
   resumeThread?: string;
+  /** With `agentConversation`: the absolute path of the memory notes of the agent. */
+  agentMemoryDirectory?: string;
 }
 
 export interface ChatGlobalOptions {
@@ -246,6 +250,14 @@ export async function handleChatCommand(
 
   if (options.resumeThread !== undefined && !options.agentConversation) {
     throw new Error('--resume-thread requires --agent-conversation');
+  }
+  if (options.agentMemoryDirectory !== undefined) {
+    if (!options.agentConversation) {
+      throw new Error('--agent-memory-directory requires --agent-conversation');
+    }
+    if (!path.isAbsolute(options.agentMemoryDirectory)) {
+      throw new Error('--agent-memory-directory must be an absolute path');
+    }
   }
   if (options.agentConversation && !directoryChat) {
     throw new Error(
@@ -455,6 +467,22 @@ export async function handleChatCommand(
           }
         }
 
+        let persistentThread: PersistentThreadOptions | undefined;
+        if (options.agentConversation) {
+          const memoryDirectory = options.agentMemoryDirectory;
+          const instructions = [AGENT_CONVERSATION_INSTRUCTIONS[options.agentConversation]];
+          if (memoryDirectory) {
+            instructions.push(
+              await buildAgentMemoryInstructions(options.agentConversation, memoryDirectory)
+            );
+          }
+          persistentThread = {
+            ...(options.resumeThread ? { resumeThreadId: options.resumeThread } : {}),
+            developerInstructions: instructions.join('\n\n'),
+            ...(memoryDirectory ? { memoryDirectory } : {}),
+          };
+        }
+
         const executor = buildExecutorAndLog(
           executorName,
           {
@@ -462,15 +490,7 @@ export async function handleChatCommand(
             baseDir: currentBaseDir,
             showImageTool: true,
             sessionManagementTools: options.sessionTools,
-            ...(options.agentConversation
-              ? {
-                  persistentThread: {
-                    ...(options.resumeThread ? { resumeThreadId: options.resumeThread } : {}),
-                    developerInstructions:
-                      AGENT_CONVERSATION_INSTRUCTIONS[options.agentConversation],
-                  },
-                }
-              : {}),
+            ...(persistentThread ? { persistentThread } : {}),
             timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(
               workspaceConfig,
               currentBaseDir,

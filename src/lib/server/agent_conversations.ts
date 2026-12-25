@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type { Database } from 'bun:sqlite';
 
-import { getTimDataDir } from '$common/config_paths.js';
 import type { AgentConversationRole } from '$tim/agent_conversation_roles.js';
+import { ensureAgentMemory, resolveAgentDirectory } from '$tim/agent_memory.js';
 import { effectiveAgentModel, validateAgentModelChoice } from '$tim/agent_model_choice.js';
 import { ORCHESTRATOR_AGENT_NAME } from '$tim/agent_messaging/contracts.js';
 import {
@@ -74,7 +73,7 @@ import {
  * user can archive the conversation and start a new one.
  *
  * An agent has a main conversation and task conversations. Each one has its own thread, process,
- * queue, and idle time. They share the working directory of the agent.
+ * queue, and idle time. They share the directory and the memory of the agent.
  */
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -103,6 +102,8 @@ export interface AgentConversationServiceDeps {
   db: Database;
   manager: SessionManager;
   hub: Pick<RunnerHub, 'getServerHostId' | 'isOnline'> | null;
+  /** `overseer.directory` of the global config. */
+  overseerDirectory?: string;
   /** Replaces the real process start, for tests. */
   spawn?: SpawnDetachedTimProcess;
   /** How long a process stays after its last activity. Default 30 minutes. */
@@ -196,7 +197,7 @@ export class AgentConversationService {
   /** Without a choice, a new main conversation gets the defaults of the agent. */
   private getOrCreateMain(replacesId?: string, choice?: AgentModelChoice): AgentConversationRow {
     const { db } = this.deps;
-    const workingDirectory = path.join(getTimDataDir(), 'agents', 'overseer');
+    const workingDirectory = this.overseerDirectory();
     makeAgentDirectory(workingDirectory);
     const agentId = getOrCreateGlobalAgent(db).id;
     const { provider, model } = choice ?? getAgentDefaults(db, agentId);
@@ -206,6 +207,14 @@ export class AgentConversationService {
       model,
       workingDirectory,
       replacesId,
+    });
+  }
+
+  /** The directory of the overseer for new conversations, and the place of its memory. */
+  private overseerDirectory(): string {
+    return resolveAgentDirectory({
+      role: 'overseer',
+      configuredDirectory: this.deps.overseerDirectory,
     });
   }
 
@@ -221,7 +230,7 @@ export class AgentConversationService {
       title: NEW_TASK_TITLE,
       provider,
       model,
-      workingDirectory: main.working_directory,
+      workingDirectory: this.overseerDirectory(),
     });
     this.deps.manager.emitAgentConversationUpdated(task.id);
     return task;
@@ -337,7 +346,7 @@ export class AgentConversationService {
             title: conversation.title,
             provider,
             model,
-            workingDirectory: conversation.working_directory,
+            workingDirectory: this.overseerDirectory(),
             replacesId: conversation.id,
           });
         })
@@ -497,6 +506,8 @@ export class AgentConversationService {
     }
     const childSourceChatId = childSource.chat_id;
     makeAgentDirectory(conversation.working_directory);
+    // The memory belongs to the agent, so also a conversation in an earlier directory gets it.
+    const memoryDirectory = ensureAgentMemory(this.overseerDirectory());
 
     const message = db
       .transaction((): AgentMessageRow => {
@@ -535,6 +546,8 @@ export class AgentConversationService {
           '--no-terminal-input',
           '--agent-conversation',
           role,
+          '--agent-memory-directory',
+          memoryDirectory,
           ...(conversation.native_id ? ['--resume-thread', conversation.native_id] : []),
           ...(conversation.model ? ['--model', conversation.model] : []),
           // A message that starts with "-" is not an option.

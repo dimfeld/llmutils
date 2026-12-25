@@ -102,6 +102,11 @@ export async function startInitialThread(
   }
 }
 
+function isInside(target: string, directory: string): boolean {
+  const relative = path.relative(directory, target);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
 /**
  * Start or resume the thread of an agent conversation. The error also goes to the session, so that
  * the server can show why the conversation could not continue.
@@ -111,9 +116,20 @@ async function openPersistentThread(
   persistentThread: PersistentThreadOptions,
   startParams: ThreadStartParams
 ): Promise<ThreadResult> {
-  const { resumeThreadId, developerInstructions } = persistentThread;
+  const { resumeThreadId, developerInstructions, memoryDirectory } = persistentThread;
+  const config: NonNullable<ThreadStartParams['config']> = {
+    // The automatic memory of Codex could give back a fact that was deleted from the notes of tim.
+    'memories.use_memories': false,
+    'memories.generate_memories': false,
+  };
+  // The sandbox can write in the working directory already. This key replaces the list of the Codex
+  // config of the user, so set it only when the notes are outside.
+  if (memoryDirectory && !isInside(memoryDirectory, startParams.cwd!)) {
+    config['sandbox_workspace_write.writable_roots'] = [memoryDirectory];
+  }
   const params = {
     ...startParams,
+    config,
     ...(developerInstructions ? { developerInstructions } : {}),
   };
   try {
@@ -229,6 +245,10 @@ async function executeCodexStepViaAppServerInternal(
     !writableRoots.includes(timConfig.externalRepositoryConfigDir)
   ) {
     writableRoots.push(timConfig.externalRepositoryConfigDir);
+  }
+  const memoryDirectory = persistentThread?.memoryDirectory;
+  if (memoryDirectory && !writableRoots.includes(memoryDirectory)) {
+    writableRoots.push(memoryDirectory);
   }
 
   const readOnly = options?.readOnly === true;

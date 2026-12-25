@@ -414,12 +414,13 @@ function ensureChildSessionNotices(db: Database): boolean {
 }
 
 /** Needs the session manager and the runner hub. It starts no agent process. */
-function ensureAgentConversationService(db: Database): boolean {
+function ensureAgentConversationService(db: Database, config: TimConfig): boolean {
   if (getAgentConversationService()) return false;
   const service = new AgentConversationService({
     db,
     hub: getRunnerHub(),
     manager: getSessionManager(),
+    overseerDirectory: config.overseer?.directory,
   });
   service.start();
   setAgentConversationService(service);
@@ -481,7 +482,7 @@ export const init: ServerInit = async () => {
     await ensureRunnerHub(db, config);
     ensureSessionToolService(db, config);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
-    if (ensureAgentConversationService(db)) {
+    if (ensureAgentConversationService(db, config)) {
       getAgentConversationService()?.localDiscoveryComplete();
     }
     await ensureManagedLaunchService(db, config);
@@ -541,7 +542,7 @@ export const init: ServerInit = async () => {
     await ensureRunnerHub(db, config);
     ensureSessionToolService(db, config);
     if (ensureChildSessionNotices(db)) getChildSessionNotices()?.localDiscoveryComplete();
-    if (ensureAgentConversationService(db)) {
+    if (ensureAgentConversationService(db, config)) {
       getAgentConversationService()?.localDiscoveryComplete();
     }
     await ensureManagedLaunchService(db, config);
@@ -680,7 +681,7 @@ export const init: ServerInit = async () => {
 
     // Before discovery, so that they see each session that connects.
     createdResources.childSessionNotices = ensureChildSessionNotices(db);
-    createdResources.agentConversationService = ensureAgentConversationService(db);
+    createdResources.agentConversationService = ensureAgentConversationService(db, config);
     createdResources.sessionToolService = ensureSessionToolService(db, config);
     createdResources.managedLaunchService = await ensureManagedLaunchService(db, config);
 

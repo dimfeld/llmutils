@@ -770,6 +770,9 @@ export class ClaudeCodeExecutor implements Executor {
       if (this.timConfig.isUsingExternalStorage && this.timConfig.externalRepositoryConfigDir) {
         extraAccessDirs.add(this.timConfig.externalRepositoryConfigDir);
       }
+      if (persistentThread?.memoryDirectory) {
+        extraAccessDirs.add(persistentThread.memoryDirectory);
+      }
 
       for (const dir of extraAccessDirs) {
         args.push('--add-dir', dir);
@@ -873,6 +876,9 @@ export class ClaudeCodeExecutor implements Executor {
           ...(tunnelServer ? { [TIM_OUTPUT_SOCKET]: tunnelSocketPath } : {}),
           ANTHROPIC_API_KEY: process.env.CLAUDE_API ? (process.env.ANTHROPIC_API_KEY ?? '') : '',
           CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: 'true',
+          // An agent conversation has the notes of tim. The automatic memory of Claude Code could
+          // give back a fact that was deleted there.
+          ...(persistentThread ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}),
           // Orchestrators do not use claude.ai connectors, and their tool names and
           // instructions add much to the context of each session.
           ...(isOrchestrator
