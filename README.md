@@ -1486,7 +1486,7 @@ Important config areas:
 - `nodeId` - global config: the stable ID of this machine. tim writes it when it first needs an ID. The automatic plan queue uses it to find the machine that runs the queue, so do not change it
 - `runner` - global config: `serverUrl`, `hostId`, `name`, and `token` for `tim runner`. Set it with `tim runner configure`. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md))
 - `managedMachines` - global config: the provider, credentials, and limits for machines that the server creates. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md#managed-machines))
-- `overseer.directory` - global config: the directory of the overseer agent, with its [memory](docs/agent-conversations.md#memory). An absolute path or a path that starts with `~/` (default `agents/overseer` in the tim config directory). tim ignores it in a repository config
+- `overseer.directory` - global config: the directory of the overseer agent, with its [memory](docs/agent-conversations.md#memory) and [instructions](docs/agent-conversations.md#instructions). tim does not move these files when you change the directory. An absolute path or a path that starts with `~/` (default `agents/overseer` in the tim config directory). tim ignores it in a repository config
 - `managedMachineSetupScript` - project config: the setup script for managed machines, relative to the repository root
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured
