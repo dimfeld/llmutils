@@ -787,6 +787,8 @@ overseer:
 
 See [memory](docs/agent-conversations.md#memory).
 
+You can give the overseer your own instructions, for example about how to report or what to delegate. Open the button next to **New conversation** on the Overseer page, edit **Instructions for the agent**, and save. tim stores them in `INSTRUCTIONS.md` in the agent directory, beside `memory`. A change applies when the next agent process starts, for example with a new conversation. The instructions give no tool permissions. See [instructions](docs/agent-conversations.md#instructions).
+
 Select **New conversation** to start a task conversation beside the main one. Each conversation has its own history, provider thread, and process, and you can switch between them while the agent works.
 
 New conversations use Codex unless you save a different default. The button next to **New conversation** selects the agent (Codex or Claude) and model of one conversation, or saves them as the default. A conversation keeps its agent and model. Claude has no OS sandbox like Codex, so its permission rules are the protection. Claude also deletes old transcripts (`cleanupPeriodDays`), after which such a conversation cannot resume. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
@@ -1486,7 +1488,7 @@ Important config areas:
 - `nodeId` - global config: the stable ID of this machine. tim writes it when it first needs an ID. The automatic plan queue uses it to find the machine that runs the queue, so do not change it
 - `runner` - global config: `serverUrl`, `hostId`, `name`, and `token` for `tim runner`. Set it with `tim runner configure`. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md))
 - `managedMachines` - global config: the provider, credentials, and limits for machines that the server creates. tim ignores it in a repository config (see [`docs/runner.md`](docs/runner.md#managed-machines))
-- `overseer.directory` - global config: the directory of the overseer agent, with its [memory](docs/agent-conversations.md#memory). An absolute path or a path that starts with `~/` (default `agents/overseer` in the tim config directory). tim ignores it in a repository config
+- `overseer.directory` - global config: the directory of the overseer agent, with its [memory](docs/agent-conversations.md#memory) and [instructions](docs/agent-conversations.md#instructions). tim does not move these files when you change the directory. An absolute path or a path that starts with `~/` (default `agents/overseer` in the tim config directory). tim ignores it in a repository config
 - `managedMachineSetupScript` - project config: the setup script for managed machines, relative to the repository root
 - `branchPrefix` - prefix for generated branches, such as `di/`
 - `requireBranchPrefix` - fail branch-creating flows if no prefix is configured

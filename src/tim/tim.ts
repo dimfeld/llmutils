@@ -1019,6 +1019,10 @@ program
     '--agent-memory-directory <path>',
     'Used by the tim server with --agent-conversation: the absolute path of the memory notes of the agent'
   )
+  .option(
+    '--agent-instructions-file <path>',
+    'Used by the tim server with --agent-conversation: the absolute path of the instructions of the user for the agent'
+  )
   .option('--non-interactive', 'Disable interactive terminal input')
   .option('--no-terminal-input', 'Disable terminal input forwarding')
   .option(

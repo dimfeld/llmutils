@@ -4,7 +4,7 @@ The tim web server owns long-lived agent conversations. The first one is the **o
 
 ## Main and task conversations
 
-An agent has one `main` conversation and any number of `task` conversations. All of them use one agent identity and one [memory](#memory). A new conversation has the [directory of the agent](#agent-directory) as its working directory. Each one has its own transcript, provider thread, process, queue, and idle time. A message goes to the conversation with the given ID only, and the output of its process goes to that conversation only. The page that the browser shows has no effect on this.
+An agent has one `main` conversation and any number of `task` conversations. All of them use one agent identity, one [memory](#memory), and one set of [instructions](#instructions). A new conversation has the [directory of the agent](#agent-directory) as its working directory. Each one has its own transcript, provider thread, process, queue, and idle time. A message goes to the conversation with the given ID only, and the output of its process goes to that conversation only. The page that the browser shows has no effect on this.
 
 The ID of the main conversation does not change when tasks are created, used, or archived. To continue a conversation, send a message to its ID. After a server restart, this message resumes the thread of that conversation.
 
@@ -61,6 +61,19 @@ Both providers can write to the memory directory outside the working directory:
 
 The automatic memory of the provider is off for agent conversations, so that it cannot give back a fact that was deleted from the notes: `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` for Claude, and `memories.use_memories=false` and `memories.generate_memories=false` for Codex. Codex ignores a config key that it does not know, so check these keys after a change of Codex.
 
+## Instructions
+
+The user can write personal instructions for an agent, for example about reports, style, and delegation. They are one file, `INSTRUCTIONS.md`, in the [agent directory](#agent-directory), beside `memory`. The name is not `CLAUDE.md` or `AGENTS.md`, because the providers load those files themselves. The file belongs to the user. The agent keeps its own notes in memory.
+
+The user edits the file on the [web page](#web-page), or with an editor on the server machine. `src/lib/server/agent_instructions.ts` loads and saves it for an agent identity, never for a path from the caller:
+
+- A load does not create the file. A missing file gives an empty text.
+- A save writes the exact text in place, so a symlink stays, and a read-only file gives an error. It creates a missing agent directory. It refuses a text of more than 16,000 characters.
+
+`tim chat --agent-instructions-file <path>` reads the file at its start. It adds the text to the instructions of a new or resumed thread, after the rules of the role and before the memory. A missing or blank file adds nothing. The added part says that the user wrote the text, that it gives no tool permission and does not change approval rules, and that the agent must not edit the file. A longer file (from an external editor) is cut there, with a note that names the file.
+
+A change applies when the next process starts. A process that runs keeps its earlier instructions, and a new conversation gets the change. Each process gets the file of the current agent directory, also when its conversation has an earlier working directory. tim does not move the file after a change of `overseer.directory`.
+
 ## Three IDs
 
 | ID             | What it names                            | Lifetime                                 |
@@ -78,6 +91,7 @@ The tables are in [database.md](database.md#agent-conversations).
 - `setOverseerDefaults(choice)` sets the [defaults](#providers-and-models). A choice is `{ provider, model }`.
 - `sendMessage(conversationId, content)` delivers a message. It starts a process if none runs. A conversation that is archived or does not belong to the overseer gives an error.
 - `getStatus(conversationId)` returns the [state](#states) and the `connectionId` of the live session. It changes nothing.
+- `loadOverseerInstructions()` and `saveOverseerInstructions(content)` read and write the [instructions](#instructions) of the overseer.
 - `startNewConversation(conversationId, choice?)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
 
 A message has at most `SESSION_TOOL_LIMITS.messageCharacters` characters. The service stores the message before delivery. If delivery fails, it adds an `event` message with the reason and throws. It never sends a message or starts a process again by itself.
@@ -86,7 +100,7 @@ A message that waits in the queue, or for a process that is not ready, is not st
 
 ## Processes
 
-The service starts a detached `tim chat --agent-conversation overseer` in the directory of the conversation, with `--executor` of the conversation, `--session-tools manager`, and `--agent-memory-directory`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
+The service starts a detached `tim chat --agent-conversation overseer` in the directory of the conversation, with `--executor` of the conversation, `--session-tools manager`, `--agent-memory-directory`, and `--agent-instructions-file`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
 
 Each process gets a `launched_chat` row with the access level `children`. The child sessions of the earlier process of the same conversation move to the new chat ID, so the conversation keeps control of them. A conversation does not get the children of other conversations. A [replacement](#start-a-new-conversation) gets the children of the conversation that it replaced. This includes chats that still wait for a managed machine. A failed start moves them back.
 
@@ -149,6 +163,8 @@ A call for a conversation that is archived already returns the current main conv
 
 A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`/overseer?conversation=<id>`), and puts the focus in the message box. It uses the defaults. The button next to it opens a panel that shows the default, where the user selects an agent and model and then creates a conversation with them or saves them as the default. The choices come from the `chat` setting of the global config, and each agent is always offered with its default model. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
 
+The same panel has the editor of the [instructions](#instructions) (`AgentInstructionsEditor.svelte`). It loads the file each time the panel opens, unless there are unsaved edits. When the load fails, it shows the error and **Retry**, and no text box, so that a save cannot replace the file with an empty text. Unsaved edits stay after a failed save, after the panel closes, and after a change of conversation. They are lost when the user leaves the page.
+
 The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to the overseer: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
 
 ## Limits
@@ -162,4 +178,4 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. `src/tim/agent_memory.test.ts` tests the directories and the instructions. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

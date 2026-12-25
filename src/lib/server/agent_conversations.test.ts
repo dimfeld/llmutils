@@ -232,6 +232,8 @@ describe('AgentConversationService', () => {
       'overseer',
       '--agent-memory-directory',
       path.join(directory, 'memory'),
+      '--agent-instructions-file',
+      path.join(directory, 'INSTRUCTIONS.md'),
       '--',
       '-v is a message',
     ]);
@@ -1304,6 +1306,25 @@ describe('AgentConversationService', () => {
   describe('memory', () => {
     const memoryArgument = (launch: Launch) =>
       argument(launch.options.args, '--agent-memory-directory');
+
+    test('keeps the saved instructions for a new server', async () => {
+      await service.saveOverseerInstructions('Answer briefly.');
+      restartServer();
+      expect(await service.loadOverseerInstructions()).toBe('Answer briefly.');
+    });
+
+    test('gives a process the instructions file of the configured directory', async () => {
+      const main = service.getOrCreateOverseer();
+      const directory = path.join(tempDir, 'custom');
+      changeDeps({ overseerDirectory: directory });
+      await service.saveOverseerInstructions('Answer briefly.');
+
+      await service.sendMessage(main.id, 'question');
+
+      const file = argument(launches[0].options.args, '--agent-instructions-file');
+      expect(file).toBe(path.join(directory, 'INSTRUCTIONS.md'));
+      expect(fs.readFileSync(file!, 'utf8')).toBe('Answer briefly.');
+    });
 
     test('gives each kind of new conversation the configured directory', async () => {
       const directory = path.join(tempDir, 'custom');

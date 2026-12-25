@@ -19,6 +19,8 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   startNewAgentConversation: vi.fn(),
   createAgentTaskConversation: vi.fn(),
   setAgentConversationDefaults: vi.fn(),
+  getAgentInstructions: vi.fn(),
+  saveAgentInstructions: vi.fn(),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
@@ -42,6 +44,8 @@ import { page as appPage } from '$app/state';
 import {
   createAgentTaskConversation,
   getAgentConversationView,
+  getAgentInstructions,
+  saveAgentInstructions,
   sendAgentConversationMessage,
   setAgentConversationDefaults,
   startNewAgentConversation,
@@ -238,7 +242,7 @@ test('opens the replacement of a failed task', async () => {
 test('creates a task with a selected agent and saves a default', async () => {
   vi.mocked(createAgentTaskConversation).mockResolvedValue({ conversationId: 'task-1' });
   render(Page);
-  const options = page.getByRole('button', { name: 'Agent and model of new conversations' });
+  const options = page.getByRole('button', { name: 'Agent, model, and instructions' });
   const picker = page.getByRole('combobox', { name: 'Agent and model', exact: true });
 
   await options.click();
@@ -257,4 +261,33 @@ test('creates a task with a selected agent and saves a default', async () => {
     })
   );
   await vi.waitFor(() => expect(appPage.url.search).toBe('?conversation=task-1'));
+});
+
+test('loads the current instructions on each open, and saves them', async () => {
+  let file = 'first text';
+  const reload = vi.fn(async () => {});
+  // A query is a promise of its value, with methods.
+  vi.mocked(getAgentInstructions).mockImplementation(
+    () => Object.assign(Promise.resolve(file), { refresh: reload }) as never
+  );
+  vi.mocked(saveAgentInstructions).mockImplementation((async ({ content }: { content: string }) => {
+    file = content;
+  }) as never);
+  render(Page);
+  const settings = page.getByRole('button', { name: 'Agent, model, and instructions' });
+  const editor = page.getByRole('textbox', { name: 'Instructions for the agent' });
+
+  await settings.click();
+  await expect.element(editor).toHaveValue('first text');
+  await editor.fill('second text');
+  await page.getByRole('button', { name: 'Save instructions' }).click();
+  await expect.element(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(saveAgentInstructions).toHaveBeenCalledExactlyOnceWith({ content: 'second text' });
+
+  await settings.click();
+  await expect.element(editor).not.toBeInTheDocument();
+  file = 'changed on disk';
+  await settings.click();
+  await expect.element(editor).toHaveValue('changed on disk');
+  expect(reload).toHaveBeenCalledTimes(2);
 });
