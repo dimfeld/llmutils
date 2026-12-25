@@ -26,10 +26,23 @@ import {
 } from './session_management_tools.js';
 
 describe('session management tools', () => {
-  test('a manager has all tools, and a child has only the message to its parent', () => {
-    expect(getSessionManagementTools('manager').map((tool) => tool.name)).toEqual([
-      ...SESSION_MANAGEMENT_TOOL_NAMES,
+  test('only the overseer can delegate, and a child has only the message to its parent', () => {
+    const managerNames = getSessionManagementTools('manager').map((tool) => tool.name);
+    expect(managerNames).toEqual(
+      SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'DelegateToTimAgent')
+    );
+    const overseer = { toolSet: 'overseer' } as const;
+    expect(getSessionManagementTools(overseer.toolSet).map((tool) => tool.name)).toEqual([
+      ...managerNames,
+      'DelegateToTimAgent',
     ]);
+    // Both providers take their definitions from the set.
+    const handler = async (): Promise<string> => '';
+    expect(
+      createSessionManagementToolProvider({ ...overseer, handler }).definitions.map(
+        (tool) => tool.name
+      )
+    ).toEqual([...SESSION_MANAGEMENT_TOOL_NAMES]);
     expect(SESSION_MANAGEMENT_TOOL_NAMES).not.toContain(END_SESSION_TOOL_NAME);
 
     const childTools = getSessionManagementTools('child');
@@ -74,6 +87,18 @@ describe('session management tools', () => {
       [[child, 'SendTimSessionMessage', { sessionId: 'x', message: 'Hi' }], 'Invalid'],
       [[manager, 'SendTimSessionMessage', { message: 'Hi' }], 'Invalid'],
       [[manager, 'StartTimSession', { prompt: '  ' }], 'must not be empty'],
+      [
+        [manager, 'DelegateToTimAgent', { projectUuid: crypto.randomUUID(), request: 'x' }],
+        'is not available',
+      ],
+      [
+        [
+          { toolSet: 'overseer', handler },
+          'DelegateToTimAgent',
+          { projectUuid: 'x', request: 'x' },
+        ],
+        'Invalid',
+      ],
       [[manager, 'StartTimSession', { prompt: 'Hi', sessionAccess: 'all' }], 'Invalid'],
       [[manager, 'ReadTimSession', { sessionId: 'x', maxCharacters: 50_001 }], 'Invalid'],
     ];

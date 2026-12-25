@@ -20,7 +20,7 @@ import {
   type AgentConversationRole,
 } from '../agent_conversation_roles.js';
 import { buildAgentInstructionsSection } from '../agent_instructions.js';
-import { buildAgentMemoryInstructions } from '../agent_memory.js';
+import { buildAgentMemoryInstructions, buildProjectNotesInstructions } from '../agent_memory.js';
 import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
 import type { SessionToolSet } from '../executors/shared/session_management_tools.js';
@@ -94,6 +94,11 @@ export interface ChatCommandOptions {
   agentMemoryDirectory?: string;
   /** With `agentConversation`: the absolute path of the instructions of the user for the agent. */
   agentInstructionsFile?: string;
+  /**
+   * With `agentConversation` of the overseer: the absolute path of the directories of the project
+   * agents. The agent can read their notes there.
+   */
+  projectAgentsDirectory?: string;
 }
 
 export interface ChatGlobalOptions {
@@ -268,6 +273,14 @@ export async function handleChatCommand(
     }
     if (!path.isAbsolute(options.agentInstructionsFile)) {
       throw new Error('--agent-instructions-file must be an absolute path');
+    }
+  }
+  if (options.projectAgentsDirectory !== undefined) {
+    if (options.agentConversation !== 'overseer') {
+      throw new Error('--project-agents-directory requires --agent-conversation overseer');
+    }
+    if (!path.isAbsolute(options.projectAgentsDirectory)) {
+      throw new Error('--project-agents-directory must be an absolute path');
     }
   }
   if (options.agentConversation && !directoryChat) {
@@ -491,10 +504,15 @@ export async function handleChatCommand(
               await buildAgentMemoryInstructions(options.agentConversation, memoryDirectory)
             );
           }
+          const { projectAgentsDirectory } = options;
+          if (projectAgentsDirectory) {
+            instructions.push(buildProjectNotesInstructions(projectAgentsDirectory));
+          }
           persistentThread = {
             ...(options.resumeThread ? { resumeThreadId: options.resumeThread } : {}),
             developerInstructions: instructions.join('\n\n'),
             ...(memoryDirectory ? { memoryDirectory } : {}),
+            ...(projectAgentsDirectory ? { readOnlyDirectories: [projectAgentsDirectory] } : {}),
           };
         }
 

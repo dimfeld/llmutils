@@ -665,10 +665,14 @@ export class ClaudeCodeExecutor implements Executor {
     // Load shared permissions from cross-worktree storage
     const sharedPermissions = await loadSharedPermissions(this.sharedOptions.baseDir);
 
+    // A rule, not --add-dir, which also permits edits. `//` starts an absolute path in a rule.
+    const readRules = (persistentThread?.readOnlyDirectories ?? []).map(
+      (directory) => `Read(/${directory}/**)`
+    );
     const baseAllowedTools = buildAllowedToolsList({
       includeDefaultTools: this.options.includeDefaultTools,
       configAllowedTools: this.options.allowedTools,
-      extraAllowedTools: this.sharedOptions.extraAllowedTools,
+      extraAllowedTools: [...(this.sharedOptions.extraAllowedTools ?? []), ...readRules],
       disallowedTools,
       sharedPermissions,
     });

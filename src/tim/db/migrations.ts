@@ -2942,6 +2942,28 @@ const migrations: Migration[] = [
       ALTER TABLE launched_chat ADD COLUMN agent_id TEXT;
     `,
   },
+  {
+    version: 119,
+    // The requests that the overseer sent to project agents. No foreign key for the project, and a
+    // deleted target only clears its column, so that an open request fails and is not lost.
+    up: `
+      CREATE TABLE agent_request (
+        id TEXT PRIMARY KEY,
+        origin_conversation_id TEXT NOT NULL
+          REFERENCES agent_conversation(id) ON DELETE CASCADE,
+        project_uuid TEXT NOT NULL,
+        target_conversation_id TEXT REFERENCES agent_conversation(id) ON DELETE SET NULL,
+        content TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'answered', 'failed')),
+        reply TEXT,
+        delivered_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX agent_request_target ON agent_request(target_conversation_id);
+      CREATE INDEX agent_request_origin ON agent_request(origin_conversation_id);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

@@ -47,6 +47,7 @@ import { CleanupRegistry } from '../common/cleanup_registry.js';
 import { startMcpServer } from './mcp/server.js';
 import { handleCleanupCommand } from './commands/cleanup.js';
 import { AGENT_CONVERSATION_ROLES } from './agent_conversation_roles.js';
+import { SESSION_TOOL_SETS } from './executors/shared/session_management_tools.js';
 import { runWithLogger, warn } from '../logging.js';
 import {
   type TunnelAdapter,
@@ -1002,8 +1003,8 @@ program
   .addOption(
     new Option(
       '--session-tools <set>',
-      'Install the tools to manage other sessions (manager), or only the tool to send a message to the parent session (child). This gives no permission: the tim server decides if the session can use the tools'
-    ).choices(['manager', 'child'])
+      'Install the tools to manage other sessions (manager), the same tools and the delegation to project agents (overseer), or only the tool to send a message to the parent session (child). This gives no permission: the tim server decides if the session can use the tools'
+    ).choices([...SESSION_TOOL_SETS])
   )
   .addOption(
     new Option(
@@ -1022,6 +1023,10 @@ program
   .option(
     '--agent-instructions-file <path>',
     'Used by the tim server with --agent-conversation: the absolute path of the instructions of the user for the agent'
+  )
+  .option(
+    '--project-agents-directory <path>',
+    'Used by the tim server with --agent-conversation overseer: the absolute path of the directories of the project agents, to read their notes'
   )
   .option('--non-interactive', 'Disable interactive terminal input')
   .option('--no-terminal-input', 'Disable terminal input forwarding')

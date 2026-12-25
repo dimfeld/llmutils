@@ -191,6 +191,7 @@ describe('launched_chat', () => {
       const file = path.join(directory, 'tim.db');
       db = openDatabase(file);
       insertLaunchedChat(db, { chatId: 'chat', hostId: null, sessionAccess: 'all' });
+      db.run('DROP TABLE agent_request');
       db.run('ALTER TABLE launched_chat DROP COLUMN agent_id');
       db.run('UPDATE schema_version SET version = 117');
       db.close(false);

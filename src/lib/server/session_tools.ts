@@ -2,6 +2,7 @@ import type * as z from 'zod/v4';
 
 import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
 import { formatMessageAsMarkdown } from '#lib/utils/session_export.js';
+import { getAgentConversationByChatId } from '$tim/db/agent_conversation.js';
 import { resolveAgentScope } from '$tim/db/agent_scope.js';
 import { getHost, resolveHostReference } from '$tim/db/host.js';
 import {
@@ -10,20 +11,24 @@ import {
   type LaunchedChatRow,
 } from '$tim/db/launched_chat.js';
 import { getManagedLaunch, listWaitingManagedLaunchesOfParent } from '$tim/db/managed_machine.js';
-import { getProjectById, type Project } from '$tim/db/project.js';
+import { getProjectById, getProjectByUuid, type Project } from '$tim/db/project.js';
 import {
   isSessionManagementToolName,
   runSessionManagementTool,
   SESSION_TOOL_LIMITS,
+  type delegateArgumentsSchema,
   type listSessionsArgumentsSchema,
   type readSessionArgumentsSchema,
   type sendParentMessageArgumentsSchema,
   type sendSessionMessageArgumentsSchema,
   type SessionManagementToolName,
+  type SessionToolSet,
   type startSessionArgumentsSchema,
   type stopSessionArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/schemas.js';
+
+import type { AgentConversationService } from './agent_conversations.js';
 
 import { ChatLaunchError, launchChat, type ChatLaunchDeps } from './chat_launch.js';
 import { loadChatExecutorOptionsForProject } from './plans_browser.js';
@@ -54,6 +59,8 @@ export interface SessionToolServiceDeps extends ChatLaunchDeps {
   manager: SessionManager;
   /** Called after a start, also when the start is not confirmed. */
   onSessionStarted?: (hostId: string | null) => void;
+  /** For the requests of the overseer to project agents. */
+  agentConversations?: Pick<AgentConversationService, 'delegate' | 'listPendingRequests'> | null;
   now?: () => number;
 }
 
@@ -74,6 +81,16 @@ interface Caller {
   session: Readonly<SessionData>;
   row: LaunchedChatRow;
   access: CallerAccess;
+}
+
+/** The overseer is the only agent with access to all sessions. */
+function isOverseer(caller: Caller): boolean {
+  return caller.row.agent_id !== null && caller.access.kind === 'all';
+}
+
+function toolSetOf(caller: Caller): SessionToolSet {
+  if (caller.access.kind === 'parent') return 'child';
+  return isOverseer(caller) ? 'overseer' : 'manager';
 }
 
 const NO_PERMISSION_ERROR = 'This session does not have permission to use the session tools.';
@@ -166,7 +183,7 @@ export class SessionToolService {
     const caller: Caller = { connectionId: request.connectionId, session, ...authorization };
     return runSessionManagementTool(
       {
-        toolSet: caller.access.kind === 'parent' ? 'child' : 'manager',
+        toolSet: toolSetOf(caller),
         handler: (tool, args) => this.dispatch(caller, tool, args),
       },
       request.tool,
@@ -188,7 +205,8 @@ export class SessionToolService {
           this.deps.config
             ? { config: this.deps.config, serviceAvailable: Boolean(this.deps.managedLaunches) }
             : null,
-          caller.access.kind === 'project' ? caller.access.projectId : undefined
+          caller.access.kind === 'project' ? caller.access.projectId : undefined,
+          isOverseer(caller)
         );
       case 'StartTimSession':
         return this.startSession(caller, args as z.infer<typeof startSessionArgumentsSchema>);
@@ -206,7 +224,41 @@ export class SessionToolService {
           : this.sendMessage(caller, args as z.infer<typeof sendSessionMessageArgumentsSchema>);
       case 'StopTimSession':
         return this.stopSession(caller, args as z.infer<typeof stopSessionArgumentsSchema>);
+      case 'DelegateToTimAgent':
+        return this.delegate(caller, args as z.infer<typeof delegateArgumentsSchema>);
     }
+  }
+
+  /** `toolSetOf()` permits this tool only for the overseer. */
+  private delegate(caller: Caller, args: z.infer<typeof delegateArgumentsSchema>): string {
+    const conversations = this.deps.agentConversations;
+    const origin = getAgentConversationByChatId(this.deps.db, caller.row.chat_id);
+    if (!conversations || !origin) throw new Error('Delegation is not available now.');
+    const { id } = conversations.delegate(origin.id, args.projectUuid, args.request);
+    const project = getProjectByUuid(this.deps.db, args.projectUuid)!;
+    return [
+      'The request was stored, and it goes to the project agent.',
+      `Request ID: ${id}`,
+      `Project: ${projectLabel(project)}`,
+      'One reply arrives automatically in this conversation. Do not poll, do not repeat the request, and do not start the same work.',
+    ].join('\n');
+  }
+
+  /** The lines about the requests of an overseer conversation that have no reply yet. */
+  private listRequests(caller: Caller): string[] {
+    if (!isOverseer(caller)) return [];
+    const origin = getAgentConversationByChatId(this.deps.db, caller.row.chat_id);
+    const requests = origin
+      ? (this.deps.agentConversations?.listPendingRequests(origin.id) ?? [])
+      : [];
+    if (requests.length === 0) return [];
+    return [
+      'Requests to project agents without a reply in this conversation:',
+      ...requests.map(
+        (request) =>
+          `- Request ID: ${request.id}, project: ${request.projectName}, state: ${request.state}`
+      ),
+    ];
   }
 
   private async startSession(
@@ -341,10 +393,13 @@ export class SessionToolService {
       .filter((target) => this.canSee(caller, target.row?.project_id))
       .map((target) => ({ target, activityMs: this.lastActivityMs(target) }))
       .toSorted((a, b) => b.activityMs - a.activityMs);
+    const requestLines = this.listRequests(caller);
     if (sorted.length === 0 && waitingLines.length === 0) {
-      return args.scope === 'all'
-        ? 'There are no other sessions.'
-        : 'This session did not start any sessions.';
+      const none =
+        args.scope === 'all'
+          ? 'There are no other sessions.'
+          : 'This session did not start any sessions.';
+      return [none, ...requestLines].join('\n');
     }
     const shown = sorted.slice(0, SESSION_TOOL_LIMITS.listedSessions);
     const header =
@@ -368,8 +423,8 @@ export class SessionToolService {
         `  Started by this session: ${isChild ? 'yes' : 'no'}`,
       ].join('\n');
     });
-    if (lines.length === 0) return waitingLines.join('\n');
-    return [header, ...lines, ...waitingLines].join('\n');
+    const sessionLines = lines.length === 0 ? waitingLines : [header, ...lines, ...waitingLines];
+    return [...sessionLines, ...requestLines].join('\n');
   }
 
   private readSession(caller: Caller, args: z.infer<typeof readSessionArgumentsSchema>): string {

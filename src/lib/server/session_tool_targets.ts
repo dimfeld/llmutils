@@ -7,6 +7,7 @@ import {
   listProjects,
   type Project,
 } from '$tim/db/project.js';
+import { getProjectAgentSettings } from '$tim/project_agent/load.js';
 import type { HostPolicyState } from '$tim/projects/host_policy.js';
 import { MANAGED_PROVIDER_LABELS } from '$tim/projects/provider_labels.js';
 
@@ -55,7 +56,9 @@ export function formatSessionTargets(
   isOnline: (hostId: string) => boolean,
   managed: ManagedLaunchAvailability | null = null,
   /** Show only this project, for a caller that cannot use other projects or directories. */
-  onlyProjectId?: number
+  onlyProjectId?: number,
+  /** Show the UUID of each project and whether its agent is enabled, for the overseer. */
+  showProjectAgents = false
 ): string {
   const hosts = listLaunchHosts(db, isOnline).hosts;
   const hostNames = new Map(hosts.map((host) => [host.hostId, host.name]));
@@ -97,6 +100,12 @@ export function formatSessionTargets(
     const unavailable = targets.filter((target) => !target.projectAvailable);
     return [
       `- ${projectLabel(project)} (ID: ${project.id}, repository ID: ${project.repository_id})`,
+      ...(showProjectAgents
+        ? [
+            `  UUID: ${project.uuid}`,
+            `  Project agent: ${getProjectAgentSettings(db, project.id).enabled ? 'enabled' : 'disabled'}`,
+          ]
+        : []),
       `  Host policy: ${describePolicy(options.policy)}`,
       `  Can run on: ${available.map((host) => host.name).join(', ') || 'no host'}`,
       ...(unavailable.length > 0
