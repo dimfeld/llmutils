@@ -10,6 +10,7 @@ import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
 import { createRunnerHost } from '$tim/db/host.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { getProjectSetting, setProjectSetting } from '$tim/db/project_settings.js';
+import { parseProjectAgentSetting } from '$tim/project_agent/settings.js';
 
 let currentDb: Database;
 let currentConfig: TimConfig;
@@ -830,5 +831,60 @@ describe('project settings remote actions', () => {
     expect(getProjectSetting(currentDb, projectId, 'featured')).toBe(true);
     expect(getProjectSetting(currentDb, projectId, 'abbreviation')).toBeNull();
     expect(getProjectSetting(currentDb, projectId, 'color')).toBe('#e74c3c');
+  });
+
+  describe('projectAgent', () => {
+    const save = (value: unknown, baseRevision: number) =>
+      invokeCommand(updateProjectSetting, {
+        projectId,
+        setting: 'projectAgent',
+        value,
+        baseRevision,
+      });
+    const stored = () => getProjectSetting(currentDb, projectId, 'projectAgent');
+
+    test('stores the setting, refuses an earlier revision, and clears it', async () => {
+      await save({ enabled: true, provider: 'claude', model: 'haiku' }, 0);
+      await expect(save({ enabled: false }, 0)).rejects.toMatchObject({ status: 409 });
+      expect(stored()).toEqual({ enabled: true, provider: 'claude', model: 'haiku' });
+
+      await save('', 1);
+      expect(stored()).toBeNull();
+    });
+
+    test('refuses a model of the other provider before any write', async () => {
+      const value = { enabled: true, provider: 'codex', model: 'opus' };
+      const failure = { status: 400, body: { message: 'Not a Codex model: opus' } };
+
+      await expect(save(value, 0)).rejects.toMatchObject(failure);
+      await expect(
+        invokeCommand(updateProjectSettings, {
+          projectId,
+          settings: [
+            { setting: 'featured', value: false, baseRevision: 0 },
+            { setting: 'projectAgent', value, baseRevision: 0 },
+          ],
+        })
+      ).rejects.toMatchObject(failure);
+
+      expect(stored()).toBeNull();
+      expect(getProjectSetting(currentDb, projectId, 'featured')).toBeNull();
+    });
+
+    test('a project without the setting stays unchanged and disabled', async () => {
+      await invokeCommand(updateProjectSetting, {
+        projectId,
+        setting: 'featured',
+        value: true,
+        baseRevision: 0,
+      });
+
+      expect(stored()).toBeNull();
+      expect(parseProjectAgentSetting(stored())).toMatchObject({
+        enabled: false,
+        provider: 'codex',
+        model: null,
+      });
+    });
   });
 });

@@ -23,7 +23,13 @@ import {
   getManagedLaunch,
 } from '$tim/db/managed_machine.js';
 import { runMigrations } from '$tim/db/migrations.js';
-import { getOrCreateProject } from '$tim/db/project.js';
+import { getOrCreateProject, type Project } from '$tim/db/project.js';
+import {
+  getProjectSetting,
+  getProjectSettingWithMetadata,
+  setProjectSetting,
+} from '$tim/db/project_settings.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
 import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
 import type { SpawnDetachedTimProcessOptions } from '$tim/launch/spawn_process.js';
 import { removeSessionInfoFile, writeSessionInfoFile } from '$tim/session_server/runtime_dir.js';
@@ -39,6 +45,8 @@ import {
   estimateDisplayMessageBytes,
   getInactiveSessionRetentionPolicy,
 } from './session_retention.js';
+
+const OVERSEER = { role: 'overseer' } as const;
 
 /** An agent process that the injected spawn "starts": it connects and begins its first turn. */
 interface Launch {
@@ -140,6 +148,7 @@ describe('AgentConversationService', () => {
     managers.push(manager);
     service = new AgentConversationService({
       db,
+      config: {} as never,
       manager,
       hub: null,
       spawn: spawnAgent,
@@ -199,15 +208,15 @@ describe('AgentConversationService', () => {
 
   /** An overseer whose first turn is complete. */
   async function startedOverseer(): Promise<AgentConversationRow> {
-    const conversation = service.getOrCreateOverseer();
+    const conversation = service.getOrCreateMain(OVERSEER);
     await service.sendMessage(conversation.id, 'first question');
     launches[0].agent.endTurn('first answer');
     return conversation;
   }
 
   test('starts the overseer on the first message, without a project or terminal', async () => {
-    const conversation = service.getOrCreateOverseer();
-    expect(service.getOrCreateOverseer().id).toBe(conversation.id);
+    const conversation = service.getOrCreateMain(OVERSEER);
+    expect(service.getOrCreateMain(OVERSEER).id).toBe(conversation.id);
     expect(launches).toHaveLength(0);
     const directory = path.join(tempDir, 'config', 'tim', 'agents', 'overseer');
     expect(conversation.working_directory).toBe(directory);
@@ -259,7 +268,7 @@ describe('AgentConversationService', () => {
   });
 
   test('refuses an empty or long message', async () => {
-    const conversation = service.getOrCreateOverseer();
+    const conversation = service.getOrCreateMain(OVERSEER);
     await expect(service.sendMessage(conversation.id, '  ')).rejects.toThrow('needs text');
     await expect(
       service.sendMessage(conversation.id, 'x'.repeat(SESSION_TOOL_LIMITS.messageCharacters + 1))
@@ -282,9 +291,9 @@ describe('AgentConversationService', () => {
     const flag = (launched: Launch, name: string) => argument(launched.options.args, name);
 
     test('uses Codex with its default model when no default is set', async () => {
-      const conversation = service.getOrCreateOverseer();
+      const conversation = service.getOrCreateMain(OVERSEER);
       expect(conversation).toMatchObject(CODEX);
-      expect(service.createOverseerTask()).toMatchObject(CODEX);
+      expect(service.createTask(OVERSEER)).toMatchObject(CODEX);
 
       const launched = await firstTurn(conversation);
 
@@ -296,8 +305,8 @@ describe('AgentConversationService', () => {
 
     test('resumes with the stored provider, ID, and model after the defaults changed', async () => {
       reportedModels.claude = 'claude-opus-5-6';
-      service.setOverseerDefaults({ provider: 'claude', model: 'opus:high' });
-      const conversation = service.getOrCreateOverseer();
+      await service.setDefaults(OVERSEER, { provider: 'claude', model: 'opus:high' });
+      const conversation = service.getOrCreateMain(OVERSEER);
 
       const first = await firstTurn(conversation);
       expect(flag(first, '--executor')).toBe('claude');
@@ -307,7 +316,7 @@ describe('AgentConversationService', () => {
         model: 'claude-opus-5-6:high',
       });
 
-      service.setOverseerDefaults({ provider: 'codex', model: 'gpt-6' });
+      await service.setDefaults(OVERSEER, { provider: 'codex', model: 'gpt-6' });
       expect(current(conversation).provider).toBe('claude');
       first.agent.disconnect();
       restartServer();
@@ -322,7 +331,7 @@ describe('AgentConversationService', () => {
 
     test('stores the model that Codex reports', async () => {
       reportedModels.codex = 'gpt-6.2-sol';
-      const conversation = service.getOrCreateOverseer();
+      const conversation = service.getOrCreateMain(OVERSEER);
 
       await firstTurn(conversation);
 
@@ -330,10 +339,10 @@ describe('AgentConversationService', () => {
     });
 
     test('runs conversations of both providers beside each other', async () => {
-      const codex = service.getOrCreateOverseer();
-      const claude = service.createOverseerTask({ provider: 'claude', model: ' haiku ' });
+      const codex = service.getOrCreateMain(OVERSEER);
+      const claude = service.createTask(OVERSEER, { provider: 'claude', model: ' haiku ' });
       // A choice is for that conversation only.
-      const plain = service.createOverseerTask();
+      const plain = service.createTask(OVERSEER);
       expect(claude).toMatchObject({ provider: 'claude', model: 'haiku' });
       expect(plain).toMatchObject(CODEX);
 
@@ -346,19 +355,19 @@ describe('AgentConversationService', () => {
     });
 
     test('gives the new defaults only to a main conversation that did not start', async () => {
-      const conversation = service.getOrCreateOverseer();
-      const task = service.createOverseerTask();
+      const conversation = service.getOrCreateMain(OVERSEER);
+      const task = service.createTask(OVERSEER);
 
-      service.setOverseerDefaults({ provider: 'claude', model: '' });
+      await service.setDefaults(OVERSEER, { provider: 'claude', model: '' });
       expect(current(conversation)).toMatchObject({ provider: 'claude', model: null });
       expect(current(task)).toMatchObject(CODEX);
-      expect(service.createOverseerTask()).toMatchObject({ provider: 'claude', model: null });
+      expect(service.createTask(OVERSEER)).toMatchObject({ provider: 'claude', model: null });
 
       await firstTurn(current(conversation));
-      service.setOverseerDefaults({ provider: 'codex', model: 'spark' });
+      await service.setDefaults(OVERSEER, { provider: 'codex', model: 'spark' });
 
       expect(current(conversation).provider).toBe('claude');
-      expect(service.createOverseerTask()).toMatchObject({
+      expect(service.createTask(OVERSEER)).toMatchObject({
         provider: 'codex',
         model: 'gpt-5.3-codex-spark',
       });
@@ -368,10 +377,10 @@ describe('AgentConversationService', () => {
       'keeps the history and the choice after a failed Claude resume of a %s conversation',
       async (kind) => {
         const choice = { provider: 'claude', model: 'sonnet' } as const;
-        const create = () => service.createOverseerTask(choice);
-        service.setOverseerDefaults(choice);
-        const conversation = kind === 'main' ? service.getOrCreateOverseer() : create();
-        service.setOverseerDefaults(CODEX);
+        const create = () => service.createTask(OVERSEER, choice);
+        await service.setDefaults(OVERSEER, choice);
+        const conversation = kind === 'main' ? service.getOrCreateMain(OVERSEER) : create();
+        await service.setDefaults(OVERSEER, CODEX);
         if (kind === 'main') {
           db.run("UPDATE agent_conversation SET provider = 'claude', model = 'sonnet'");
         }
@@ -412,11 +421,11 @@ describe('AgentConversationService', () => {
       [{ provider: 'codex', model: 'gpt-6:huge' }, 'Invalid Codex model reasoning effort'],
       [{ provider: 'gemini', model: null }, 'Invalid agent provider'],
     ])('refuses the choice %o before a write', async (choice, message) => {
-      const conversation = service.getOrCreateOverseer();
-      const invalid = choice as Parameters<typeof service.setOverseerDefaults>[0];
+      const conversation = service.getOrCreateMain(OVERSEER);
+      const invalid = choice as Parameters<typeof service.setDefaults>[1];
 
-      expect(() => service.setOverseerDefaults(invalid)).toThrow(message);
-      expect(() => service.createOverseerTask(invalid)).toThrow(message);
+      await expect(service.setDefaults(OVERSEER, invalid)).rejects.toThrow(message);
+      expect(() => service.createTask(OVERSEER, invalid)).toThrow(message);
       await expect(service.startNewConversation(conversation.id, invalid)).rejects.toThrow(message);
 
       expect(listAgentConversations(db, conversation.agent_id)).toHaveLength(1);
@@ -426,7 +435,7 @@ describe('AgentConversationService', () => {
   });
 
   test('uses one process for two messages at the same time, and keeps their order', async () => {
-    const conversation = service.getOrCreateOverseer();
+    const conversation = service.getOrCreateMain(OVERSEER);
 
     await Promise.all([
       service.sendMessage(conversation.id, 'one'),
@@ -449,7 +458,7 @@ describe('AgentConversationService', () => {
   test('waits for the local discovery before it starts a process', async () => {
     service.stop();
     startServer({}, { discovered: false });
-    const conversation = service.getOrCreateOverseer();
+    const conversation = service.getOrCreateMain(OVERSEER);
 
     const sent = service.sendMessage(conversation.id, 'early');
     await Bun.sleep(50);
@@ -671,7 +680,7 @@ describe('AgentConversationService', () => {
 
   test('does not stop a process while a turn runs', async () => {
     changeDeps({ idleTimeoutMs: 60 });
-    const conversation = service.getOrCreateOverseer();
+    const conversation = service.getOrCreateMain(OVERSEER);
     await service.sendMessage(conversation.id, 'work');
     const { agent } = launches[0];
 
@@ -988,7 +997,7 @@ describe('AgentConversationService', () => {
   }
 
   test('reports the states of a conversation with its live connection', async () => {
-    const conversation = service.getOrCreateOverseer();
+    const conversation = service.getOrCreateMain(OVERSEER);
     expect(service.getStatus(conversation.id)).toEqual({ state: 'asleep', connectionId: null });
 
     await service.sendMessage(conversation.id, 'question');
@@ -1017,7 +1026,7 @@ describe('AgentConversationService', () => {
   test('reports starting from the send until the agent starts', async () => {
     const spawned = Promise.withResolvers<{ success: true }>();
     changeDeps({ spawn: () => spawned.promise });
-    const conversation = service.getOrCreateOverseer();
+    const conversation = service.getOrCreateMain(OVERSEER);
 
     const sent = service.sendMessage(conversation.id, 'question');
     expect(state(conversation)).toBe('starting');
@@ -1074,7 +1083,7 @@ describe('AgentConversationService', () => {
     expect(updates).toContain(next.id);
     expect(next.id).not.toBe(conversation.id);
     expect(next).toMatchObject({ native_id: null, chat_id: null, last_error: null });
-    expect(service.getOrCreateOverseer().id).toBe(next.id);
+    expect(service.getOrCreateMain(OVERSEER).id).toBe(next.id);
     expect(current(conversation).archived_at).not.toBeNull();
     expect(messages(conversation)).toEqual(history);
     expect(messages(next)).toEqual([]);
@@ -1155,7 +1164,7 @@ describe('AgentConversationService', () => {
 
     /** A task whose first turn is complete. */
     async function startedTask(question: string): Promise<AgentConversationRow> {
-      const task = service.createOverseerTask();
+      const task = service.createTask(OVERSEER);
       await service.sendMessage(task.id, question);
       launchOf(question).agent.endTurn(`answer to ${question}`);
       return task;
@@ -1163,8 +1172,8 @@ describe('AgentConversationService', () => {
 
     test('keeps each exchange in its own conversation, also when replies cross', async () => {
       const main = await startedOverseer();
-      const first = service.createOverseerTask();
-      const second = service.createOverseerTask();
+      const first = service.createTask(OVERSEER);
+      const second = service.createTask(OVERSEER);
       expect(launches).toHaveLength(1);
       expect(first).toMatchObject({
         kind: 'task',
@@ -1181,7 +1190,7 @@ describe('AgentConversationService', () => {
       expect([state(first), state(second)]).toEqual(['working', 'idle']);
       launchOf('one').agent.endTurn('first reply');
 
-      expect(service.getOrCreateOverseer().id).toBe(main.id);
+      expect(service.getOrCreateMain(OVERSEER).id).toBe(main.id);
       expect(messages(main)).toEqual([
         ['user', 'first question'],
         ['agent', 'first answer'],
@@ -1213,7 +1222,7 @@ describe('AgentConversationService', () => {
 
     test('stops an idle task and leaves a working one', async () => {
       changeDeps({ idleTimeoutMs: 40 });
-      const busy = service.createOverseerTask();
+      const busy = service.createTask(OVERSEER);
       await service.sendMessage(busy.id, 'long work');
       const idle = await startedTask('short work');
 
@@ -1226,7 +1235,7 @@ describe('AgentConversationService', () => {
 
     test('takes the title from the first message, before the process starts', async () => {
       const main = await startedOverseer();
-      const task = service.createOverseerTask();
+      const task = service.createTask(OVERSEER);
       const long = `\n  Fix the ${'very '.repeat(20)}slow test  \nMore details`;
 
       await service.sendMessage(task.id, long);
@@ -1291,7 +1300,7 @@ describe('AgentConversationService', () => {
       expect(parentOf('child-chat')).toBe(launchOf('fresh').chatId);
     });
 
-    test('refuses a task of a project agent', async () => {
+    test('refuses a task of a disabled project agent', async () => {
       const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
       const task = createTaskConversation(db, getOrCreateProjectAgent(db, project.uuid).id, {
         title: 'New task',
@@ -1300,8 +1309,8 @@ describe('AgentConversationService', () => {
         workingDirectory: tempDir,
       });
 
-      await expect(service.sendMessage(task.id, 'hello')).rejects.toThrow('of the overseer');
-      await expect(service.startNewConversation(task.id)).rejects.toThrow('of the overseer');
+      await expect(service.sendMessage(task.id, 'hello')).rejects.toThrow('is disabled');
+      await expect(service.startNewConversation(task.id)).rejects.toThrow('is disabled');
       expect(launches).toHaveLength(0);
     });
   });
@@ -1311,16 +1320,16 @@ describe('AgentConversationService', () => {
       argument(launch.options.args, '--agent-memory-directory');
 
     test('keeps the saved instructions for a new server', async () => {
-      await service.saveOverseerInstructions('Answer briefly.');
+      await service.saveInstructions(OVERSEER, 'Answer briefly.');
       restartServer();
-      expect(await service.loadOverseerInstructions()).toBe('Answer briefly.');
+      expect(await service.loadInstructions(OVERSEER)).toBe('Answer briefly.');
     });
 
     test('gives a process the instructions file of the configured directory', async () => {
-      const main = service.getOrCreateOverseer();
+      const main = service.getOrCreateMain(OVERSEER);
       const directory = path.join(tempDir, 'custom');
       changeDeps({ overseerDirectory: directory });
-      await service.saveOverseerInstructions('Answer briefly.');
+      await service.saveInstructions(OVERSEER, 'Answer briefly.');
 
       await service.sendMessage(main.id, 'question');
 
@@ -1332,8 +1341,8 @@ describe('AgentConversationService', () => {
     test('gives each kind of new conversation the configured directory', async () => {
       const directory = path.join(tempDir, 'custom');
       changeDeps({ overseerDirectory: directory });
-      const main = service.getOrCreateOverseer();
-      const task = service.createOverseerTask();
+      const main = service.getOrCreateMain(OVERSEER);
+      const task = service.createTask(OVERSEER);
       expect(main.working_directory).toBe(directory);
       expect(task.working_directory).toBe(directory);
 
@@ -1353,8 +1362,8 @@ describe('AgentConversationService', () => {
     });
 
     test('keeps the directory of an earlier conversation, and gives it the current memory', async () => {
-      const main = service.getOrCreateOverseer();
-      const task = service.createOverseerTask();
+      const main = service.getOrCreateMain(OVERSEER);
+      const task = service.createTask(OVERSEER);
       const earlier = main.working_directory;
       const directory = path.join(tempDir, 'custom');
       changeDeps({ overseerDirectory: directory });
@@ -1365,7 +1374,7 @@ describe('AgentConversationService', () => {
       expect(current(task).working_directory).toBe(earlier);
 
       // New tasks, and replacements of both kinds, use the configured directory.
-      expect(service.createOverseerTask().working_directory).toBe(directory);
+      expect(service.createTask(OVERSEER).working_directory).toBe(directory);
       for (const conversation of [main, task]) {
         if (conversation === task) await service.sendMessage(task.id, 'question');
         const launch = launches.at(-1)!;
@@ -1382,24 +1391,339 @@ describe('AgentConversationService', () => {
     });
 
     test('creates a deleted memory again for a launch, and keeps existing notes', async () => {
-      const main = service.getOrCreateOverseer();
+      const main = service.getOrCreateMain(OVERSEER);
       const memory = path.join(main.working_directory, 'memory');
       await service.sendMessage(main.id, 'question');
       fs.writeFileSync(path.join(memory, 'color.md'), 'blue');
       fs.writeFileSync(path.join(memory, 'MEMORY.md'), 'the index');
-      const task = service.createOverseerTask();
+      const task = service.createTask(OVERSEER);
       await service.sendMessage(task.id, 'question');
 
       expect(fs.readFileSync(path.join(memory, 'color.md'), 'utf8')).toBe('blue');
       expect(fs.readFileSync(path.join(memory, 'MEMORY.md'), 'utf8')).toBe('the index');
 
       fs.rmSync(memory, { recursive: true });
-      const next = service.createOverseerTask();
+      const next = service.createTask(OVERSEER);
       await service.sendMessage(next.id, 'question');
 
       expect(fs.readFileSync(path.join(memory, 'MEMORY.md'), 'utf8')).toBe('# Memory\n');
       // Notes are files only. They do not go into plan data.
       expect(db.query('SELECT count(*) AS count FROM plan').get()).toEqual({ count: 0 });
+    });
+  });
+
+  describe('project agents', () => {
+    let app: Project;
+    let checkout: string;
+
+    beforeEach(() => {
+      app = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
+      checkout = addCheckout(app, 'app');
+      enable(app);
+    });
+
+    const ownerOf = (project: Project) => ({ role: 'project', projectUuid: project.uuid }) as const;
+    const directoryOf = (project: Project) =>
+      path.join(tempDir, 'config', 'tim', 'agents', 'projects', project.uuid);
+
+    function addCheckout(project: Project, name: string): string {
+      const directory = path.join(tempDir, name);
+      fs.mkdirSync(directory);
+      recordWorkspace(db, {
+        projectId: project.id,
+        taskId: name,
+        workspacePath: directory,
+        workspaceType: 'primary',
+      });
+      return directory;
+    }
+
+    function enable(project: Project, setting: Record<string, unknown> = {}): void {
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: true, ...setting });
+    }
+
+    /** The setting changes, and the server applies it now. */
+    function disable(project: Project = app): void {
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: false });
+      service.reconcile();
+    }
+
+    const flag = (launch: Launch, name: string) => argument(launch.options.args, name);
+    const lastError = (conversation: AgentConversationRow) => current(conversation).last_error;
+    const DISABLED_EVENT = [
+      'event',
+      'The agent was disabled during a turn. tim did not repeat it.',
+    ] as const;
+
+    async function startedProjectAgent(): Promise<AgentConversationRow> {
+      const main = service.getOrCreateMain(ownerOf(app));
+      await service.sendMessage(main.id, 'first question');
+      launches.at(-1)!.agent.endTurn('first answer');
+      return main;
+    }
+
+    test('starts in the checkout, with the memory in the directory of the agent', async () => {
+      const main = service.getOrCreateMain(ownerOf(app));
+      expect(main).toMatchObject({
+        title: 'github.com/acme/app agent',
+        working_directory: checkout,
+      });
+      expect(service.getOrCreateMain(ownerOf(app)).id).toBe(main.id);
+      expect(service.createTask(ownerOf(app)).working_directory).toBe(checkout);
+
+      await service.sendMessage(main.id, 'question');
+
+      const [launch] = launches;
+      expect(launch.options.cwd).toBe(checkout);
+      expect(flag(launch, '--agent-conversation')).toBe('project');
+      expect(flag(launch, '--agent-memory-directory')).toBe(path.join(directoryOf(app), 'memory'));
+      expect(flag(launch, '--agent-instructions-file')).toBe(
+        path.join(directoryOf(app), 'INSTRUCTIONS.md')
+      );
+      expect(launch.options.args).not.toContain('--allow-all-tools');
+      expect(fs.readdirSync(checkout)).toEqual([]);
+      const row = getLaunchedChat(db, launch.chatId)!;
+      expect(row).toMatchObject({ agent_id: main.agent_id, project_id: app.id });
+      expect(resolveAgentScope(db, row)).toEqual({ kind: 'project', projectId: app.id });
+    });
+
+    test('uses its own directory without a checkout on this server', () => {
+      const remoteOnly = getOrCreateProject(db, 'github.com/acme/remote', { origin: 'created' });
+      const removed = getOrCreateProject(db, 'github.com/acme/removed', { origin: 'created' });
+      fs.rmdirSync(addCheckout(removed, 'removed'));
+      for (const project of [remoteOnly, removed]) {
+        enable(project);
+        const main = service.getOrCreateMain(ownerOf(project));
+        expect(main.working_directory).toBe(directoryOf(project));
+        expect(fs.statSync(directoryOf(project)).mode & 0o777).toBe(0o700);
+      }
+      expect(fs.existsSync(path.join(tempDir, 'removed'))).toBe(false);
+    });
+
+    test('uses the directory of a directory project', () => {
+      const notes = getOrCreateProject(db, 'directory:notes', {
+        origin: 'created',
+        kind: 'directory',
+      });
+      const directory = addCheckout(notes, 'notes');
+      enable(notes);
+
+      expect(service.getOrCreateMain(ownerOf(notes)).working_directory).toBe(directory);
+    });
+
+    test('does not create a missing checkout, and a new conversation resolves again', async () => {
+      const main = await startedProjectAgent();
+      launches[0].agent.disconnect();
+      fs.rmdirSync(checkout);
+
+      await expect(service.sendMessage(main.id, 'again')).rejects.toThrow('does not exist');
+
+      expect(fs.existsSync(checkout)).toBe(false);
+      expect(launches).toHaveLength(1);
+      expect(service.getStatus(main.id).state).toBe('failed');
+      const next = await service.startNewConversation(main.id);
+      expect(next.working_directory).toBe(directoryOf(app));
+    });
+
+    test('keeps identity, memory, and instructions apart for two projects', async () => {
+      const other = getOrCreateProject(db, 'github.com/acme/other', { origin: 'created' });
+      enable(other);
+      await service.saveInstructions(ownerOf(app), 'Use tables.');
+
+      const first = service.getOrCreateMain(ownerOf(app));
+      const second = service.getOrCreateMain(ownerOf(other));
+      await service.sendMessage(first.id, 'one');
+      await service.sendMessage(second.id, 'two');
+
+      expect(first.agent_id).not.toBe(second.agent_id);
+      expect(flag(launches[0], '--agent-memory-directory')).not.toBe(
+        flag(launches[1], '--agent-memory-directory')
+      );
+      expect(await service.loadInstructions(ownerOf(app))).toBe('Use tables.');
+      expect(await service.loadInstructions(ownerOf(other))).toBe('');
+      expect(await service.loadInstructions(OVERSEER)).toBe('');
+    });
+
+    test('takes the defaults from the project setting, and keeps started conversations', async () => {
+      const main = await startedProjectAgent();
+      enable(app, { provider: 'claude', model: 'haiku', events: { sessions: false } });
+
+      const task = service.createTask(ownerOf(app));
+      const chosen = service.createTask(ownerOf(app), { provider: 'codex', model: null });
+
+      expect(task).toMatchObject({ provider: 'claude', model: 'haiku' });
+      expect(chosen).toMatchObject({ provider: 'codex', model: null });
+      expect(service.getOrCreateMain(ownerOf(app))).toMatchObject({
+        id: main.id,
+        provider: 'codex',
+        model: null,
+      });
+      expect(getAgentDefaults(db, main.agent_id)).toEqual({ provider: 'claude', model: 'haiku' });
+    });
+
+    test('saves defaults to the setting, and refuses an earlier revision', async () => {
+      enable(app, { events: { sessions: false } });
+      const main = service.getOrCreateMain(ownerOf(app));
+      const revision = getProjectSettingWithMetadata(db, app.id, 'projectAgent')!.revision;
+
+      await service.setDefaults(ownerOf(app), { provider: 'claude', model: null }, revision);
+
+      expect(getProjectSetting(db, app.id, 'projectAgent')).toEqual({
+        enabled: true,
+        provider: 'claude',
+        model: null,
+        events: { sessions: false },
+      });
+      // The main conversation did not start.
+      expect(current(main).provider).toBe('claude');
+      await expect(
+        service.setDefaults(ownerOf(app), { provider: 'codex', model: null }, revision)
+      ).rejects.toThrow();
+      expect(current(main).provider).toBe('claude');
+    });
+
+    test('refuses all work of a disabled agent, and leaves the overseer', async () => {
+      const main = await startedProjectAgent();
+      const overseer = await startedOverseer();
+      disable();
+
+      await expect(service.sendMessage(main.id, 'more')).rejects.toThrow('is disabled');
+      await expect(service.startNewConversation(main.id)).rejects.toThrow('is disabled');
+      await expect(
+        service.setDefaults(ownerOf(app), { provider: 'claude', model: null })
+      ).rejects.toThrow('is disabled');
+      expect(() => service.createTask(ownerOf(app))).toThrow('is disabled');
+      expect(resolveAgentScope(db, getLaunchedChat(db, launches[0].chatId)!)).toBeNull();
+
+      await service.sendMessage(overseer.id, 'still here');
+      expect(endRequests(launches[1].agent)).toBe(0);
+    });
+
+    test('stops the idle main and task processes, and resumes them after a re-enable', async () => {
+      const main = await startedProjectAgent();
+      const task = service.createTask(ownerOf(app));
+      await service.sendMessage(task.id, 'task question');
+      launches[1].agent.endTurn('task answer');
+      const history = messages(main);
+      const threadId = current(main).native_id;
+      const { chatId } = launches[0];
+      fs.writeFileSync(path.join(directoryOf(app), 'memory', 'color.md'), 'blue');
+      insertLaunchedChat(db, { chatId: 'child-chat', parentChatId: chatId, hostId: null });
+      const child = agentSession('child-chat');
+      child.startAgent();
+
+      disable();
+
+      await waitUntil(() => state(main) === 'asleep' && state(task) === 'asleep');
+      expect(launches.map((launch) => endRequests(launch.agent))).toEqual([1, 1]);
+      expect(endRequests(child)).toBe(0);
+      expect(messages(main)).toEqual(history);
+      expect(lastError(main)).toBeNull();
+      expect(current(main)).toMatchObject({ chat_id: chatId, archived_at: null });
+
+      enable(app);
+      await service.sendMessage(main.id, 'again');
+
+      const resumed = launches.at(-1)!;
+      expect(resumed.resumeThread).toBe(threadId);
+      expect(flag(resumed, '--agent-memory-directory')).toBe(path.join(directoryOf(app), 'memory'));
+      expect(fs.readFileSync(path.join(directoryOf(app), 'memory', 'color.md'), 'utf8')).toBe(
+        'blue'
+      );
+      expect(getLaunchedChat(db, 'child-chat')?.parent_chat_id).toBe(resumed.chatId);
+      expect(events(main)).toEqual([]);
+    });
+
+    test('stops a process during a turn with an open prompt, without a failure', async () => {
+      const main = await startedProjectAgent();
+      await service.sendMessage(main.id, 'long work');
+      const { agent, chatId } = launches[0];
+      agent.prompt('request-1', 'Allow?');
+      insertLaunchedChat(db, { chatId: 'child-chat', parentChatId: chatId, hostId: null });
+      agentSession('child-chat').startAgent();
+
+      disable();
+
+      await waitUntil(() => state(main) === 'asleep');
+      expect(endRequests(agent)).toBe(1);
+      expect(events(main)).toEqual([DISABLED_EVENT]);
+      expect(lastError(main)).toBeNull();
+      expect(current(main).turn_in_progress).toBe(0);
+      service.reconcile();
+      enable(app);
+      await service.sendMessage(main.id, 'again');
+      expect(events(main)).toEqual([DISABLED_EVENT]);
+    });
+
+    test('stops a process that connects after the disable', async () => {
+      const spawned: string[] = [];
+      changeDeps({
+        spawn: async (options) => {
+          spawned.push(argument(options.args, '--project-chat-id')!);
+          return { success: true };
+        },
+      });
+      const main = service.getOrCreateMain(ownerOf(app));
+      await service.sendMessage(main.id, 'question');
+
+      disable();
+      await Bun.sleep(50);
+      const agent = agentSession(spawned[0]);
+      agent.startAgent();
+
+      await waitUntil(() => state(main) === 'asleep');
+      expect(endRequests(agent)).toBe(1);
+      expect(events(main)).toEqual([DISABLED_EVENT]);
+      expect(lastError(main)).toBeNull();
+    });
+
+    test('fails a waiting message promptly, and starts no process for it', async () => {
+      let spawned = 0;
+      changeDeps({
+        readyTimeoutMs: 60_000,
+        spawn: async () => {
+          spawned++;
+          return { success: true };
+        },
+      });
+      const main = service.getOrCreateMain(ownerOf(app));
+      await service.sendMessage(main.id, 'question');
+      const waiting = service.sendMessage(main.id, 'second');
+      await Bun.sleep(30);
+
+      disable();
+
+      await expect(waiting).rejects.toThrow('is disabled');
+      expect(spawned).toBe(1);
+      expect(messages(main)).toEqual([['user', 'question']]);
+    });
+
+    test('stops a process that still runs when the server starts', async () => {
+      const main = await startedProjectAgent();
+      const { agent, chatId } = launches[0];
+      const exit = liveProcess(chatId);
+      setProjectSetting(db, app.id, 'projectAgent', { enabled: false });
+
+      restartServer();
+      onEndRequest = 'ignore';
+      agent.connect(manager);
+
+      await waitUntil(() => endRequests(agent) === 1);
+      await exit();
+      agent.disconnect();
+      await waitUntil(() => state(main) === 'asleep');
+      expect(lastError(main)).toBeNull();
+    });
+
+    test('finds a change of the setting by itself', async () => {
+      changeDeps({ reconcileMs: 20 });
+      const main = await startedProjectAgent();
+      const updates = watchUpdates();
+
+      setProjectSetting(db, app.id, 'projectAgent', { enabled: false });
+
+      await waitUntil(() => endRequests(launches[0].agent) === 1);
+      expect(updates).toContain(main.id);
     });
   });
 });

@@ -7,16 +7,18 @@
   let {
     projectId,
     projectKind = null,
+    agentEnabled = false,
     showSessionsAttentionDot = false,
     showInboxDot = false,
   }: {
     projectId: string;
     projectKind?: ProjectKind | null;
+    agentEnabled?: boolean;
     showSessionsAttentionDot?: boolean;
     showInboxDot?: boolean;
   } = $props();
 
-  let tabs = $derived(tabsForProject(projectId, projectKind));
+  let tabs = $derived(tabsForProject(projectId, projectKind, agentEnabled));
 
   let pathname = $derived(page.url.pathname);
 

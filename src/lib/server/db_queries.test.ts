@@ -144,6 +144,15 @@ describe('lib/server/db_queries', () => {
     expect((await getPlanDetail(db, 'planned-taskless-web'))?.runnable).toBe(true);
   });
 
+  test('getProjectsWithMetadata reports an enabled project agent', () => {
+    const agentEnabled = () =>
+      getProjectsWithMetadata(db).find((project) => project.id === projectId)?.agentEnabled;
+    expect(agentEnabled()).toBe(false);
+
+    setProjectSetting(db, projectId, 'projectAgent', { enabled: true });
+    expect(agentEnabled()).toBe(true);
+  });
+
   test('getProjectsWithMetadata returns correct plan counts by raw status', () => {
     const projects = getProjectsWithMetadata(db);
     const primaryProject = projects.find((project) => project.id === projectId);

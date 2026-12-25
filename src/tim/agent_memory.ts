@@ -17,7 +17,6 @@ export const MEMORY_INDEX_FILE = 'MEMORY.md';
 export const MEMORY_INDEX_CHARACTER_LIMIT = 32_000;
 const EMPTY_INDEX = '# Memory\n';
 
-/** A project agent has no launch yet. */
 export type AgentDirectoryOwner =
   | { role: 'overseer'; configuredDirectory?: string }
   | { role: 'project'; projectUuid: string };
@@ -68,6 +67,8 @@ const SHARED_RULES = [
 
 const ROLE_RULES: Record<AgentConversationRole, string> = {
   overseer: 'You are the overseer: keep facts about the user and about work across projects.',
+  project:
+    'You are the agent of one project: keep facts about this project and about how the user works in it.',
 };
 
 /** The instructions about the memory, with the current index. */

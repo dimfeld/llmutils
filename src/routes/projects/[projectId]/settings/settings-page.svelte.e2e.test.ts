@@ -82,6 +82,7 @@ function renderPage(hostPolicy: HostPolicyData): void {
         settings: {},
         settingMetadata: hostPolicy.mode === 'any' ? {} : { hostPolicy: { revision: 3 } },
         hostPolicy,
+        agentModelOptions: [{ provider: 'claude', model: null }],
       } as never,
     } as never,
   });
@@ -162,6 +163,36 @@ describe('project settings page host policy', () => {
     expect(updateProjectSettings).toHaveBeenCalledWith({
       projectId: 7,
       settings: [{ setting: 'branchPrefix', value: 'di/', baseRevision: 0 }],
+    });
+  });
+});
+
+describe('project settings page agent', () => {
+  test('saves the switch, the default, and the events, and shows a conflict', async () => {
+    vi.mocked(updateProjectSettings).mockRejectedValueOnce(new Error('The setting changed.'));
+    renderPage({ mode: 'any' });
+    await page.getByRole('switch', { name: 'Project Agent' }).click();
+    await page
+      .getByRole('combobox', { name: 'Default agent and model of the project agent' })
+      .selectOptions('claude:');
+    await page.getByRole('switch', { name: 'New inbox items' }).click();
+    await save.click();
+
+    await expect.element(page.getByText('The setting changed.')).toBeVisible();
+    expect(updateProjectSettings).toHaveBeenCalledWith({
+      projectId: 7,
+      settings: [
+        {
+          setting: 'projectAgent',
+          value: {
+            enabled: true,
+            provider: 'claude',
+            model: null,
+            events: expect.objectContaining({ inboxItems: false, sessions: true }),
+          },
+          baseRevision: 0,
+        },
+      ],
     });
   });
 });

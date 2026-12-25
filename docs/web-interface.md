@@ -105,7 +105,7 @@ A `directory` project (`project.kind === 'directory'`) has no Git repository. A 
 ## Architecture
 
 - Route structure: `/projects/[projectId]/{tab}` where `projectId` is a numeric ID or `all`
-- Tabs: `sessions`, `active`, `shepherd`, `triage`, `inbox`, `plans`, `prs`, `activity`, `settings`, `corrections`, `scheduled`. The `all` pseudo-project does not have `triage`, `settings`, `corrections`, and `scheduled` (`isProjectOnlyTab` in `tab_navigation.ts`)
+- Tabs: `sessions`, `active`, `shepherd`, `triage`, `inbox`, `plans`, `prs`, `activity`, `settings`, `corrections`, `scheduled`, `agent`. The `all` pseudo-project does not have `triage`, `corrections`, `scheduled`, and `agent` (`isProjectOnlyTab` in `tab_navigation.ts`). `agent` shows only for a project with an enabled [project agent](agent-conversations.md#project-agents) (`agentEnabled` of `ProjectWithMetadata`)
 - `src/lib/server/plans_browser.ts` is the abstraction layer between route handlers and `db_queries.ts`
 - Display statuses (`blocked`, `recently_done`) are computed server-side in `db_queries.ts`, not stored in DB
 - Cookie-based project persistence: `src/lib/stores/project.svelte.ts` manages the last-selected project ID (httpOnly cookie, server-read only)
@@ -130,6 +130,8 @@ env -i PATH="$PATH" HOME="$T" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cac
 ## Overseer Page
 
 `/overseer` is a global route. It has no project, so the root layout uses the all-projects view for it, and it does not change the last-project cookie. The header link is `OverseerLink.svelte`. See [agent conversations](agent-conversations.md#web-page).
+
+`/overseer` and `/projects/[projectId]/agent` both use `AgentPage.svelte`.
 
 `MessageBox.svelte` is the text box with the send button. `MessageInput.svelte` (session input) and `AgentConversation.svelte` use it.
 
@@ -608,6 +610,7 @@ The management commands return `{ projectId, displayName, name, description, ori
   - **Remove** shows for each location on a runner host. It asks for a confirmation, which says that the files on the host are not deleted. Use it also for a "Setting up" location that stays after a server restart.
   - The page loads this data with the `getProjectHosts` query, and not in the page loader. On a `host:updated` event it refreshes only the query, so that unsaved settings stay.
 - **Draft Preparation** (`draftPreparation: { enabled }`, default off): Reviews and fixes the draft PRs of an agent run when the run ends. The server controls the preparation. Its steps run on the host of the agent run or on the policy host (see [Background work](runner.md#background-work)). See `pr_draft_preparation` in [the database guide](database.md).
+- **Project Agent** (`projectAgent` object, default off): Enables the agent of the project, and sets its default agent and model and its events. A save applies at once, so a disable stops the processes of the agent. See [the setting](agent-conversations.md#setting).
 
 ### Hosts Page
 

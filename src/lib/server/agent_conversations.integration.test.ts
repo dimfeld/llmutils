@@ -18,6 +18,8 @@ import { AgentConversationService } from './agent_conversations.js';
 import { SessionDiscoveryClient } from './session_discovery.js';
 import { SessionManager } from './session_manager.js';
 
+const OVERSEER = { role: 'overseer' } as const;
+
 const TIM_SOURCE = fileURLToPath(new URL('../../tim/tim.ts', import.meta.url));
 const TURN_TIMEOUT_MS = 180_000;
 /** Vitest puts a mock `codex` first in the PATH. */
@@ -80,15 +82,16 @@ for (const { name: providerName, choice } of PROVIDERS) {
       });
 
       /** Remove the conversations of the test before, and select the provider of this run. */
-      function reset(service: AgentConversationService): void {
+      async function reset(service: AgentConversationService): Promise<void> {
         db.run('DELETE FROM agent_conversation');
-        service.setOverseerDefaults(choice);
+        await service.setDefaults(OVERSEER, choice);
       }
 
       async function startServer(idleTimeoutMs: number, overseerDirectory?: string) {
         const manager = new SessionManager(db);
         const service = new AgentConversationService({
           db,
+          config: {} as never,
           manager,
           hub: null,
           idleTimeoutMs,
@@ -120,8 +123,8 @@ for (const { name: providerName, choice } of PROVIDERS) {
         'continues the same thread after an idle stop and a server restart',
         async () => {
           const first = await startServer(5_000);
-          reset(first.service);
-          const conversation = first.service.getOrCreateOverseer();
+          await reset(first.service);
+          const conversation = first.service.getOrCreateMain(OVERSEER);
           const replies = () =>
             listAgentMessages(db, conversation.agent_id, conversation.id).filter(
               (message) => message.source === 'agent'
@@ -178,10 +181,10 @@ for (const { name: providerName, choice } of PROVIDERS) {
         async () => {
           let server = await startServer(60_000);
           try {
-            reset(server.service);
-            const main = server.service.getOrCreateOverseer();
-            const first = server.service.createOverseerTask();
-            const second = server.service.createOverseerTask();
+            await reset(server.service);
+            const main = server.service.getOrCreateMain(OVERSEER);
+            const first = server.service.createTask(OVERSEER);
+            const second = server.service.createTask(OVERSEER);
             const historyOf = (conversationId: string) =>
               listAgentMessages(db, main.agent_id, conversationId);
             const ask = async (conversationId: string, question: string): Promise<string> => {
@@ -232,8 +235,8 @@ for (const { name: providerName, choice } of PROVIDERS) {
         async () => {
           let server = await startServer(60_000);
           try {
-            reset(server.service);
-            const conversation = server.service.getOrCreateOverseer();
+            await reset(server.service);
+            const conversation = server.service.getOrCreateMain(OVERSEER);
             const state = () => getAgentConversation(db, conversation.id)!;
             const messages = () => listAgentMessages(db, conversation.agent_id, conversation.id);
             const turn = async (text: string): Promise<void> => {
@@ -296,8 +299,8 @@ for (const { name: providerName, choice } of PROVIDERS) {
           // writes outside its working directory.
           let server = await startServer(60_000);
           try {
-            reset(server.service);
-            const main = server.service.getOrCreateOverseer();
+            await reset(server.service);
+            const main = server.service.getOrCreateMain(OVERSEER);
             const turn = async (conversationId: string, text: string): Promise<string> => {
               await server.service.sendMessage(conversationId, text);
               await waitUntil(() => {
@@ -343,10 +346,11 @@ for (const { name: providerName, choice } of PROVIDERS) {
             expect(saved).not.toContain('ferret');
             if (custom) expect(saved).toContain('persimmon');
 
-            await server.service.saveOverseerInstructions(
+            await server.service.saveInstructions(
+              OVERSEER,
               'End every reply with the line "-- zanzibar".'
             );
-            const task = server.service.createOverseerTask();
+            const task = server.service.createTask(OVERSEER);
             expect(task.working_directory).toBe(custom ? directory : main.working_directory);
             const answer = await turn(
               task.id,
@@ -377,8 +381,8 @@ for (const { name: providerName, choice } of PROVIDERS) {
         async () => {
           const server = await startServer(60_000);
           try {
-            reset(server.service);
-            const lost = server.service.getOrCreateOverseer();
+            await reset(server.service);
+            const lost = server.service.getOrCreateMain(OVERSEER);
             recordAgentConversationNativeId(db, lost.agent_id, lost.id, crypto.randomUUID());
             const messagesOf = (conversationId: string) =>
               listAgentMessages(db, lost.agent_id, conversationId);

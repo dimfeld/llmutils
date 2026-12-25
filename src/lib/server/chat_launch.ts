@@ -30,6 +30,7 @@ import {
   type ChatLaunchSpec,
 } from '$tim/launch/launch_request.js';
 import { listDirectories } from '$tim/launch/list_directories.js';
+import { getProjectAgentSettings } from '$tim/project_agent/load.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 import type { SpawnDetachedTimProcess } from '$tim/launch/spawn_process.js';
 
@@ -333,6 +334,9 @@ function requireAgentConversation(
     const project = getProjectByUuid(db, identity.project_uuid!);
     if (!project || request.projectId !== project.id) {
       throw refuse('A project agent can start only a chat of its own project, not in a directory.');
+    }
+    if (!getProjectAgentSettings(db, project.id).enabled) {
+      throw refuse('The agent of this project is disabled.');
     }
   }
   return conversation;

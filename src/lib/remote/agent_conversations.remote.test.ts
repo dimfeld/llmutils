@@ -14,7 +14,8 @@ import {
   getOrCreateProjectAgent,
 } from '$tim/db/agent_conversation.js';
 import { openDatabase } from '$tim/db/database.js';
-import { getOrCreateProject } from '$tim/db/project.js';
+import { getOrCreateProject, type Project } from '$tim/db/project.js';
+import { setProjectSetting } from '$tim/db/project_settings.js';
 
 let currentDb: Database;
 
@@ -49,6 +50,7 @@ describe('agent conversation remote functions', () => {
     manager = new SessionManager(currentDb, { autoPruneIntervalMs: 0 });
     service = new AgentConversationService({
       db: currentDb,
+      config: {} as never,
       manager,
       hub: null,
       spawn: async (options) => {
@@ -192,11 +194,11 @@ describe('agent conversation remote functions', () => {
   });
 
   test('loads and saves the instructions of the overseer', async () => {
-    expect(await invokeQuery(getAgentInstructions)).toBe('');
+    expect(await invokeQuery(getAgentInstructions, {})).toBe('');
 
     await invokeCommand(saveAgentInstructions, { content: 'Answer briefly.\n' });
 
-    expect(await invokeQuery(getAgentInstructions)).toBe('Answer briefly.\n');
+    expect(await invokeQuery(getAgentInstructions, {})).toBe('Answer briefly.\n');
   });
 
   test('reports why the instructions were not saved or loaded', async () => {
@@ -207,7 +209,7 @@ describe('agent conversation remote functions', () => {
     await expect(invokeCommand(saveAgentInstructions, { content: 'text' })).rejects.toMatchObject(
       failure
     );
-    await expect(invokeQuery(getAgentInstructions)).rejects.toMatchObject(failure);
+    await expect(invokeQuery(getAgentInstructions, {})).rejects.toMatchObject(failure);
   });
 
   test('accepts no path from the caller', async () => {
@@ -218,7 +220,7 @@ describe('agent conversation remote functions', () => {
     ).rejects.toThrow();
 
     expect(fs.existsSync(outside)).toBe(false);
-    expect(await invokeQuery(getAgentInstructions)).toBe('');
+    expect(await invokeQuery(getAgentInstructions, {})).toBe('');
   });
 
   test('says so when the service is not available', async () => {
@@ -261,5 +263,102 @@ describe('agent conversation remote functions', () => {
         body: { message: 'Not a Codex model: opus' },
       });
     }
+  });
+
+  describe('project agents', () => {
+    let project: Project;
+
+    beforeEach(() => {
+      project = getOrCreateProject(currentDb, 'github.com/acme/app', { origin: 'created' });
+      setEnabled(true);
+    });
+
+    function setEnabled(enabled: boolean): void {
+      setProjectSetting(currentDb, project.id, 'projectAgent', { enabled });
+    }
+
+    const projectView = (conversationId?: string) =>
+      invokeQuery(getAgentConversationView, {
+        projectId: project.id,
+        conversationId,
+        messageLimit: 100,
+      });
+
+    test('works on the agent of the project, and not on other agents', async () => {
+      const overseer = await view();
+      const main = await projectView();
+      expect(main).toMatchObject({ title: 'github.com/acme/app agent', settingRevision: 1 });
+      expect(overseer.settingRevision).toBeNull();
+
+      await invokeCommand(sendAgentConversationMessage, {
+        projectId: project.id,
+        conversationId: main.id,
+        content: 'hello',
+      });
+      agent.endTurn('hi');
+      expect((await projectView()).messages).toHaveLength(2);
+      expect((await view()).messages).toEqual([]);
+
+      await expect(view(main.id)).rejects.toMatchObject({ status: 404 });
+      await expect(projectView(overseer.id)).rejects.toMatchObject({ status: 404 });
+      await expect(
+        invokeCommand(sendAgentConversationMessage, {
+          projectId: project.id,
+          conversationId: overseer.id,
+          content: 'x',
+        })
+      ).rejects.toMatchObject({ status: 404 });
+    });
+
+    test('keeps separate instructions', async () => {
+      await invokeCommand(saveAgentInstructions, { projectId: project.id, content: 'Tables.' });
+
+      expect(await invokeQuery(getAgentInstructions, { projectId: project.id })).toBe('Tables.');
+      expect(await invokeQuery(getAgentInstructions, {})).toBe('');
+    });
+
+    test('saves defaults to the project setting, and reports a conflict', async () => {
+      const choice = { provider: 'claude', model: 'haiku' } as const;
+      const save = (model: string) =>
+        invokeCommand(setAgentConversationDefaults, {
+          provider: 'claude',
+          model,
+          projectId: project.id,
+          baseRevision: 1,
+        });
+
+      await save('haiku');
+
+      expect(await projectView()).toMatchObject({ defaults: choice, settingRevision: 2 });
+      await expect(save('opus')).rejects.toMatchObject({ status: 409 });
+    });
+
+    test('refuses a disabled agent and an unknown project', async () => {
+      const { id } = await projectView();
+      setEnabled(false);
+      const disabled = {
+        status: 409,
+        body: { message: 'The agent of this project is disabled.' },
+      };
+      const projectId = project.id;
+
+      await expect(projectView()).rejects.toMatchObject(disabled);
+      for (const attempt of [
+        invokeCommand(createAgentTaskConversation, { projectId }),
+        invokeCommand(sendAgentConversationMessage, {
+          projectId,
+          conversationId: id,
+          content: 'x',
+        }),
+        invokeCommand(startNewAgentConversation, { projectId, conversationId: id }),
+        invokeCommand(saveAgentInstructions, { projectId, content: 'x' }),
+        invokeQuery(getAgentInstructions, { projectId }),
+      ]) {
+        await expect(attempt).rejects.toMatchObject(disabled);
+      }
+      await expect(
+        invokeQuery(getAgentConversationView, { projectId: 999, messageLimit: 1 })
+      ).rejects.toMatchObject({ status: 404 });
+    });
   });
 });

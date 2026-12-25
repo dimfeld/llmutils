@@ -35,6 +35,7 @@ import {
   type SessionAccess,
 } from './launched_chat.js';
 import { getOrCreateProject, type Project } from './project.js';
+import { setProjectSetting } from './project_settings.js';
 
 describe('launched_chat', () => {
   let db: Database;
@@ -146,9 +147,13 @@ describe('launched_chat', () => {
       const global = getOrCreateGlobalAgent(db);
       const overseer = agentChat(global, 'overseer');
       expect(scope('overseer')).toEqual({ kind: 'all' });
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: true });
       const agent = getOrCreateProjectAgent(db, project.uuid);
       const conversation = agentChat(agent, 'first');
       expect(scope('first')).toEqual({ kind: 'project', projectId: project.id });
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: false });
+      expect(scope('first')).toBeNull();
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: true });
 
       // The conversation of a different agent does not count.
       setAgentConversationChat(db, global.id, overseer.id, null);

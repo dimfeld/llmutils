@@ -48,6 +48,10 @@ import {
 } from '$tim/db/plan.js';
 import { getProjectNameUsername, listProjects, type Project } from '$tim/db/project.js';
 import { getProjectDisplayName } from '$common/project_display.js';
+import {
+  parseProjectAgentSetting,
+  PROJECT_AGENT_SETTING_KEY,
+} from '$tim/project_agent/settings.js';
 import { planRowToSchemaInput } from '$tim/plans_db.js';
 import {
   resolveEffectivePlanBaseDisplay,
@@ -109,6 +113,8 @@ export interface ProjectWithMetadata extends Project {
   sidebarVisibility: ProjectSidebarVisibility;
   abbreviation?: string;
   color?: string;
+  /** The project has its own agent, from the `projectAgent` project setting. */
+  agentEnabled: boolean;
 }
 
 export interface EnrichedPlanTask {
@@ -949,7 +955,7 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
 
   const settingRows = db
     .prepare(
-      "SELECT project_id, setting, value FROM project_setting WHERE setting IN ('featured', 'abbreviation', 'color', 'sidebarVisibility')"
+      "SELECT project_id, setting, value FROM project_setting WHERE setting IN ('featured', 'abbreviation', 'color', 'sidebarVisibility', 'projectAgent')"
     )
     .all() as Array<{ project_id: number; setting: string; value: string }>;
   const settingsByProject = new Map<number, Map<string, string>>();
@@ -986,6 +992,7 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
     const abbreviationRaw = settings?.get('abbreviation');
     const colorRaw = settings?.get('color');
     const sidebarVisibilityRaw = settings?.get('sidebarVisibility');
+    const projectAgentRaw = settings?.get(PROJECT_AGENT_SETTING_KEY);
     const sidebarVisibilityValue =
       sidebarVisibilityRaw != null ? (JSON.parse(sidebarVisibilityRaw) as unknown) : null;
 
@@ -1009,6 +1016,9 @@ export function getProjectsWithMetadata(db: Database): ProjectWithMetadata[] {
           : 'auto',
       abbreviation: abbreviationRaw != null ? (JSON.parse(abbreviationRaw) as string) : undefined,
       color: colorRaw != null ? (JSON.parse(colorRaw) as string) : undefined,
+      agentEnabled: parseProjectAgentSetting(
+        projectAgentRaw != null ? JSON.parse(projectAgentRaw) : null
+      ).enabled,
     };
   });
   return result.sort((a, b) =>

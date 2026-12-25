@@ -23,6 +23,8 @@
   import { settingsTabUrl } from '#lib/utils/settings_tabs.js';
   import ProjectHostSettings from '#lib/components/ProjectHostSettings.svelte';
   import ProjectIdentitySettings from '#lib/components/ProjectIdentitySettings.svelte';
+  import ProjectAgentSettings from '#lib/components/ProjectAgentSettings.svelte';
+  import { parseProjectAgentSetting } from '$tim/project_agent/settings.js';
 
   let { data }: { data: PageData } = $props();
 
@@ -61,6 +63,7 @@
     }
   );
   let serverDraftPreparation = $derived(isDraftPreparationEnabled(data.settings.draftPreparation));
+  let serverProjectAgent = $derived(parseProjectAgentSetting(data.settings.projectAgent));
   let serverHostPolicyMode = $derived(data.hostPolicy.mode);
   // A host ID, or the option value of a provider.
   let serverHostPolicyTarget = $derived.by((): string => {
@@ -77,6 +80,7 @@
     autoRun: data.settingMetadata.autoRun?.revision ?? 0,
     draftPreparation: data.settingMetadata.draftPreparation?.revision ?? 0,
     hostPolicy: data.settingMetadata.hostPolicy?.revision ?? 0,
+    projectAgent: data.settingMetadata.projectAgent?.revision ?? 0,
   });
 
   let featured = $derived(serverFeatured);
@@ -88,6 +92,10 @@
   let draftPreparation = $derived(serverDraftPreparation);
   let autoRunMaxConcurrent = $derived(
     serverAutoRun.maxConcurrent === null ? '' : String(serverAutoRun.maxConcurrent)
+  );
+  let projectAgent = $derived(serverProjectAgent);
+  let projectAgentChanged = $derived(
+    JSON.stringify(projectAgent) !== JSON.stringify(serverProjectAgent)
   );
   let hostPolicyMode = $derived(serverHostPolicyMode);
   let hostPolicyTarget = $derived(serverHostPolicyTarget);
@@ -103,6 +111,7 @@
       branchPrefix !== serverBranchPrefix ||
       draftPreparation !== serverDraftPreparation ||
       hostPolicyChanged ||
+      projectAgentChanged ||
       autoRunEnabled !== serverAutoRun.enabled ||
       autoRunMaxConcurrent !==
         (serverAutoRun.maxConcurrent === null ? '' : String(serverAutoRun.maxConcurrent))
@@ -183,6 +192,14 @@
           setting: 'draftPreparation',
           value: { enabled: draftPreparation },
           baseRevision: baseRevisions.draftPreparation,
+        });
+      }
+
+      if (projectAgentChanged) {
+        updates.push({
+          setting: 'projectAgent',
+          value: projectAgent,
+          baseRevision: baseRevisions.projectAgent,
         });
       }
 
@@ -401,6 +418,12 @@
         <Switch id="draft-preparation-toggle" bind:checked={draftPreparation} />
       </div>
     </div>
+
+    <ProjectAgentSettings
+      value={projectAgent}
+      modelOptions={data.agentModelOptions}
+      onchange={(value) => (projectAgent = value)}
+    />
 
     <div class="flex items-center gap-3">
       <Button disabled={submitting || !hasChanges} onclick={handleSave}>

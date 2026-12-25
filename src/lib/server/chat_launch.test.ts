@@ -765,7 +765,10 @@ describe('chat launch service', () => {
     }
 
     const overseer = () => mainConversation(getOrCreateGlobalAgent(db));
-    const projectAgent = () => mainConversation(getOrCreateProjectAgent(db, project.uuid));
+    const projectAgent = () => {
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: true });
+      return mainConversation(getOrCreateProjectAgent(db, project.uuid));
+    };
     const boundChat = (conversation: AgentConversationRow) =>
       getAgentConversation(db, conversation.id)!.chat_id;
 
@@ -848,6 +851,13 @@ describe('chat launch service', () => {
         host_id: 'laptop',
         agent_id: conversation.agent_id,
       });
+    });
+
+    test('refuses a disabled project agent', async () => {
+      const conversation = projectAgent();
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: false });
+
+      await expectRefusal(launch(conversation, { projectId: project.id }), 'disabled');
     });
 
     test('refuses a different project, a directory, and a managed machine', async () => {
