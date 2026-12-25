@@ -109,7 +109,11 @@ A pending card stays after a reload, an end of the process, and a server restart
 
 ### Add an operation
 
-Add an `ApprovalAction` to `approvalActions` of `AgentConversationService` in `src/hooks.server.ts`. `resolve()` gives the exact targets and changes nothing. It runs for the proposal and again after the approval, and the two results must be equal, so include each value that the decision depends on, for example the head of a PR. `execute()` does the action. The tool calls `requestApproval()` and returns the approval ID to the agent. Also add the title of the operation to `AgentApprovalCard.svelte` when it is new.
+Add an `ApprovalAction` to `approvalActions` of `AgentConversationService` in `src/hooks.server.ts`. `resolve()` gives the exact targets and changes nothing. It runs for the proposal and again after the approval, and the two results must be equal, so include each value that the decision depends on, for example the head of a PR. `execute()` does the action. The tool calls `requestApproval()` and returns the approval ID to the agent.
+
+`checkAgentAction()` compares the `projectId` of each target with the project of a project agent. Read it from the stored record of the target, not from the arguments of the tool.
+
+An operation that is not in the table above also needs an entry in `PROTECTED_OPERATIONS` (`src/tim/db/agent_approval.ts`), a policy in `agent_action_policy.ts`, and a title in `AgentApprovalCard.svelte`.
 
 ## Project notes for the overseer
 
