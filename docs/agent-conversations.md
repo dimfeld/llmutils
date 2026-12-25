@@ -80,6 +80,37 @@ The conversation that made the request gets one message with the source `event`:
 
 tim sets `delivered_at` in the transaction that stores the reply in that conversation. When delivery stops before that, a later check or server start delivers it. `ChildSessionNotices` sends nothing for a request.
 
+## Approvals
+
+Some actions of an agent need a separate decision of the user on a card in the conversation. A request of the user in chat does not replace the card. The rules apply to the overseer and to project agents, also when an event or a delegated request caused the action.
+
+| Operation                       | Overseer     | Project agent                  | Needs an approval                                                 |
+| ------------------------------- | ------------ | ------------------------------ | ----------------------------------------------------------------- |
+| `delete_plan`                   | Each project | Only its project               | Always                                                            |
+| `delete_project`                | Yes          | No                             | Always                                                            |
+| `remove_host`, `revoke_host`    | Yes          | No                             | Always                                                            |
+| `merge_pr`, `enable_auto_merge` | Each project | Only its project               | Always                                                            |
+| `start_sessions`                | Yes          | Only its project, no directory | For [more than three in one turn](session-tools.md#start-a-batch) |
+
+`checkAgentAction()` (`src/lib/server/agent_action_policy.ts`) has this table. It refuses an action that the role cannot do before anything is stored. Only `start_sessions` has tools now. The others are ready for the tools that get them later.
+
+### Card
+
+`AgentApprovals` (`src/lib/server/agent_approvals.ts`) stores each proposal in `agent_approval`, with the agent, the conversation, the operation, the exact action, and its exact targets. An identical pending proposal of the same conversation gives no second card. The card shows each target, with **Approve** and **Reject**.
+
+Only the remote function `decideAgentApproval` gives a decision. No session tool and no message can: a message of the user, of another session, or of an event is only text.
+
+- **Reject**: nothing is done.
+- **Approve**: the server stores the decision first, so it is used only one time. Then it checks the permission of the agent and the targets again. When the agent is disabled, or something changed (for example the host, the project, or the directory of a session), the action is not done, and the approval is `stale`. A new proposal needs a new decision. Else the action runs one time, and the card shows this.
+
+The agent gets one message with the source `approval`: the outcome, or that the user rejected the action. It wakes a sleeping agent. When the conversation was replaced, the message goes to the conversation that replaced it. A disabled agent gets it after the user enables it again.
+
+A pending card stays after a reload, an end of the process, and a server restart. When the server stops during an approved action, the next server does not repeat it, and tells the agent that the result is not known. A [replacement](#start-a-new-conversation) of the conversation ends its pending cards.
+
+### Add an operation
+
+Add an `ApprovalAction` to `approvalActions` of `AgentConversationService` in `src/hooks.server.ts`. `resolve()` gives the exact targets and changes nothing. It runs for the proposal and again after the approval, and the two results must be equal, so include each value that the decision depends on, for example the head of a PR. `execute()` does the action. The tool calls `requestApproval()` and returns the approval ID to the agent. Also add the title of the operation to `AgentApprovalCard.svelte` when it is new.
+
 ## Project notes for the overseer
 
 The overseer can read the [memory](#memory) of each project agent. The service starts it with `--project-agents-directory <agents/projects directory>`, and `tim chat` adds instructions: where the notes are, to start at `MEMORY.md`, that a missing directory means no notes, and that only the project agent changes them. A read does not start the project agent.
@@ -170,6 +201,7 @@ An `AgentOwner` names the agent: `{ role: 'overseer' }` or `{ role: 'project', p
 - `loadInstructions(owner)` and `saveInstructions(owner, content)` read and write the [instructions](#instructions).
 - `startNewConversation(conversationId, choice?)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
 - `reconcile()` applies the settings of the [project agents](#project-agents), and checks the [requests](#delegation).
+- `requestApproval(proposal)`, `listApprovals(conversationId)`, and `decideApproval(conversationId, approvalId, decision)` are for [approvals](#approvals). Only the command of the user can call the last one.
 - `delegate(originConversationId, projectUuid, request)` and `listPendingRequests(originConversationId)` are for [delegation](#delegation).
 
 A message has at most `SESSION_TOOL_LIMITS.messageCharacters` characters. The service stores the message before delivery. If delivery fails, it adds an `event` message with the reason and throws. It never sends a message or starts a process again by itself.
@@ -178,7 +210,7 @@ A message that waits in the queue, or for a process that is not ready, is not st
 
 ## Processes
 
-The service starts a detached `tim chat --agent-conversation <overseer|project>` in the directory of the conversation, with `--executor` of the conversation, `--session-tools` (`overseer` for the overseer, `manager` for a project agent), `--agent-memory-directory`, `--agent-instructions-file`, and for the overseer `--project-agents-directory`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
+The service starts a detached `tim chat --agent-conversation <overseer|project>` in the directory of the conversation, with `--executor` of the conversation, `--session-tools` (`overseer` for the overseer, `agent` for a project agent), `--agent-memory-directory`, `--agent-instructions-file`, and for the overseer `--project-agents-directory`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
 
 Each process gets a `launched_chat` row with the agent identity of the conversation (an [agent grant](session-tools.md#agent-grants)), and for a project agent with its project. The overseer can read, message, and stop the chat sessions of all projects, also sessions that it did not start. A project agent can do this in its project only. The child sessions of the earlier process of the same conversation move to the new chat ID, so the conversation keeps control of them. A conversation does not get the children of other conversations. A [replacement](#start-a-new-conversation) gets the children of the conversation that it replaced. This includes chats that still wait for a managed machine. A failed start moves them back.
 
@@ -191,14 +223,15 @@ A browser connection has no effect. When the server stops, the processes continu
 The service ends a process 30 minutes after its last activity. The activity times come from the session messages, so a server restart does not restart the time. The stop waits while:
 
 - a turn runs,
-- a prompt is open, or
+- a prompt is open,
+- an [approval](#approvals) waits for the decision, runs, or has an outcome that the agent did not get yet, or
 - a session that the agent started is `starting`, `working`, or `needs_input`, or still waits for a managed machine.
 
 If the process does not end, the service sends a forced end. If it still runs, the service sends no more input to it and starts no second process. Each message then fails after the two-minute wait, until the process ends. A server restart clears this mark.
 
 ## Record
 
-The service stores the text of each response of the main agent, and each input: `user` for input of the user (also input that the user typed on the Sessions page), `delegated` for a [request of the overseer](#delegation), and `event` for a reply to such a request and for input from another session, such as a notice about a child session. Nested agents are not stored. The `source_ref` `<chatId>:<seq>` prevents duplicates when a session replays its history.
+The service stores the text of each response of the main agent, and each input: `user` for input of the user (also input that the user typed on the Sessions page), `delegated` for a [request of the overseer](#delegation), `approval` for the outcome of an [approval](#approvals), and `event` for a reply to such a request and for input from another session, such as a notice about a child session. Nested agents are not stored. The `source_ref` `<chatId>:<seq>` prevents duplicates when a session replays its history.
 
 `native_id` is stored only after the first turn has output, because Codex cannot resume a thread without a turn. It is the `threadId` (Codex) or the `sessionId` (Claude) of `agent_session_start`. For Claude, tim makes the UUID of a new session and gives it with `--session-id`. A resume with `--resume`, also after a compaction, keeps the same ID.
 
@@ -221,7 +254,9 @@ A failure event also sets `last_error` of the conversation. The next message tha
 | A process exists without a usable session                           | `failed` if it is stuck (it did not end when the server stopped it) or `last_error` is set, or else `starting`                                         |
 | No process                                                          | `failed` with `last_error`, or else `asleep`                                                                                                           |
 
-The service emits the SessionManager event `agent-conversation:updated` with `{ conversationId }` when it stores a message, and when the state or the `connectionId` changes. It does not emit for each session message. The event goes to the web clients.
+`waiting` replaces `idle` and `asleep` while the conversation has a pending [approval](#approvals).
+
+The service emits the SessionManager event `agent-conversation:updated` with `{ conversationId }` when it stores a message, when an approval changes, and when the state or the `connectionId` changes. It does not emit for each session message. The event goes to the web clients.
 
 ## Start a new conversation
 
@@ -237,7 +272,7 @@ A call for a conversation that is archived already returns the current main conv
 
 ## Web page
 
-`/overseer` shows the main conversation of the overseer, its state, its agent and model, and a message box. It needs no project. `/projects/<id>/agent` shows the same for the agent of a project. Both use `AgentPage.svelte`, keyed by project. The **Agent** tab shows only for a project with an enabled agent. For a disabled agent, the page shows only a link to the project settings: the history and the instructions editor are not available until the user enables the agent again. The page of the overseer or an enabled agent also shows the open prompt of the live session and a link to its session page. After a failure it shows the error, a selector for the agent and model (preset to those of the failed conversation), and **Start new conversation**.
+`/overseer` shows the main conversation of the overseer, its state, its agent and model, and a message box. It needs no project. `/projects/<id>/agent` shows the same for the agent of a project. Both use `AgentPage.svelte`, keyed by project. The **Agent** tab shows only for a project with an enabled agent. For a disabled agent, the page shows only a link to the project settings: the history and the instructions editor are not available until the user enables the agent again. The page of the overseer or an enabled agent also shows the open prompt of the live session and a link to its session page. The cards of the [approvals](#approvals) show between the history and the message box, and the selector marks each conversation with a pending one. After a failure it shows the error, a selector for the agent and model (preset to those of the failed conversation), and **Start new conversation**.
 
 A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`?conversation=<id>`), and puts the focus in the message box. It uses the defaults. The button next to it opens a panel that shows the default, where the user selects an agent and model and then creates a conversation with them or saves them as the default. The choices come from the `chat` setting of the config: the global config for the overseer, and the effective config of the project for a project agent. Each agent is always offered with its default model. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
 
@@ -247,7 +282,8 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 ## Limits
 
-- A delegated request has no time limit. It stays open while the project agent waits for a prompt or for a session.
+- A delegated request has no time limit. It stays open while the project agent waits for a prompt, an approval, or a session.
+- The limit for session starts counts the starts of one turn of one conversation, and only in the memory of the server. It does not find a batch that an agent divides over turns or conversations, or sessions that it starts with shell commands. A delegation is not a session start, so it does not count.
 - When the process of a project agent ends while a session that it started still works, the request is answered at once, and the reply shows that session with its state.
 - A session keeps a limited history. In a very long turn, old output can be lost before a restarted server reads it.
 - If the server is down when a process ends, the cause of the end is lost, and the event only says that the turn was interrupted.
@@ -258,4 +294,4 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

@@ -791,6 +791,10 @@ Select **New conversation** to start a task conversation beside the main one. Ea
 
 New conversations use Codex unless you save a different default. The button next to **New conversation** selects the agent (Codex or Claude) and model of one conversation, or saves them as the default. A conversation keeps its agent and model. Claude has no OS sandbox like Codex, so its permission rules are the protection. Claude also deletes old transcripts (`cleanupPeriodDays`), after which such a conversation cannot resume. See [`docs/agent-conversations.md`](docs/agent-conversations.md).
 
+### Approvals
+
+An agent can start at most three sessions in one turn without your approval. For more, it must propose them, and the conversation shows a card with each session, its project, host, agent, and prompt. Nothing starts before you select **Approve**. After **Reject**, nothing starts. A message in the chat does not approve a card. The card stays after a reload or a server restart, and each decision works one time. See [approvals](docs/agent-conversations.md#approvals).
+
 ### Project agents
 
 You can also enable one agent for each project, in **Settings** of the project. It gets an **Agent** tab with the same conversation view and instructions editor as the overseer. Its session tools show only its project. It runs on the web server: in the primary workspace of the project when the server has one, or else in its own directory. Its memory and instructions are in `~/.config/tim/agents/projects/<project UUID>`, never in the checkout.

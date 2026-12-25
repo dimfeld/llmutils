@@ -8,6 +8,7 @@ import type { AgentConversationService, AgentOwner } from '#lib/server/agent_con
 import { getAgentConversationService } from '#lib/server/session_context.js';
 import type { AgentConversationState } from '#lib/types/agent_conversation.js';
 import { agentModelChoices } from '#lib/utils/agent_model_choice.js';
+import type { ApprovalTarget, ProtectedOperation } from '$tim/db/agent_approval.js';
 import {
   AGENT_CONVERSATION_PROVIDERS,
   getAgentConversation,
@@ -23,6 +24,15 @@ import { getProjectSettingWithMetadata } from '$tim/db/project_settings.js';
 import { getProjectAgentSettings } from '$tim/project_agent/load.js';
 import { PROJECT_AGENT_SETTING_KEY } from '$tim/project_agent/settings.js';
 import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
+
+/** An action of the agent that needs a decision of the user, or that runs after an approval. */
+export interface AgentApprovalView {
+  id: string;
+  operation: ProtectedOperation;
+  state: 'pending' | 'running';
+  targets: ApprovalTarget[];
+  createdAt: string;
+}
 
 export interface AgentConversationView {
   id: string;
@@ -51,8 +61,12 @@ export interface AgentConversationView {
     createdAt: string;
   }>;
   hasEarlier: boolean;
+  /** The approval cards of this conversation, oldest first. */
+  approvals: AgentApprovalView[];
   /** The task conversations of the same agent that are not archived, newest first. */
-  tasks: Array<{ id: string; title: string; createdAt: string }>;
+  tasks: Array<{ id: string; title: string; createdAt: string; needsApproval: boolean }>;
+  /** The main conversation of the agent has a pending approval. */
+  mainNeedsApproval: boolean;
   /** The archived conversations of the same agent, newest first. */
   earlierConversations: Array<{
     id: string;
@@ -164,9 +178,22 @@ export const getAgentConversationView = query(
         createdAt: message.created_at,
       })),
       hasEarlier,
+      approvals: service.listApprovals(conversation.id).map((approval) => ({
+        id: approval.id,
+        operation: approval.operation,
+        state: approval.state === 'pending' ? 'pending' : 'running',
+        targets: approval.targets,
+        createdAt: approval.created_at,
+      })),
       tasks: all
         .filter((other) => other.kind === 'task' && !other.archived_at)
-        .map((task) => ({ id: task.id, title: task.title, createdAt: task.created_at })),
+        .map((task) => ({
+          id: task.id,
+          title: task.title,
+          createdAt: task.created_at,
+          needsApproval: service.hasPendingApproval(task.id),
+        })),
+      mainNeedsApproval: service.hasPendingApproval(main.id),
       earlierConversations: all.flatMap((other) =>
         other.archived_at
           ? [
@@ -217,6 +244,21 @@ export const sendAgentConversationMessage = command(
     const service = requireService();
     await requireConversation(service, await requireOwner(projectId), conversationId);
     await reportServiceError(() => service.sendMessage(conversationId, content));
+  }
+);
+
+/** The only way to approve or reject a protected action of an agent. */
+export const decideAgentApproval = command(
+  z.object({
+    projectId: projectIdSchema,
+    conversationId: z.string().min(1),
+    approvalId: z.string().min(1),
+    decision: z.enum(['approve', 'reject']),
+  }),
+  async ({ projectId, conversationId, approvalId, decision }): Promise<void> => {
+    const service = requireService();
+    await requireConversation(service, await requireOwner(projectId), conversationId);
+    await reportServiceError(() => service.decideApproval(conversationId, approvalId, decision));
   }
 );
 

@@ -17,6 +17,7 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   sendAgentConversationMessage: vi.fn(),
   startNewAgentConversation: vi.fn(),
   createAgentTaskConversation: vi.fn(),
+  decideAgentApproval: vi.fn(),
   setAgentConversationDefaults: vi.fn(),
   getAgentInstructions: vi.fn(),
   saveAgentInstructions: vi.fn(),
@@ -58,6 +59,8 @@ function projectView(projectId: number): AgentConversationView {
     connectionId: null,
     messages: [],
     hasEarlier: false,
+    approvals: [],
+    mainNeedsApproval: false,
     tasks: [],
     earlierConversations: [],
   };

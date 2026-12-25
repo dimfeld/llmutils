@@ -25,6 +25,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `ReadTimSession`        | Read the state, the prompts that wait, and the last result (`result`) or the end of the transcript (`recent`)        |
 | `SendTimSessionMessage` | Send a message to the agent of a session. In a child session, it has no `sessionId`: the target is always the parent |
 | `StopTimSession`        | End a session. `force` stops the process immediately                                                                 |
+| `StartTimSessions`      | Only for the overseer and project agents: start 1 to 20 child sessions together                                      |
 | `DelegateToTimAgent`    | Only for the overseer: send a request to the agent of a project                                                      |
 
 The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
@@ -41,11 +42,25 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
-- `manager`: all tools except `DelegateToTimAgent`. A project agent and an ordinary chat get this set.
-- `overseer`: the tools of `manager` and `DelegateToTimAgent`.
+- `manager`: all tools except `StartTimSessions` and `DelegateToTimAgent`. An ordinary chat gets this set.
+- `agent`: the tools of `manager` and `StartTimSessions`. A project agent gets this set.
+- `overseer`: the tools of `agent` and `DelegateToTimAgent`.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
 The server selects the set again for each request from the authorization of the chat. Thus an installed tool gives no permission.
+
+### Start a batch
+
+An agent chat can start at most three sessions in one turn without the user. More sessions need the approval of the user on a [card](agent-conversations.md#approvals), also when the user asked for them in a message. `StartTimSession` and `StartTimSessions` of an agent use the same check:
+
+1. The server checks each session of the request: project, host policy, host, prompt length, and a directory on the server. When one session is not valid, no session starts.
+2. It adds the sessions of the request to the sessions that the agent requested since the end of its last turn. A session that did not start does not count. A session that waits on a card counts.
+3. With at most three, all sessions of the request start together. The result has one part for each session, so a failed start does not hide the others.
+4. With more than three, nothing of the request starts. The server creates a card, and the tool returns the approval ID. The outcome arrives automatically.
+
+An ordinary chat has no such limit.
+
+`src/lib/server/session_starts.ts` checks and starts the sessions for the tools and for an approved card. `prepareChatLaunch()` does all checks of a launch without a change, and `launchChat()` uses it.
 
 ### Delegate to a project agent
 

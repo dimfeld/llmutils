@@ -4,12 +4,7 @@ import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
 import { formatMessageAsMarkdown } from '#lib/utils/session_export.js';
 import { getAgentConversationByChatId } from '$tim/db/agent_conversation.js';
 import { resolveAgentScope } from '$tim/db/agent_scope.js';
-import { getHost, resolveHostReference } from '$tim/db/host.js';
-import {
-  getLaunchedChat,
-  listChildLaunchedChats,
-  type LaunchedChatRow,
-} from '$tim/db/launched_chat.js';
+import { listChildLaunchedChats, type LaunchedChatRow } from '$tim/db/launched_chat.js';
 import { getManagedLaunch, listWaitingManagedLaunchesOfParent } from '$tim/db/managed_machine.js';
 import { getProjectById, getProjectByUuid, type Project } from '$tim/db/project.js';
 import {
@@ -24,16 +19,23 @@ import {
   type SessionManagementToolName,
   type SessionToolSet,
   type startSessionArgumentsSchema,
+  type startSessionsArgumentsSchema,
   type stopSessionArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
-import { ClaudeCodeExecutorName, CodexCliExecutorName } from '$tim/executors/schemas.js';
 
+import { checkAgentAction, MAX_UNAPPROVED_SESSIONS } from './agent_action_policy.js';
 import type { AgentConversationService } from './agent_conversations.js';
-
-import { ChatLaunchError, launchChat, type ChatLaunchDeps } from './chat_launch.js';
-import { loadChatExecutorOptionsForProject } from './plans_browser.js';
 import type { SessionData, SessionManager, SessionToolRequestEvent } from './session_manager.js';
 import { getSessionLastActivityMs } from './session_retention.js';
+import {
+  describeSessionStart,
+  resolveSessionStart,
+  startSession,
+  startSessionBatch,
+  type SessionBatch,
+  type SessionStart,
+  type SessionStartDeps,
+} from './session_starts.js';
 import {
   canReceiveInput,
   cutTextStart,
@@ -55,12 +57,13 @@ import {
   resolveProjectReference,
 } from './session_tool_targets.js';
 
-export interface SessionToolServiceDeps extends ChatLaunchDeps {
+export interface SessionToolServiceDeps extends SessionStartDeps {
   manager: SessionManager;
-  /** Called after a start, also when the start is not confirmed. */
-  onSessionStarted?: (hostId: string | null) => void;
-  /** For the requests of the overseer to project agents. */
-  agentConversations?: Pick<AgentConversationService, 'delegate' | 'listPendingRequests'> | null;
+  /** For the requests of the overseer to project agents, and for the approvals of all agents. */
+  agentConversations?: Pick<
+    AgentConversationService,
+    'delegate' | 'listPendingRequests' | 'requestApproval'
+  > | null;
   now?: () => number;
 }
 
@@ -90,10 +93,16 @@ function isOverseer(caller: Caller): boolean {
 
 function toolSetOf(caller: Caller): SessionToolSet {
   if (caller.access.kind === 'parent') return 'child';
-  return isOverseer(caller) ? 'overseer' : 'manager';
+  if (caller.row.agent_id === null) return 'manager';
+  return isOverseer(caller) ? 'overseer' : 'agent';
 }
 
 const NO_PERMISSION_ERROR = 'This session does not have permission to use the session tools.';
+
+function batchEntryError(index: number, err: unknown): Error {
+  const reason = err instanceof Error ? err.message : String(err);
+  return new Error(`Session ${index + 1} is not valid, so no session was started: ${reason}`);
+}
 
 /**
  * Runs the session tools of authorized chats and of child sessions. The `launched_chat` record of
@@ -105,6 +114,11 @@ export class SessionToolService {
   private readonly lookup: LaunchedChatLookup;
   /** Connections that got `session_tools_granted`. */
   private readonly granted = new Set<string>();
+  /**
+   * For each chat of an agent, the sessions that it requested since the end of its turn `turn`. Only
+   * in memory: a restart of the server during a turn starts the count again.
+   */
+  private readonly turnStarts = new Map<string, { turn: number; count: number }>();
   private unsubscribers: Array<() => void> = [];
 
   constructor(private readonly deps: SessionToolServiceDeps) {
@@ -210,6 +224,8 @@ export class SessionToolService {
         );
       case 'StartTimSession':
         return this.startSession(caller, args as z.infer<typeof startSessionArgumentsSchema>);
+      case 'StartTimSessions':
+        return this.startSessions(caller, args as z.infer<typeof startSessionsArgumentsSchema>);
       case 'ListTimSessions':
         return this.listSessions(caller, args as z.infer<typeof listSessionsArgumentsSchema>);
       case 'ReadTimSession':
@@ -265,7 +281,45 @@ export class SessionToolService {
     caller: Caller,
     args: z.infer<typeof startSessionArgumentsSchema>
   ): Promise<string> {
-    const { db } = this.deps;
+    const start = await this.resolveStart(caller, args);
+    // An ordinary chat has no limit.
+    if (caller.row.agent_id === null) {
+      return startSession(this.deps, start, caller.row.chat_id);
+    }
+    const gate = await this.gateStarts(caller, [start]);
+    if (gate.approvalText !== null) return gate.approvalText;
+    try {
+      return await startSession(this.deps, start, caller.row.chat_id);
+    } catch (err) {
+      gate.release(1);
+      throw err;
+    }
+  }
+
+  /** `toolSetOf()` permits this tool only for agents. */
+  private async startSessions(
+    caller: Caller,
+    args: z.infer<typeof startSessionsArgumentsSchema>
+  ): Promise<string> {
+    const starts: SessionStart[] = [];
+    for (const [index, session] of args.sessions.entries()) {
+      try {
+        starts.push(await this.resolveStart(caller, session));
+      } catch (err) {
+        throw batchEntryError(index, err);
+      }
+    }
+    const gate = await this.gateStarts(caller, starts);
+    if (gate.approvalText !== null) return gate.approvalText;
+    const { text, failed } = await startSessionBatch(this.deps, starts, caller.row.chat_id);
+    gate.release(failed);
+    return text;
+  }
+
+  private async resolveStart(
+    caller: Caller,
+    args: z.infer<typeof startSessionArgumentsSchema>
+  ): Promise<SessionStart> {
     if (caller.access.kind === 'project' && args.directory) {
       throw new Error(
         'This session can only start sessions in its own project, not in a directory.'
@@ -275,55 +329,69 @@ export class SessionToolService {
       throw new Error('Give a project or a directory, not both.');
     }
     const project = args.directory ? null : this.resolveStartProject(caller, args.project);
-    const hostId = args.host ? resolveHostReference(db, args.host).host_id : null;
+    return resolveSessionStart(this.deps, args, project);
+  }
 
-    const options = await loadChatExecutorOptionsForProject(db, project?.id ?? 'all');
-    const executorName =
-      args.executor && (args.executor === 'claude' ? ClaudeCodeExecutorName : CodexCliExecutorName);
-    const candidates = options.filter((o) => !executorName || o.executor === executorName);
-    const option = candidates.find((o) => args.model && o.model === args.model) ?? candidates[0];
-    const model = args.model ?? option?.model;
-
-    let chatId: string;
-    let startHostId = hostId;
-    let status = 'The session started.';
-    let isQueued = false;
-    try {
-      const result = await launchChat(
-        {
-          hostId,
-          ...(project ? { projectId: project.id } : { directory: args.directory }),
-          executor: executorName ?? option?.executor ?? ClaudeCodeExecutorName,
-          ...(model ? { model } : {}),
-          initialPrompt: args.prompt,
-          ...(args.title ? { title: args.title } : {}),
-          origin: { parentChatId: caller.row.chat_id },
-        },
-        this.deps
-      );
-      chatId = result.chatId;
-      startHostId = result.hostId;
-      if (result.status === 'queued') {
-        isQueued = true;
-        status = 'The session is queued. It starts when its managed machine is ready.';
+  /**
+   * Check a complete request of an agent before any part of it starts. When the agent starts more
+   * sessions in one turn than it can without the user, it creates an approval card for the request
+   * and returns the text for the agent, and the caller must start nothing.
+   *
+   * The check and the reservation have no wait between them, so requests that arrive together count.
+   */
+  private async gateStarts(
+    caller: Caller,
+    starts: SessionStart[]
+  ): Promise<{ approvalText: string | null; release: (count: number) => void }> {
+    const { db } = this.deps;
+    const chatId = caller.row.chat_id;
+    // The permission can end while the arguments are resolved.
+    const scope = resolveAgentScope(db, caller.row);
+    const conversation = getAgentConversationByChatId(db, chatId);
+    if (!scope || !conversation) throw new Error(NO_PERMISSION_ERROR);
+    const targets = starts.map((start, index) => {
+      try {
+        return describeSessionStart(this.deps, start, chatId);
+      } catch (err) {
+        throw starts.length > 1 ? batchEntryError(index, err) : err;
       }
-    } catch (err) {
-      if (!(err instanceof ChatLaunchError && err.unconfirmedChatId)) throw err;
-      chatId = err.unconfirmedChatId;
-      startHostId = getLaunchedChat(db, chatId)?.host_id ?? hostId;
-      status = `The start is not confirmed: ${err.message} The session can still appear. Do not start it again before you check its state with ListTimSessions.`;
-    }
-    // A queued chat has no host yet. The dispatch of the launch reports its start.
-    if (!isQueued) this.deps.onSessionStarted?.(startHostId);
+    });
 
-    const hostName = startHostId ? (getHost(db, startHostId)?.name ?? startHostId) : 'the server';
-    return [
-      status,
-      `Session ID: ${chatId}`,
-      `Host: ${isQueued ? 'a managed machine' : hostName}`,
-      project ? `Project: ${projectLabel(project)}` : `Directory: ${args.directory}`,
-      'You automatically get a message when the session ends a turn, needs input, or ends.',
-    ].join('\n');
+    const turn = readTurnHistory(caller.session.messages).completed.at(-1)?.endSeq ?? 0;
+    let turnStarts = this.turnStarts.get(chatId);
+    if (turnStarts?.turn !== turn) {
+      turnStarts = { turn, count: 0 };
+      this.turnStarts.set(chatId, turnStarts);
+    }
+    const reserved = turnStarts;
+    const count = reserved.count + starts.length;
+    const decision = checkAgentAction(scope, 'start_sessions', targets, count);
+    reserved.count = count;
+    const release = (failed: number): void => {
+      reserved.count -= failed;
+    };
+    if (decision === 'allowed') return { approvalText: null, release };
+
+    try {
+      const conversations = this.deps.agentConversations;
+      if (!conversations) throw new Error('Approvals are not available now. Nothing was started.');
+      const payload: SessionBatch = { sessions: starts };
+      const { id } = await conversations.requestApproval({
+        conversationId: conversation.id,
+        operation: 'start_sessions',
+        payload,
+      });
+      const approvalText = [
+        'Nothing of this request was started. It needs the approval of the user.',
+        `Approval ID: ${id}`,
+        `Sessions in this request: ${starts.length}. An agent can start at most ${MAX_UNAPPROVED_SESSIONS} sessions in one turn without an approval.`,
+        'The user approves or rejects it on the card in this conversation. A message cannot approve it. The decision arrives automatically, and after an approval tim starts the sessions. Do not poll, and do not start them in another way.',
+      ].join('\n');
+      return { approvalText, release };
+    } catch (err) {
+      release(starts.length);
+      throw err;
+    }
   }
 
   private resolveStartProject(caller: Caller, reference: string | undefined): Project {

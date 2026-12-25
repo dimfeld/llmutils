@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
-import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
+import type {
+  AgentApprovalView,
+  AgentConversationView,
+} from '#lib/remote/agent_conversations.remote.js';
 import type { AgentConversationState } from '#lib/types/agent_conversation.js';
 import AgentConversation from './AgentConversation.svelte';
 import '../../routes/layout.css';
@@ -26,6 +29,8 @@ function conversation(overrides: Partial<AgentConversationView> = {}): AgentConv
     connectionId: null,
     messages: [],
     hasEarlier: false,
+    approvals: [],
+    mainNeedsApproval: false,
     tasks: [],
     earlierConversations: [],
     ...overrides,
@@ -43,6 +48,7 @@ function message(
 const callbacks = {
   onDraftChange: vi.fn(),
   onSend: vi.fn(async (): Promise<void> => {}),
+  onDecideApproval: vi.fn(async (): Promise<void> => {}),
   onStartNew: vi.fn(async (): Promise<string> => 'conversation-2'),
   onCreateTask: vi.fn(async (): Promise<string> => 'task-new'),
   onSetDefaults: vi.fn(async (): Promise<void> => {}),
@@ -58,7 +64,14 @@ const newButton = page.getByRole('button', { name: 'Start new conversation' });
 const createButton = page.getByRole('button', { name: 'New conversation', exact: true });
 const selector = page.getByRole('combobox', { name: 'Conversation' });
 
-const tasks = [{ id: 'task-1', title: 'Check the release', createdAt: '2026-01-01T00:00:00.000Z' }];
+const tasks = [
+  {
+    id: 'task-1',
+    title: 'Check the release',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    needsApproval: false,
+  },
+];
 const task = (overrides: Partial<AgentConversationView> = {}): AgentConversationView =>
   conversation({ id: 'task-1', kind: 'task', title: 'Check the release', tasks, ...overrides });
 
@@ -130,6 +143,100 @@ describe('AgentConversation', () => {
     await expect
       .element(page.getByRole('link', { name: 'Answer on the session page' }))
       .toHaveAttribute('href', '/projects/all/sessions/c1');
+  });
+
+  describe('approvals', () => {
+    const approval = (overrides: Partial<AgentApprovalView> = {}): AgentApprovalView => ({
+      id: 'approval-1',
+      operation: 'start_sessions',
+      state: 'pending',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      targets: [1, 2, 3, 4].map((number) => ({
+        projectId: 1,
+        title: `Job ${number}`,
+        details: [
+          { label: 'Project', value: 'acme/app' },
+          { label: 'Host', value: 'laptop' },
+        ],
+        text: { label: 'Prompt', value: `Do the job ${number}` },
+      })),
+      ...overrides,
+    });
+    const card = page.getByRole('article', { name: 'Approval: Start sessions' });
+    const approve = page.getByRole('button', { name: 'Approve' });
+    const reject = page.getByRole('button', { name: 'Reject' });
+
+    test('shows each target, and no hint about the session page', async () => {
+      show(conversation({ state: 'waiting', approvals: [approval()] }), '/sessions/c1');
+
+      await expect.element(card).toHaveTextContent('Start sessions: 4 sessions');
+      await expect.element(card.getByRole('listitem').nth(3)).toHaveTextContent('Job 4');
+      await expect.element(card.getByRole('listitem').nth(3)).toHaveTextContent('Host: laptop');
+      const prompt = page.getByText('Do the job 1');
+      await expect.element(prompt).not.toBeVisible();
+      await card.getByText('Prompt').first().click();
+      await expect.element(prompt).toBeVisible();
+      await expect
+        .element(page.getByRole('link', { name: 'Answer on the session page' }))
+        .not.toBeInTheDocument();
+    });
+
+    test.each([
+      ['approve', approve],
+      ['reject', reject],
+    ] as const)('sends the decision %s one time', async (decision, button) => {
+      const pending = Promise.withResolvers<void>();
+      callbacks.onDecideApproval.mockReturnValueOnce(pending.promise);
+      show(conversation({ approvals: [approval()] }));
+
+      await button.click();
+
+      expect(callbacks.onDecideApproval.mock.calls).toEqual([
+        ['conversation-1', 'approval-1', decision],
+      ]);
+      await expect.element(approve).toBeDisabled();
+      await expect.element(reject).toBeDisabled();
+      pending.resolve();
+      await expect.element(approve).toBeEnabled();
+      expect(callbacks.onSend).not.toHaveBeenCalled();
+    });
+
+    test('shows an error on its card only', async () => {
+      callbacks.onDecideApproval.mockRejectedValueOnce(new Error('has a decision already'));
+      show(conversation({ approvals: [approval(), approval({ id: 'approval-2' })] }));
+
+      await approve.first().click();
+
+      await expect
+        .element(card.first().getByRole('alert'))
+        .toHaveTextContent('has a decision already');
+      await expect.element(card.nth(1).getByRole('alert')).not.toBeInTheDocument();
+    });
+
+    test('shows an action that runs, without buttons', async () => {
+      show(conversation({ approvals: [approval({ state: 'running' })] }));
+
+      await expect.element(card.getByRole('status')).toHaveTextContent('The action runs');
+      await expect.element(approve).not.toBeInTheDocument();
+      await expect.element(reject).not.toBeInTheDocument();
+    });
+
+    test('marks the conversations with a pending approval in the selector', async () => {
+      show(
+        conversation({
+          mainNeedsApproval: true,
+          tasks: [{ ...tasks[0], needsApproval: true }],
+        })
+      );
+
+      await expect.element(selector).toHaveTextContent('Main conversation (needs approval)');
+      await expect.element(selector).toHaveTextContent('Check the release (needs approval)');
+    });
+
+    test('shows no card in an archived conversation', async () => {
+      show(conversation({ archived: true, approvals: [] }));
+      await expect.element(card).not.toBeInTheDocument();
+    });
   });
 
   test('sends a message and clears the text', async () => {

@@ -20,13 +20,15 @@ export const SESSION_TOOL_LIMITS = {
   noticeResultCharacters: 8_000,
   storedResultCharacters: 50_000,
   listedSessions: 50,
+  /** The sessions in one `StartTimSessions` request. */
+  batchSessions: 20,
 } as const;
 
 /**
- * `manager` is the tools for sessions. `overseer` also has `DelegateToTimAgent`. `child` is only the
- * message to the parent.
+ * `manager` is the tools for sessions. `agent`, for a project agent, also has `StartTimSessions`.
+ * `overseer` is `agent` with `DelegateToTimAgent`. `child` is only the message to the parent.
  */
-export const SESSION_TOOL_SETS = ['manager', 'child', 'overseer'] as const;
+export const SESSION_TOOL_SETS = ['manager', 'child', 'agent', 'overseer'] as const;
 export type SessionToolSet = (typeof SESSION_TOOL_SETS)[number];
 
 export const SESSION_MANAGEMENT_TOOL_NAMES = [
@@ -36,6 +38,7 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'ReadTimSession',
   'SendTimSessionMessage',
   'StopTimSession',
+  'StartTimSessions',
   'DelegateToTimAgent',
 ] as const;
 export type SessionManagementToolName = (typeof SESSION_MANAGEMENT_TOOL_NAMES)[number];
@@ -90,6 +93,16 @@ export const startSessionArgumentsSchema = z
       .max(200)
       .optional()
       .describe('Short title that the user sees in the session list'),
+  })
+  .strict();
+
+export const startSessionsArgumentsSchema = z
+  .object({
+    sessions: z
+      .array(startSessionArgumentsSchema)
+      .min(1)
+      .max(SESSION_TOOL_LIMITS.batchSessions)
+      .describe('Every session of the batch'),
   })
   .strict();
 
@@ -194,8 +207,18 @@ const MANAGER_TOOLS: readonly SessionManagementToolDefinition[] = [
   },
 ];
 
-const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [
+const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...MANAGER_TOOLS,
+  {
+    name: 'StartTimSessions',
+    description:
+      'Start several independent chat sessions together. Each entry has the arguments of StartTimSession. Put all sessions that you want to start at the same time in one call. An entry that is not valid starts nothing. More than three sessions in one turn need the approval of the user on a card in this conversation, also when the user asked for them in a message. Then nothing of the request starts, and the decision arrives automatically. Do not divide a batch to avoid the approval.',
+    schema: startSessionsArgumentsSchema,
+  },
+];
+
+const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [
+  ...AGENT_TOOLS,
   {
     name: 'DelegateToTimAgent',
     description:
@@ -216,6 +239,7 @@ export function getSessionManagementTools(
   toolSet: SessionToolSet
 ): readonly SessionManagementToolDefinition[] {
   if (toolSet === 'overseer') return OVERSEER_TOOLS;
+  if (toolSet === 'agent') return AGENT_TOOLS;
   return toolSet === 'manager' ? MANAGER_TOOLS : CHILD_TOOLS;
 }
 

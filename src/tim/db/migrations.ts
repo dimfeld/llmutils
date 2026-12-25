@@ -2964,6 +2964,29 @@ const migrations: Migration[] = [
       CREATE INDEX agent_request_origin ON agent_request(origin_conversation_id);
     `,
   },
+  {
+    version: 120,
+    // The protected actions that an agent proposed, and the decision of the user for each of them.
+    up: `
+      CREATE TABLE agent_approval (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL REFERENCES agent_identity(id) ON DELETE CASCADE,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversation(id) ON DELETE CASCADE,
+        operation TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        targets TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (
+          state IN ('pending', 'approved', 'completed', 'failed', 'stale', 'rejected', 'expired')
+        ),
+        result TEXT,
+        decided_at TEXT,
+        delivered_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX agent_approval_conversation ON agent_approval(conversation_id);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

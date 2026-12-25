@@ -45,7 +45,7 @@ const OVERSEER_SENDER = 'tim overseer';
 
 /** A message that tim delivers to an agent conversation. */
 export interface IncomingMessage {
-  source: 'user' | 'delegated' | 'event';
+  source: 'user' | 'delegated' | 'event' | 'approval';
   content: string;
   /** For a source other than `user`: the name that the transcript of the session shows. */
   senderName?: string;

@@ -425,6 +425,7 @@ describe('agent_conversation', () => {
     const agent = getOrCreateGlobalAgent(db);
     const main = conversationFor(agent);
     recordAgentConversationNativeId(db, agent.id, main.id, 'thread');
+    db.run('DROP TABLE agent_approval');
     db.run('ALTER TABLE agent_identity DROP COLUMN default_provider');
     db.run('ALTER TABLE agent_identity DROP COLUMN default_model');
     db.run('DROP TABLE agent_request');
@@ -439,6 +440,7 @@ describe('agent_conversation', () => {
 
   test('migrates a version 112 database and keeps its projects', () => {
     // Migration 113 only adds tables, so this is the version 112 shape.
+    db.run('DROP TABLE agent_approval');
     db.run('DROP TABLE agent_message');
     db.run('DROP TABLE agent_conversation');
     db.run('DROP TABLE agent_identity');
@@ -449,7 +451,7 @@ describe('agent_conversation', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 119 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 120 });
     expect(db.query('SELECT * FROM project ORDER BY id').all()).toEqual(before);
     const conversation = conversationFor(getOrCreateProjectAgent(db, project.uuid));
     append(conversation, 'after upgrade');
