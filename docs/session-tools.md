@@ -1,6 +1,6 @@
 # Session Tools
 
-With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host.
+With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools).
 
 ## Terms
 
@@ -63,7 +63,8 @@ The overseer uses the plans of all projects, and a project agent only the plans 
 - A parent and dependencies must be in the project of the plan.
 - `CreateTimPlan` and `UpdateTimPlan` use the plan writes of the web interface. `UpdateTimPlan` needs the revision from `GetTimPlan`, and writes nothing when the plan changed after that.
 - `DeleteTimPlan` creates an [approval card](agent-conversations.md#approvals). A change of the plan before the decision makes the approval stale.
-- A list has at most 50 plans, and says when it is cut.
+- Without `project`, the lists of the overseer have only the projects that the user added. They do not have archived projects, or projects that a command only found. The overseer can still use a plan of such a project by its UUID or number, or name the project.
+- A list has at most 50 plans, and says when it is cut. `ListReadyTimPlans` sorts the plans in each project, not across projects. Thus a cut list of all projects can omit an urgent plan of a later project. Give `project` for a full view.
 
 ### Start a batch
 
