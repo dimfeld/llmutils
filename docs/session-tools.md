@@ -123,6 +123,8 @@ tim does not start the same work again:
 
 `CancelTimPlanAction` cancels only a launch that is in the managed launch queue.
 
+The session tools give only a part of their functions for the session ID of a launch, because the session is not a chat and has no `launched_chat` row. The overseer can read the session with `ReadTimSession`. A project agent gets "not found", also for a plan of its project, and must use `ReadTimPlanAction`. No agent can send a message to the session or stop it. The user does this in the web interface.
+
 ### Project and host tools
 
 Only the overseer has these tools. The server verifies on each call that the caller is the overseer. An ordinary chat with `all` access, a child, and a project agent cannot use them. `src/lib/server/agent_admin_tools.ts` runs them with the same server functions as the web interface (`project_admin.ts`, `host_admin.ts`).
@@ -139,7 +141,7 @@ Only the overseer has these tools. The server verifies on each call that the cal
 An agent chat can start at most three sessions in one turn without the user. More sessions need the approval of the user on a [card](agent-conversations.md#approvals), also when the user asked for them in a message. `StartTimSession` and `StartTimSessions` of an agent use the same check:
 
 1. The server checks each session of the request: project, host policy, host, prompt length, and a directory on the server. When one session is not valid, no session starts.
-2. It adds the sessions of the request to the sessions that the agent requested since the end of its last turn. A session that did not start does not count. A session that waits on a card counts.
+2. It adds the sessions of the request to the sessions that the agent requested since the end of its last turn. The [plan actions](#plan-actions) of the turn also count. A session that did not start does not count. A session that waits on a card counts.
 3. With at most three, all sessions of the request start together. The result has one part for each session, so a failed start does not hide the others.
 4. With more than three, nothing of the request starts. The server creates a card, and the tool returns the approval ID. The outcome arrives automatically.
 
