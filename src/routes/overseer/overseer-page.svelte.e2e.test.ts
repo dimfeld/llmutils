@@ -1,11 +1,12 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
 import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
+import type { RelatedWork } from '#lib/types/related_work.js';
 
-const listeners = new Set<(eventName: string) => void>();
+const listeners = new Set<(eventName: string, payload?: unknown) => void>();
 const drafts = new Map<string, { messageDraft: string }>();
 
 vi.mock('$app/state', async () => {
@@ -21,12 +22,13 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   decideAgentApproval: vi.fn(),
   setAgentConversationDefaults: vi.fn(),
   getAgentInstructions: vi.fn(),
+  getAgentRelatedWork: vi.fn(),
   saveAgentInstructions: vi.fn(),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
     sessions: new Map(),
-    onEvent: (listener: (eventName: string) => void) => {
+    onEvent: (listener: (eventName: string, payload?: unknown) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -47,6 +49,7 @@ import {
   decideAgentApproval,
   getAgentConversationView,
   getAgentInstructions,
+  getAgentRelatedWork,
   saveAgentInstructions,
   sendAgentConversationMessage,
   setAgentConversationDefaults,
@@ -104,12 +107,50 @@ async function open(conversationId: string): Promise<void> {
 }
 
 const refresh = vi.fn(async () => {});
+/** The related work that the server returned, by conversation. Without an entry, it loads. */
+const loadedWork = new SvelteMap<string, RelatedWork>();
+const refreshWork = vi.fn(async () => {});
+
+function relatedWork(conversationId: string, title: string): RelatedWork {
+  return {
+    conversationId,
+    total: 1,
+    entries: [
+      {
+        id: title,
+        kind: 'chat',
+        title,
+        action: 'chat',
+        project: 'acme/app',
+        host: 'the server',
+        state: 'idle',
+        prompt: null,
+        result: null,
+        error: null,
+        connectionId: 'child-connection',
+        link: null,
+        createdAt: '2026-01-01T10:00:00.000Z',
+      },
+    ],
+  };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
   drafts.clear();
   loaded.clear();
   loaded.set('', view);
+  loadedWork.clear();
+  vi.mocked(getAgentRelatedWork).mockImplementation(
+    ({ conversationId }) =>
+      ({
+        get current() {
+          return loadedWork.get(conversationId);
+        },
+        error: undefined,
+        refresh: refreshWork,
+      }) as never
+  );
   appPage.url.href = 'http://localhost/overseer';
   vi.mocked(goto).mockImplementation(async (to) => {
     appPage.url.href = new URL(String(to), appPage.url).href;
@@ -136,6 +177,48 @@ test('refreshes after an update and after a reconnect', async () => {
   for (const listener of listeners) listener('session:list');
 
   expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+test('refreshes the related work for session events', async () => {
+  loadedWork.set('conversation-1', relatedWork('conversation-1', 'child chat'));
+  render(Page);
+  await expect.element(page.getByText('history')).toBeVisible();
+  const emit = (eventName: string, payload?: unknown): void => {
+    for (const listener of listeners) listener(eventName, payload);
+  };
+
+  emit('session:message');
+  emit('managed:updated');
+  emit('session:activity', { connectionId: 'other' });
+  expect(refreshWork).toHaveBeenCalledTimes(2);
+  emit('session:activity', { connectionId: 'child-connection' });
+  emit('agent-conversation:updated');
+
+  expect(refreshWork).toHaveBeenCalledTimes(4);
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+test('never shows the related work of the conversation that the user left', async () => {
+  loaded.set('task-1', taskView('task-1', 'first task'));
+  loaded.set('task-2', taskView('task-2', 'second task'));
+  loadedWork.set('conversation-1', relatedWork('conversation-1', 'work of main'));
+  await page.viewport(1280, 800);
+  onTestFinished(() => page.viewport(414, 896));
+  render(Page);
+  await expect.element(page.getByText('work of main')).toBeVisible();
+
+  await open('task-1');
+  await expect.element(page.getByText('work of main')).not.toBeInTheDocument();
+  await open('task-2');
+  loadedWork.set('task-2', relatedWork('task-2', 'work of task 2'));
+  await expect.element(page.getByText('work of task 2')).toBeVisible();
+
+  // The answer for the first task arrives late.
+  loadedWork.set('task-1', relatedWork('task-1', 'late work of task 1'));
+  for (const listener of listeners) listener('session:list');
+
+  await expect.element(page.getByText('work of task 2')).toBeVisible();
+  await expect.element(page.getByText('late work of task 1')).not.toBeInTheDocument();
 });
 
 test('keeps the history when a refresh fails', async () => {

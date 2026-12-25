@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
 import { SESSION_TOOL_LIMITS } from '../executors/shared/session_management_tools.js';
-import { getAgentIdentity } from './agent_conversation.js';
+import { getAgentConversationByChatId, getAgentIdentity } from './agent_conversation.js';
 import { getProjectByUuid } from './project.js';
 
 /**
@@ -21,6 +21,8 @@ export type SessionAccess = (typeof SESSION_ACCESS_LEVELS)[number];
 export const LAUNCHED_CHAT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const MAX_NOTIFIED_PROMPTS = 50;
+/** The stored start of the prompt of a child chat. */
+export const STORED_PROMPT_CHARACTERS = 2_000;
 
 export interface LaunchedChatRow {
   chat_id: string;
@@ -49,12 +51,18 @@ export interface LaunchedChatRow {
   /** The request IDs of the last prompts that the parent was told about, oldest first. */
   notified_prompts: string[];
   end_notified: 0 | 1;
+  /** The agent conversation that started the chat, or null. It does not change with the parent. */
+  parent_conversation_id: string | null;
+  /** The start of the prompt of a child chat, or null. */
+  prompt: string | null;
 }
 
 export interface InsertLaunchedChatInput {
   chatId: string;
   hostId: string | null;
   parentChatId?: string;
+  /** Stored only for a child chat. */
+  prompt?: string;
   projectId?: number;
   title?: string;
   sessionAccess?: SessionAccess;
@@ -84,11 +92,14 @@ export function insertLaunchedChat(
     db.prepare('DELETE FROM launched_chat WHERE ended_at < ?').run(
       new Date(now.getTime() - LAUNCHED_CHAT_RETENTION_MS).toISOString()
     );
+    const parentConversationId = input.parentChatId
+      ? getAgentConversationByChatId(db, input.parentChatId)?.id
+      : undefined;
     db.prepare(
       `INSERT INTO launched_chat
          (chat_id, parent_chat_id, host_id, project_id, title, session_access, agent_id,
-          created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          created_at, parent_conversation_id, prompt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       input.chatId,
       input.parentChatId ?? null,
@@ -97,7 +108,9 @@ export function insertLaunchedChat(
       input.title ?? null,
       input.sessionAccess ?? null,
       input.agentId ?? null,
-      now.toISOString()
+      now.toISOString(),
+      parentConversationId ?? null,
+      input.parentChatId ? (input.prompt?.slice(0, STORED_PROMPT_CHARACTERS) ?? null) : null
     );
   }).immediate();
 }
@@ -139,6 +152,20 @@ export function listChildLaunchedChats(db: Database, parentChatId: string): Laun
       'SELECT * FROM launched_chat WHERE parent_chat_id = ? ORDER BY created_at, rowid'
     )
     .all(parentChatId)
+    .map(toRow);
+}
+
+/** The chats that an agent conversation started, newest first. */
+export function listConversationLaunchedChats(
+  db: Database,
+  conversationId: string
+): LaunchedChatRow[] {
+  return db
+    .prepare<RawLaunchedChatRow, [string]>(
+      `SELECT * FROM launched_chat WHERE parent_conversation_id = ?
+       ORDER BY created_at DESC, rowid DESC`
+    )
+    .all(conversationId)
     .map(toRow);
 }
 

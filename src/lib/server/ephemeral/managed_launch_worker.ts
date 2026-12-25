@@ -325,6 +325,7 @@ export class ManagedMachineWorker implements ManagedLaunchWorker {
       chatId: launch.request_id,
       hostId,
       parentChatId: request.parentChatId,
+      prompt: request.initialPrompt,
       sessionAccess: request.sessionAccess,
       projectId: project!.id,
       title: request.title,

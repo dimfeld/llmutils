@@ -5,11 +5,13 @@
 
   import AgentConversation from '#lib/components/AgentConversation.svelte';
   import PromptRenderer from '#lib/components/PromptRenderer.svelte';
+  import RelatedWorkPanel from '#lib/components/RelatedWorkPanel.svelte';
   import {
     createAgentTaskConversation,
     decideAgentApproval,
     getAgentConversationView,
     getAgentInstructions,
+    getAgentRelatedWork,
     saveAgentInstructions,
     sendAgentConversationMessage,
     setAgentConversationDefaults,
@@ -67,12 +69,44 @@
     return viewQuery.error ? 'failed' : 'loading';
   });
 
+  // Only for the selected conversation. Each one has its own query, so a late answer for an
+  // earlier conversation does not show.
+  let workId = $derived(!unavailable && !disabled ? view?.id : undefined);
+  let workQuery = $derived(
+    workId ? getAgentRelatedWork({ ...target, conversationId: workId }) : undefined
+  );
+  let work = $derived(
+    workQuery?.current?.conversationId === workId ? workQuery?.current : undefined
+  );
+
   let activePrompt = $derived.by(() => {
     const session = view?.connectionId ? sessionManager.sessions.get(view.connectionId) : undefined;
     return session && !session.isReplaying ? session.activePrompts[0] : undefined;
   });
 
+  /** The events that can change the related work, but not the conversation itself. */
+  const WORK_EVENTS: ReadonlySet<string> = new Set([
+    'session:new',
+    'session:update',
+    'session:disconnect',
+    'session:message',
+    'session:prompt',
+    'session:prompt-cleared',
+    'session:dismissed',
+    'managed:updated',
+    'host:updated',
+  ]);
+
+  async function refreshWork(): Promise<void> {
+    try {
+      await workQuery?.refresh();
+    } catch {
+      // As for the view.
+    }
+  }
+
   async function refresh(): Promise<void> {
+    void refreshWork();
     try {
       await viewQuery.refresh();
     } catch {
@@ -81,10 +115,19 @@
   }
 
   onMount(() =>
-    sessionManager.onEvent((eventName) => {
+    sessionManager.onEvent((eventName, payload) => {
       // `session:list` arrives after each connection, so nothing is missed during a disconnect.
       if (eventName === 'agent-conversation:updated' || eventName === 'session:list') {
         void refresh();
+      } else if (WORK_EVENTS.has(eventName)) {
+        void refreshWork();
+      } else if (eventName === 'session:activity') {
+        // Activity is frequent. It changes the list only when an idle session starts to work.
+        const { connectionId } = payload as { connectionId: string };
+        const wasIdle = work?.entries.some(
+          (entry) => entry.state === 'idle' && entry.connectionId === connectionId
+        );
+        if (wasIdle) void refreshWork();
       }
     })
   );
@@ -189,26 +232,33 @@
     </p>
   {/if}
   {#if view && !disabled}
-    <AgentConversation
-      conversation={view}
-      selectedId={selectedId ?? null}
-      {unavailable}
-      draft={uiState.getSessionState(draftKey(view.id)).messageDraft}
-      onDraftChange={(id, messageDraft) => uiState.setSessionState(draftKey(id), { messageDraft })}
-      onSend={send}
-      onDecideApproval={decideApproval}
-      onStartNew={startNew}
-      onCreateTask={createTask}
-      onSetDefaults={setDefaults}
-      onLoadInstructions={loadInstructions}
-      onSaveInstructions={saveInstructions}
-      onOpenConversation={(id) => void openConversation(id)}
-      onShowEarlier={() => (messageLimit += MESSAGE_PAGE_SIZE)}
-      sessionHref={view.connectionId
-        ? projectUrl('all', `sessions/${encodeURIComponent(view.connectionId)}`)
-        : null}
-      prompt={activePrompt ? prompt : undefined}
-    />
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+      <AgentConversation
+        conversation={view}
+        selectedId={selectedId ?? null}
+        {unavailable}
+        draft={uiState.getSessionState(draftKey(view.id)).messageDraft}
+        onDraftChange={(id, messageDraft) =>
+          uiState.setSessionState(draftKey(id), { messageDraft })}
+        onSend={send}
+        onDecideApproval={decideApproval}
+        onStartNew={startNew}
+        onCreateTask={createTask}
+        onSetDefaults={setDefaults}
+        onLoadInstructions={loadInstructions}
+        onSaveInstructions={saveInstructions}
+        onOpenConversation={(id) => void openConversation(id)}
+        onShowEarlier={() => (messageLimit += MESSAGE_PAGE_SIZE)}
+        sessionHref={view.connectionId
+          ? projectUrl('all', `sessions/${encodeURIComponent(view.connectionId)}`)
+          : null}
+        prompt={activePrompt ? prompt : undefined}
+      />
+      <RelatedWorkPanel
+        {work}
+        error={workQuery?.error ? extractRemoteErrorMessage(workQuery.error) : null}
+      />
+    </div>
   {:else if !viewQuery.error}
     <p class="p-4 text-sm text-muted-foreground">Loading the conversation…</p>
   {/if}

@@ -24,6 +24,7 @@ vi.mock(
 vi.mock('#lib/remote/hosts.remote.js', () => ({
   listHostsWithStatus: vi.fn(() => Object.assign([...hosts], { refresh: vi.fn(async () => {}) })),
   addHost: vi.fn(),
+  createHostToken: vi.fn(),
   removeHost: vi.fn(),
   revokeHost: vi.fn(),
 }));

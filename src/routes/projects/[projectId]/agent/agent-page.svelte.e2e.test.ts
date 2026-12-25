@@ -20,6 +20,7 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   decideAgentApproval: vi.fn(),
   setAgentConversationDefaults: vi.fn(),
   getAgentInstructions: vi.fn(),
+  getAgentRelatedWork: vi.fn(),
   saveAgentInstructions: vi.fn(),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({

@@ -5,8 +5,14 @@ import * as z from 'zod';
 import { getServerContext } from '#lib/server/init.js';
 import { loadChatExecutorOptionsForProject } from '#lib/server/plans_browser.js';
 import type { AgentConversationService, AgentOwner } from '#lib/server/agent_conversations.js';
-import { getAgentConversationService } from '#lib/server/session_context.js';
+import { listRelatedWork } from '#lib/server/related_work.js';
+import {
+  getAgentConversationService,
+  getRunnerHub,
+  getSessionManager,
+} from '#lib/server/session_context.js';
 import type { AgentConversationState } from '#lib/types/agent_conversation.js';
+import type { RelatedWork } from '#lib/types/related_work.js';
 import { agentModelChoices } from '#lib/utils/agent_model_choice.js';
 import type { ApprovalTarget, ProtectedOperation } from '$tim/db/agent_approval.js';
 import {
@@ -208,6 +214,21 @@ export const getAgentConversationView = query(
           : []
       ),
     };
+  }
+);
+
+/** The sessions and actions that one conversation started. */
+export const getAgentRelatedWork = query(
+  z.object({ projectId: projectIdSchema, conversationId: z.string().min(1) }),
+  async ({ projectId, conversationId }): Promise<RelatedWork> => {
+    const service = requireService();
+    const conversation = await requireConversation(
+      service,
+      await requireOwner(projectId),
+      conversationId
+    );
+    const { db } = await getServerContext();
+    return listRelatedWork({ db, manager: getSessionManager(), hub: getRunnerHub() }, conversation);
   }
 );
 

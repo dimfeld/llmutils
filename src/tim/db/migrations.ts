@@ -3051,6 +3051,19 @@ const migrations: Migration[] = [
       CREATE INDEX agent_launch_conversation ON agent_launch(conversation_id);
     `,
   },
+  {
+    version: 123,
+    // The conversation that started a child chat, and its prompt, for the related work list. The
+    // parent chat ID alone changes when a conversation gets a new process or is replaced.
+    up: `
+      ALTER TABLE launched_chat ADD COLUMN parent_conversation_id TEXT;
+      ALTER TABLE launched_chat ADD COLUMN prompt TEXT;
+      UPDATE launched_chat SET parent_conversation_id =
+        (SELECT id FROM agent_conversation WHERE chat_id = launched_chat.parent_chat_id)
+        WHERE parent_chat_id IS NOT NULL;
+      CREATE INDEX launched_chat_parent_conversation ON launched_chat(parent_conversation_id);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

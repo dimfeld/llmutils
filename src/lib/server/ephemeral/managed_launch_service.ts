@@ -175,6 +175,7 @@ export function recordChildNotStarted(db: Database, requestId: string): string |
       chatId: requestId,
       hostId: null,
       parentChatId,
+      prompt: launch.request.initialPrompt,
       sessionAccess: launch.request.sessionAccess,
       projectId: launch.project_id ?? undefined,
       title: launch.request.title,

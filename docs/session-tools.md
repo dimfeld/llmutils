@@ -115,6 +115,8 @@ This section applies to plan actions and to [PR actions](#pr-status-and-pr-actio
 
 `refreshAgentLaunch()` finds the state from the managed launch record, the jobs of the launch, and the session with the same launch request ID. `SessionToolService` also calls it for each session change, so that the session ID and the last result stay after the session is gone. A session counts only on the host of the launch.
 
+While the runner of the host is offline and no session or job shows the work, the state does not change, because the work can still run. tim decides after the host connects again. The [related work list](agent-conversations.md#related-work) of the web page shows such a launch as `Host offline`.
+
 tim does not start the same work again:
 
 - A call with the `requestId` of an earlier call for the same plan or PR and action returns the earlier launch, in each state.
