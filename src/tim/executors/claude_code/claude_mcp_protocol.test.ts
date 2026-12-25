@@ -672,7 +672,7 @@ describe('Claude tim MCP child server', () => {
         (name) =>
           name !== 'StartTimSessions' &&
           name !== 'DelegateToTimAgent' &&
-          !/Tim(Plan|Project|Host)s?$/.test(name)
+          !/Tim(Plan|PlanAction|Project|Host)s?$/.test(name)
       ),
     ]);
     expect(createClaudeMcpServer({ ...options, sessionToolSet: 'agent' }).toolNames).toEqual([

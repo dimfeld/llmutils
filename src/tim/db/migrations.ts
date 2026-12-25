@@ -2987,6 +2987,33 @@ const migrations: Migration[] = [
       CREATE INDEX agent_approval_conversation ON agent_approval(conversation_id);
     `,
   },
+  {
+    version: 121,
+    // The plan action launches that an agent conversation requested. The request ID is the ID of
+    // the launch reservation, or of the managed launch.
+    up: `
+      CREATE TABLE agent_plan_launch (
+        request_id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversation(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        plan_uuid TEXT NOT NULL,
+        action TEXT NOT NULL,
+        caller_request_id TEXT,
+        host_id TEXT,
+        state TEXT NOT NULL CHECK (
+          state IN ('queued', 'unconfirmed', 'running', 'finished', 'failed', 'cancelled')
+        ),
+        session_id TEXT,
+        job_uuid TEXT,
+        result TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC})
+      );
+      CREATE INDEX agent_plan_launch_conversation ON agent_plan_launch(conversation_id);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

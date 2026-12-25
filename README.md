@@ -778,6 +778,8 @@ The web server can run a long-lived Codex or Claude conversation, the overseer, 
 
 The overseer and project agents can also search, read, create, and edit tim plans, and list the ready ones. A project agent uses only the plans of its project. An agent can propose to delete a plan, but tim deletes it only after you approve it on the card in the conversation. See [plan tools](docs/session-tools.md#plan-tools).
 
+The agents can also start **Generate**, **Run Agent**, **Generate Proof**, and **Review** for plans, with the same host policy and checks as the plan page, and follow each launch to its result. More than three starts in one turn need your approval on a card. See [plan actions](docs/session-tools.md#plan-actions).
+
 The overseer can also list, create, change, and delete projects, and list, add, revoke, and remove runner hosts. A project deletion and a host revocation or removal need your approval on a card. The overseer never sees an enrollment token: after it adds a host, select **New token** on the Hosts page. See [project and host tools](docs/session-tools.md#project-and-host-tools).
 
 The overseer keeps durable facts, such as your preferences and decisions, as Markdown notes on the server machine: one file for each fact and the index `MEMORY.md`. Each new process of a conversation gets the current index, and you can read or edit the files. By default they are in `~/.config/tim/agents/overseer/memory`. To use a different directory for the overseer, set it in the global config and restart the web server. The notes are then in its `memory` subdirectory, and tim does not move the earlier notes:
