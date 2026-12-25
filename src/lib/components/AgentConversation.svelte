@@ -10,6 +10,7 @@
   import { formatMessageTimestamp } from '#lib/utils/message_formatting.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import { AgentInstructionsDraft } from './agent_instructions_draft.svelte.js';
+  import AgentApprovalCard from './AgentApprovalCard.svelte';
   import AgentInstructionsEditor from './AgentInstructionsEditor.svelte';
   import AgentModelSelect from './AgentModelSelect.svelte';
   import MarkdownContent from './MarkdownContent.svelte';
@@ -30,6 +31,7 @@
     draft,
     onDraftChange,
     onSend,
+    onDecideApproval,
     onStartNew,
     onCreateTask,
     onSetDefaults,
@@ -49,6 +51,12 @@
     draft: string;
     onDraftChange: (conversationId: string, draft: string) => void;
     onSend: (conversationId: string, content: string) => Promise<void>;
+    /** The decision of the user about an approval card of the conversation. */
+    onDecideApproval: (
+      conversationId: string,
+      approvalId: string,
+      decision: 'approve' | 'reject'
+    ) => Promise<void>;
     /**
      * Replaces a failed conversation. Without a choice, the replacement keeps the agent and model.
      * Resolves with the ID of the replacement.
@@ -113,6 +121,9 @@
   // By conversation ID, because an operation can end after the user opened another conversation.
   const sending = new SvelteSet<string>();
   const sendErrors = new SvelteMap<string, string>();
+  // By approval ID.
+  const deciding = new SvelteSet<string>();
+  const decisionErrors = new SvelteMap<string, string>();
   const startingNew = new SvelteSet<string>();
   const startErrors = new SvelteMap<string, string>();
   let creating = $state(false);
@@ -193,6 +204,19 @@
       sendErrors.set(id, extractRemoteErrorMessage(err));
     } finally {
       sending.delete(id);
+    }
+  }
+
+  async function decide(approvalId: string, decision: 'approve' | 'reject'): Promise<void> {
+    if (deciding.has(approvalId)) return;
+    deciding.add(approvalId);
+    decisionErrors.delete(approvalId);
+    try {
+      await onDecideApproval(conversationId, approvalId, decision);
+    } catch (err) {
+      decisionErrors.set(approvalId, extractRemoteErrorMessage(err));
+    } finally {
+      deciding.delete(approvalId);
     }
   }
 
@@ -285,11 +309,15 @@
         value={selection}
         onchange={(e) => onOpenConversation(e.currentTarget.value || null)}
       >
-        <option value="">Main conversation</option>
+        <option value=""
+          >Main conversation{conversation.mainNeedsApproval ? ' (needs approval)' : ''}</option
+        >
         {#if conversation.tasks.length > 0}
           <optgroup label="Tasks">
             {#each conversation.tasks as task (task.id)}
-              <option value={task.id}>{task.title}</option>
+              <option value={task.id}
+                >{task.title}{task.needsApproval ? ' (needs approval)' : ''}</option
+              >
             {/each}
           </optgroup>
         {/if}
@@ -456,6 +484,24 @@
         </button>
       </div>
     {:else}
+      {#if conversation.approvals.length > 0}
+        <div
+          class="max-h-[50%] shrink-0 overflow-y-auto border-t border-border bg-muted/40"
+          role="region"
+          aria-label="Approvals"
+        >
+          <div class="mx-auto flex w-full max-w-4xl flex-col gap-3 px-4 py-3">
+            {#each conversation.approvals as approval (approval.id)}
+              <AgentApprovalCard
+                {approval}
+                deciding={deciding.has(approval.id)}
+                error={decisionErrors.get(approval.id) ?? null}
+                onDecide={(decision) => void decide(approval.id, decision)}
+              />
+            {/each}
+          </div>
+        </div>
+      {/if}
       {#if prompt}
         <div
           class="max-h-[50%] shrink-0 overflow-y-auto border-t border-border bg-muted/40"
@@ -464,7 +510,7 @@
         >
           {@render prompt()}
         </div>
-      {:else if conversation.state === 'waiting' && sessionHref}
+      {:else if conversation.state === 'waiting' && sessionHref && !conversation.approvals.some((approval) => approval.state === 'pending')}
         <p class="shrink-0 border-t border-border px-4 py-2 text-sm">
           The agent waits for your answer. <a href={sessionHref} class="text-primary underline"
             >Answer on the session page</a

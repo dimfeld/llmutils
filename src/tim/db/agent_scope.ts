@@ -1,7 +1,11 @@
 import type { Database } from 'bun:sqlite';
 
 import { getProjectAgentSettings } from '../project_agent/load.js';
-import { getAgentConversationByChatId, getAgentIdentity } from './agent_conversation.js';
+import {
+  getAgentConversationByChatId,
+  getAgentIdentity,
+  type AgentConversationRow,
+} from './agent_conversation.js';
 import type { LaunchedChatRow } from './launched_chat.js';
 import { getProjectByUuid } from './project.js';
 
@@ -19,9 +23,21 @@ export function resolveAgentScope(
   row: Pick<LaunchedChatRow, 'chat_id' | 'agent_id'>
 ): AgentScope | null {
   if (row.agent_id === null) return null;
-  const identity = getAgentIdentity(db, row.agent_id);
   const conversation = getAgentConversationByChatId(db, row.chat_id);
-  if (!identity || conversation?.agent_id !== identity.id || conversation.archived_at) return null;
+  if (conversation?.agent_id !== row.agent_id) return null;
+  return resolveConversationScope(db, conversation);
+}
+
+/**
+ * The scope of the agent of a conversation, also when no process runs, or null when it has none now.
+ * Use it for a decision of the user, which can come after the chat of the agent ended.
+ */
+export function resolveConversationScope(
+  db: Database,
+  conversation: Pick<AgentConversationRow, 'agent_id' | 'archived_at'>
+): AgentScope | null {
+  const identity = getAgentIdentity(db, conversation.agent_id);
+  if (!identity || conversation.archived_at) return null;
   if (identity.scope === 'global') return { kind: 'all' };
   const project = getProjectByUuid(db, identity.project_uuid!);
   if (!project || !getProjectAgentSettings(db, project.id).enabled) return null;

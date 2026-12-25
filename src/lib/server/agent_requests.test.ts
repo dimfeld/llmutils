@@ -173,7 +173,7 @@ describe('delegation to project agents', () => {
 
     expect(projectConversations().filter((each) => each.kind === 'task')).toHaveLength(1);
     expect(task().title).toBe('Check the build');
-    expect(agent.args[agent.args.indexOf('--session-tools') + 1]).toBe('manager');
+    expect(agent.args[agent.args.indexOf('--session-tools') + 1]).toBe('agent');
     expect(agent.args).not.toContain('--project-agents-directory');
     expect(messages(task())).toEqual([
       [

@@ -1003,7 +1003,7 @@ program
   .addOption(
     new Option(
       '--session-tools <set>',
-      'Install the tools to manage other sessions (manager), the same tools and the delegation to project agents (overseer), or only the tool to send a message to the parent session (child). This gives no permission: the tim server decides if the session can use the tools'
+      'Install the tools to manage other sessions (manager), the same tools and the batch start (agent), the tools of agent and the delegation to project agents (overseer), or only the tool to send a message to the parent session (child). This gives no permission: the tim server decides if the session can use the tools'
     ).choices([...SESSION_TOOL_SETS])
   )
   .addOption(

@@ -7,6 +7,7 @@
   import PromptRenderer from '#lib/components/PromptRenderer.svelte';
   import {
     createAgentTaskConversation,
+    decideAgentApproval,
     getAgentConversationView,
     getAgentInstructions,
     saveAgentInstructions,
@@ -100,6 +101,19 @@
     }
   }
 
+  async function decideApproval(
+    conversationId: string,
+    approvalId: string,
+    decision: 'approve' | 'reject'
+  ): Promise<void> {
+    try {
+      await decideAgentApproval({ ...target, conversationId, approvalId, decision });
+    } finally {
+      // Also after an error, because a different page can have the decision already.
+      await refresh();
+    }
+  }
+
   async function startNew(conversationId: string, choice?: AgentModelChoice): Promise<string> {
     const from = page.url.href;
     const isTask = view?.kind === 'task';
@@ -182,6 +196,7 @@
       draft={uiState.getSessionState(draftKey(view.id)).messageDraft}
       onDraftChange={(id, messageDraft) => uiState.setSessionState(draftKey(id), { messageDraft })}
       onSend={send}
+      onDecideApproval={decideApproval}
       onStartNew={startNew}
       onCreateTask={createTask}
       onSetDefaults={setDefaults}

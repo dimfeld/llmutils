@@ -801,7 +801,7 @@ describe('chat launch service', () => {
       expect(row).toMatchObject({ agent_id: conversation.agent_id, session_access: null });
       expect(resolveAgentScope(db, row)).toEqual({ kind: 'all' });
       const { args } = serverSpawn.mock.lastCall![0];
-      expect(args[args.indexOf('--session-tools') + 1]).toBe('manager');
+      expect(args[args.indexOf('--session-tools') + 1]).toBe('agent');
     });
 
     test.each([undefined, 'directory'] as const)(

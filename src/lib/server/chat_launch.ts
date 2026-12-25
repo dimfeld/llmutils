@@ -142,7 +142,8 @@ export class ChatLaunchError extends Error {
 export function getSessionToolSet(
   origin: ChatLaunchOrigin | undefined
 ): SessionToolSet | undefined {
-  if (origin?.sessionAccess || origin?.agentConversationId) return 'manager';
+  if (origin?.agentConversationId) return 'agent';
+  if (origin?.sessionAccess) return 'manager';
   return origin?.parentChatId ? 'child' : undefined;
 }
 
@@ -170,6 +171,18 @@ function resolveDirectoryHost(
   return resolved;
 }
 
+/** Where a prepared chat runs. */
+export type ChatLaunchTarget =
+  | { kind: 'server' | 'runner'; host: HostRow | null; path: string }
+  | { kind: 'provider'; provider: ManagedMachineProvider };
+
+/** A chat that passed all checks. Nothing is stored or started yet. */
+export interface PreparedChatLaunch {
+  target: ChatLaunchTarget;
+  /** Call it at most one time, and without a wait, because the state of the host can change. */
+  start: () => Promise<LaunchChatResult>;
+}
+
 /**
  * Start a chat on the server or on a connected runner host: a trunk chat of a project, or a chat
  * without a project in a directory. All validation runs before a process start or a message to a
@@ -179,6 +192,14 @@ export async function launchChat(
   request: LaunchChatRequest,
   deps: ChatLaunchDeps
 ): Promise<LaunchChatResult> {
+  return prepareChatLaunch(request, deps).start();
+}
+
+/** Validate a chat and select its host, without a change. Throws as `launchChat()`. */
+export function prepareChatLaunch(
+  request: LaunchChatRequest,
+  deps: ChatLaunchDeps
+): PreparedChatLaunch {
   const directory = request.directory?.trim() || undefined;
   const hasProject = request.projectId !== undefined;
   if (hasProject === (directory !== undefined)) {
@@ -192,7 +213,7 @@ export async function launchChat(
       // The conversation cannot be bound before the machine exists.
       throw new ChatLaunchError('The chat of an agent cannot run on a managed machine.', 400);
     }
-    return queueManagedChat(request, provider, deps);
+    return prepareManagedChat(request, provider, deps);
   }
   if (request.pullRequest || request.chatId !== undefined) {
     throw new ChatLaunchError(
@@ -237,36 +258,48 @@ export async function launchChat(
       : buildTrunkChatPrompt(request.initialPrompt, promptOptions);
     assertPromptLength(prompt);
 
+    const target = { kind: selected.kind, host: selected.host, path: selected.path };
+
     if (selected.kind === 'server') {
-      await startWithRecord(request, { chatId, hostId, conversation }, deps, async () => {
-        const result = await spawnProjectChatProcess(
-          { ...common, cwd: selected.path, prompt, projectKind: selected.projectKind },
-          deps.spawn
-        );
-        if (!result.success) {
-          throw new ChatLaunchError(result.error, 500);
-        }
-      });
-      return { status: 'started', chatId, hostId };
+      return {
+        target,
+        start: async () => {
+          await startWithRecord(request, { chatId, hostId, conversation }, deps, async () => {
+            const result = await spawnProjectChatProcess(
+              { ...common, cwd: selected.path, prompt, projectKind: selected.projectKind },
+              deps.spawn
+            );
+            if (!result.success) {
+              throw new ChatLaunchError(result.error, 500);
+            }
+          });
+          return { status: 'started', chatId, hostId };
+        },
+      };
     }
 
     if (!deps.remoteLaunchClient) {
       throw new ChatLaunchError(`Host ${selected.host!.name} is offline.`, 400);
     }
-    await startWithRecord(request, { chatId, hostId, conversation }, deps, () =>
-      runRemoteLaunch(selected.host!, deps, {
-        kind: 'chat',
-        target: {
-          type: 'project',
-          repositoryId: project.repository_id,
-          path: selected.path,
-          projectKind: selected.projectKind,
-        },
-        prompt,
-        ...common,
-      })
-    );
-    return { status: 'started', chatId, hostId };
+    return {
+      target,
+      start: async () => {
+        await startWithRecord(request, { chatId, hostId, conversation }, deps, () =>
+          runRemoteLaunch(selected.host!, deps, {
+            kind: 'chat',
+            target: {
+              type: 'project',
+              repositoryId: project.repository_id,
+              path: selected.path,
+              projectKind: selected.projectKind,
+            },
+            prompt,
+            ...common,
+          })
+        );
+        return { status: 'started', chatId, hostId };
+      },
+    };
   }
 
   // A directory chat.
@@ -294,21 +327,30 @@ export async function launchChat(
     ...common,
   };
 
-  const cwd = await startWithRecord(request, { chatId, hostId, conversation }, deps, async () => {
-    if (resolved.kind === 'runner') {
-      return (await runRemoteLaunch(resolved.host, deps, spec)) ?? directory!;
-    }
-    const result = await executeLaunch(spec, deps.db, { spawn: deps.spawn, logPrefix: '[web-ui]' });
-    if (!result.success) {
-      throw new ChatLaunchError(result.error, 500);
-    }
-    return result.cwd;
-  });
+  return {
+    target: { ...resolved, path: directory! },
+    start: async () => {
+      const chat = { chatId, hostId, conversation };
+      const cwd = await startWithRecord(request, chat, deps, async () => {
+        if (resolved.kind === 'runner') {
+          return (await runRemoteLaunch(resolved.host, deps, spec)) ?? directory!;
+        }
+        const result = await executeLaunch(spec, deps.db, {
+          spawn: deps.spawn,
+          logPrefix: '[web-ui]',
+        });
+        if (!result.success) {
+          throw new ChatLaunchError(result.error, 500);
+        }
+        return result.cwd;
+      });
 
-  if (hostId) {
-    recordRecentDirectory(deps.db, hostId, cwd);
-  }
-  return { status: 'started', chatId, hostId };
+      if (hostId) {
+        recordRecentDirectory(deps.db, hostId, cwd);
+      }
+      return { status: 'started', chatId, hostId };
+    },
+  };
 }
 
 /**
@@ -353,14 +395,14 @@ function getPolicyProvider(
 }
 
 /**
- * Check a chat for a managed machine and put it in the queue. All checks run before the queue gets
- * the request, so a refusal creates nothing.
+ * Check a chat for a managed machine. `start` puts it in the queue. All checks run before the queue
+ * gets the request, so a refusal creates nothing.
  */
-function queueManagedChat(
+function prepareManagedChat(
   request: LaunchChatRequest,
   provider: ManagedMachineProvider,
   deps: ChatLaunchDeps
-): LaunchChatResult {
+): PreparedChatLaunch {
   const refuse = (message: string): ChatLaunchError => new ChatLaunchError(message, 400);
   if (request.directory?.trim() || request.projectId === undefined) {
     throw refuse('A chat on a managed machine needs a project, and cannot have a directory.');
@@ -399,25 +441,30 @@ function queueManagedChat(
     })
   );
 
-  try {
-    managedLaunches.enqueueLaunch({
-      requestId: chatId,
-      projectId: project.id,
-      target,
-      request: {
-        executor: request.executor,
-        model: request.model || undefined,
-        initialPrompt: request.initialPrompt || undefined,
-        title: request.title || undefined,
-        parentChatId: origin?.parentChatId,
-        sessionAccess: origin?.sessionAccess,
-      },
-    });
-  } catch (error) {
-    // The stored content is different, or the request is not valid.
-    throw refuse(error instanceof Error ? error.message : String(error));
-  }
-  return { status: 'queued', chatId, hostId: null };
+  return {
+    target: { kind: 'provider', provider },
+    start: async () => {
+      try {
+        managedLaunches.enqueueLaunch({
+          requestId: chatId,
+          projectId: project.id,
+          target,
+          request: {
+            executor: request.executor,
+            model: request.model || undefined,
+            initialPrompt: request.initialPrompt || undefined,
+            title: request.title || undefined,
+            parentChatId: origin?.parentChatId,
+            sessionAccess: origin?.sessionAccess,
+          },
+        });
+      } catch (error) {
+        // The stored content is different, or the request is not valid.
+        throw refuse(error instanceof Error ? error.message : String(error));
+      }
+      return { status: 'queued', chatId, hostId: null };
+    },
+  };
 }
 
 /**

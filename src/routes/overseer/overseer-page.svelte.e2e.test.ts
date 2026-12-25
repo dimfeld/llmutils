@@ -18,6 +18,7 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   sendAgentConversationMessage: vi.fn(),
   startNewAgentConversation: vi.fn(),
   createAgentTaskConversation: vi.fn(),
+  decideAgentApproval: vi.fn(),
   setAgentConversationDefaults: vi.fn(),
   getAgentInstructions: vi.fn(),
   saveAgentInstructions: vi.fn(),
@@ -43,6 +44,7 @@ import { page as appPage } from '$app/state';
 
 import {
   createAgentTaskConversation,
+  decideAgentApproval,
   getAgentConversationView,
   getAgentInstructions,
   saveAgentInstructions,
@@ -56,6 +58,7 @@ const tasks = ['task-1', 'task-2'].map((id) => ({
   id,
   title: id,
   createdAt: '2026-01-01T10:00:00.000Z',
+  needsApproval: false,
 }));
 
 const view: AgentConversationView = {
@@ -75,6 +78,8 @@ const view: AgentConversationView = {
   connectionId: null,
   messages: [{ seq: 1, source: 'user', content: 'history', createdAt: '2026-01-01T10:00:00.000Z' }],
   hasEarlier: false,
+  approvals: [],
+  mainNeedsApproval: false,
   tasks,
   earlierConversations: [],
 };
@@ -290,4 +295,30 @@ test('loads the current instructions on each open, and saves them', async () => 
   await settings.click();
   await expect.element(editor).toHaveValue('changed on disk');
   expect(reload).toHaveBeenCalledTimes(2);
+});
+
+test('sends the decision about a card, and loads the conversation again', async () => {
+  loaded.set('', {
+    ...view,
+    state: 'waiting',
+    approvals: [
+      {
+        id: 'approval-1',
+        operation: 'start_sessions',
+        state: 'pending',
+        targets: [{ projectId: 1, title: 'Job 1', details: [] }],
+        createdAt: '2026-01-01T10:00:00.000Z',
+      },
+    ],
+  });
+  render(Page);
+
+  await page.getByRole('button', { name: 'Approve' }).click();
+
+  expect(decideAgentApproval).toHaveBeenCalledExactlyOnceWith({
+    conversationId: 'conversation-1',
+    approvalId: 'approval-1',
+    decision: 'approve',
+  });
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
 });

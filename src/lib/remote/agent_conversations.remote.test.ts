@@ -25,6 +25,7 @@ vi.mock('#lib/server/init.js', () => ({
 
 import {
   createAgentTaskConversation,
+  decideAgentApproval,
   getAgentConversationView,
   getAgentInstructions,
   saveAgentInstructions,
@@ -39,6 +40,7 @@ describe('agent conversation remote functions', () => {
   let service: AgentConversationService;
   let agent: TestSession;
   let startError: string | null;
+  let deleted: string[];
 
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-conversations-remote-'));
@@ -47,12 +49,24 @@ describe('agent conversation remote functions', () => {
     vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, 'config'));
     currentDb = openDatabase(path.join(tempDir, 'tim.db'));
     startError = null;
+    deleted = [];
     manager = new SessionManager(currentDb, { autoPruneIntervalMs: 0 });
     service = new AgentConversationService({
       db: currentDb,
       config: {} as never,
       manager,
       hub: null,
+      approvalActions: {
+        delete_plan: {
+          resolve: async ({ title }: { title: string }) => [
+            { projectId: null, title, details: [{ label: 'Plan', value: '12' }] },
+          ],
+          execute: async ({ title }: { title: string }) => {
+            deleted.push(title);
+            return { success: true, text: `Deleted ${title}` };
+          },
+        },
+      },
       spawn: async (options) => {
         if (startError) return { success: false, error: startError };
         const chatId = options.args[options.args.indexOf('--project-chat-id') + 1];
@@ -174,6 +188,53 @@ describe('agent conversation remote functions', () => {
     await expect(
       invokeCommand(startNewAgentConversation, { conversationId: id })
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('shows a pending approval, and takes one decision of the user', async () => {
+    const main = await view();
+    const task = await invokeCommand(createAgentTaskConversation, {});
+    const propose = (title: string) =>
+      service.requestApproval({
+        conversationId: task.conversationId,
+        operation: 'delete_plan',
+        payload: { title },
+      });
+    const { id } = await propose('Old plan');
+    const rejected = await propose('Other plan');
+
+    expect(await view()).toMatchObject({
+      id: main.id,
+      state: 'asleep',
+      approvals: [],
+      mainNeedsApproval: false,
+      tasks: [{ id: task.conversationId, needsApproval: true }],
+    });
+    expect(await view(task.conversationId)).toMatchObject({
+      state: 'waiting',
+      approvals: [
+        { id, operation: 'delete_plan', state: 'pending', targets: [{ title: 'Old plan' }] },
+        { id: rejected.id },
+      ],
+    });
+
+    const decide = (
+      conversationId: string,
+      approvalId: string,
+      decision: 'approve' | 'reject' = 'approve'
+    ) => invokeCommand(decideAgentApproval, { conversationId, approvalId, decision });
+    await expect(decide(main.id, id)).rejects.toMatchObject({ status: 409 });
+    await expect(decide('unknown', id)).rejects.toMatchObject({ status: 404 });
+    expect(deleted).toEqual([]);
+
+    await decide(task.conversationId, id);
+    await decide(task.conversationId, rejected.id, 'reject');
+    await expect(decide(task.conversationId, id)).rejects.toMatchObject({
+      status: 409,
+      body: { message: expect.stringContaining('has a decision already') },
+    });
+
+    expect(deleted).toEqual(['Old plan']);
+    expect((await view(task.conversationId)).approvals).toEqual([]);
   });
 
   test('gives no access to unknown or other conversations', async () => {
@@ -351,6 +412,12 @@ describe('agent conversation remote functions', () => {
           content: 'x',
         }),
         invokeCommand(startNewAgentConversation, { projectId, conversationId: id }),
+        invokeCommand(decideAgentApproval, {
+          projectId,
+          conversationId: id,
+          approvalId: 'x',
+          decision: 'approve',
+        }),
         invokeCommand(saveAgentInstructions, { projectId, content: 'x' }),
         invokeQuery(getAgentInstructions, { projectId }),
       ]) {

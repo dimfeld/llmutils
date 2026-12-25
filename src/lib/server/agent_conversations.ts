@@ -14,6 +14,7 @@ import {
 } from '$tim/agent_memory.js';
 import { effectiveAgentModel, validateAgentModelChoice } from '$tim/agent_model_choice.js';
 import { ORCHESTRATOR_AGENT_NAME } from '$tim/agent_messaging/contracts.js';
+import type { AgentApprovalRow } from '$tim/db/agent_approval.js';
 import {
   appendAgentMessage,
   archiveAgentConversation,
@@ -76,6 +77,7 @@ import { writeProjectSettingSet } from '$tim/sync/write_router.js';
 
 import type { AgentConversationState } from '../types/agent_conversation.js';
 
+import { AgentApprovals, type ApprovalActions, type ApprovalProposal } from './agent_approvals.js';
 import { loadAgentInstructions, saveAgentInstructions } from './agent_instructions.js';
 import {
   AgentRequests,
@@ -146,6 +148,8 @@ export interface AgentConversationServiceDeps {
   hub: Pick<RunnerHub, 'getServerHostId' | 'isOnline'> | null;
   /** `overseer.directory` of the global config. */
   overseerDirectory?: string;
+  /** What the agents can do after an approval of the user. Without an action, it is refused. */
+  approvalActions?: ApprovalActions;
   /** Replaces the real process start, for tests. */
   spawn?: SpawnDetachedTimProcess;
   /** How long a process stays after its last activity. Default 30 minutes. */
@@ -198,6 +202,7 @@ export class AgentConversationService {
   private unsubscribers: Array<() => void> = [];
   private stopped = false;
   private readonly requests: AgentRequests;
+  private readonly approvals: AgentApprovals;
 
   constructor(private readonly deps: AgentConversationServiceDeps) {
     this.lookup = new LaunchedChatLookup(
@@ -218,6 +223,16 @@ export class AgentConversationService {
         send: (conversationId, message) => this.send(conversationId, message),
         currentConversation: (archived) => this.currentConversation(archived),
         readActivity: (conversation) => this.readActivity(conversation),
+      },
+    });
+    this.approvals = new AgentApprovals({
+      db: deps.db,
+      actions: deps.approvalActions ?? {},
+      conversations: {
+        isReady: () => !this.stopped && this.discovered,
+        send: (conversationId, message) => this.send(conversationId, message),
+        currentConversation: (archived) => this.currentConversation(archived),
+        changed: (conversationId) => this.approvalChanged(conversationId),
       },
     });
   }
@@ -267,6 +282,7 @@ export class AgentConversationService {
     for (const conversation of listBoundAgentConversations(this.deps.db)) {
       this.settleLater(conversation.id);
     }
+    this.approvals.failInterrupted();
     this.reconcile();
     this.requests.sendUnsent();
   }
@@ -296,6 +312,7 @@ export class AgentConversationService {
       }
     }
     this.requests.checkAll();
+    this.approvals.deliverAll();
   }
 
   /** The identity of an agent. A project agent gets the defaults of its project setting. */
@@ -489,6 +506,36 @@ export class AgentConversationService {
     return this.requests.listPending(originConversationId);
   }
 
+  /** Store an action that needs the approval of the user. The user decides on a card. */
+  requestApproval(proposal: ApprovalProposal): Promise<AgentApprovalRow> {
+    return this.approvals.request(proposal);
+  }
+
+  /** The approvals that a conversation shows as cards. */
+  listApprovals(conversationId: string): AgentApprovalRow[] {
+    return this.approvals.listCards(conversationId);
+  }
+
+  hasPendingApproval(conversationId: string): boolean {
+    return this.approvals.isPending(conversationId);
+  }
+
+  /**
+   * The decision of the user about one approval. Only the web command of the user can call it. A
+   * session tool or a message must never lead here.
+   */
+  decideApproval(
+    conversationId: string,
+    approvalId: string,
+    decision: 'approve' | 'reject'
+  ): Promise<void> {
+    return this.approvals.decide(conversationId, approvalId, decision);
+  }
+
+  private approvalChanged(conversationId: string): void {
+    if (!this.stopped) this.deps.manager.emitAgentConversationUpdated(conversationId);
+  }
+
   private async send(conversationId: string, message: IncomingMessage): Promise<void> {
     this.addPendingSends(conversationId, 1);
     try {
@@ -501,6 +548,7 @@ export class AgentConversationService {
 
   private readActivity(conversation: AgentConversationRow): ConversationActivity {
     if (this.pendingSends.has(conversation.id) || conversation.turn_in_progress) return 'busy';
+    if (this.approvals.isOpen(conversation.id)) return 'busy';
     const process = this.readProcessState(conversation);
     if (process.state === 'alive') return 'busy';
     if (process.state !== 'session') return 'ended';
@@ -530,7 +578,8 @@ export class AgentConversationService {
       if (live.isReplaying || !history.agentStarted) return status('starting');
       if (live.activePrompts.length > 0) return status('waiting');
       if (history.current || conversation.turn_in_progress) return status('working');
-      return status(failed ? 'failed' : 'idle');
+      if (failed) return status('failed');
+      return status(this.approvals.isPending(conversationId) ? 'waiting' : 'idle');
     }
 
     // Before the first discovery, the session of a process that runs is not known yet.
@@ -541,7 +590,8 @@ export class AgentConversationService {
     if (chatId && this.readProcessState(conversation).state === 'alive') {
       return status(stuck || failed ? 'failed' : 'starting');
     }
-    return status(failed ? 'failed' : 'asleep');
+    if (failed) return status('failed');
+    return status(this.approvals.isPending(conversationId) ? 'waiting' : 'asleep');
   }
 
   /**
@@ -583,6 +633,7 @@ export class AgentConversationService {
         .transaction((): AgentConversationRow => {
           this.setTurnInProgress(conversation, false);
           archiveAgentConversation(this.deps.db, conversation.agent_id, conversation.id);
+          this.approvals.expire(conversation.id);
           const { provider, model } = selected ?? conversation;
           if (conversation.kind === 'main') {
             return this.getOrCreateMain(owner, conversation.id, { provider, model });
@@ -803,7 +854,7 @@ export class AgentConversationService {
           '--title',
           conversation.title,
           '--session-tools',
-          role === 'overseer' ? 'overseer' : 'manager',
+          role === 'overseer' ? 'overseer' : 'agent',
           '--no-terminal-input',
           '--agent-conversation',
           role,
@@ -1187,6 +1238,7 @@ export class AgentConversationService {
     if (session.isReplaying || session.activePrompts.length > 0) return true;
     const history = readTurnHistory(session.messages);
     if (!history.agentStarted || history.current) return true;
+    if (this.approvals.isOpen(conversation.id)) return true;
     const { db, hub } = this.deps;
     if (listWaitingManagedLaunchesOfParent(db, conversation.chat_id!).length > 0) return true;
     return listChildLaunchedChats(db, conversation.chat_id!).some((row) =>

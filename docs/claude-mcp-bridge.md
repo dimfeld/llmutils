@@ -132,7 +132,8 @@ These tools also use the `session_tool_request` frame, with the tool name in
 
 - `manager`: `ListTimSessionTargets`, `StartTimSession`, `ListTimSessions`,
   `ReadTimSession`, `SendTimSessionMessage`, and `StopTimSession`.
-- `overseer`: the tools of `manager`, and `DelegateToTimAgent` (see
+- `agent`: the tools of `manager`, and `StartTimSessions`.
+- `overseer`: the tools of `agent`, and `DelegateToTimAgent` (see
   [session tools](session-tools.md#delegate-to-a-project-agent)).
 - `child`: only `SendTimSessionMessage`. Its arguments have no `sessionId`,
   because the target is always the parent session.

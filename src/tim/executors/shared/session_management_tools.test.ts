@@ -29,11 +29,15 @@ describe('session management tools', () => {
   test('only the overseer can delegate, and a child has only the message to its parent', () => {
     const managerNames = getSessionManagementTools('manager').map((tool) => tool.name);
     expect(managerNames).toEqual(
-      SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'DelegateToTimAgent')
+      SESSION_MANAGEMENT_TOOL_NAMES.filter(
+        (name) => name !== 'StartTimSessions' && name !== 'DelegateToTimAgent'
+      )
     );
+    const agentNames = getSessionManagementTools('agent').map((tool) => tool.name);
+    expect(agentNames).toEqual([...managerNames, 'StartTimSessions']);
     const overseer = { toolSet: 'overseer' } as const;
     expect(getSessionManagementTools(overseer.toolSet).map((tool) => tool.name)).toEqual([
-      ...managerNames,
+      ...agentNames,
       'DelegateToTimAgent',
     ]);
     // Both providers take their definitions from the set.
@@ -71,6 +75,7 @@ describe('session management tools', () => {
     const handler = vi.fn(async (tool: string) => `ran ${tool}`);
     const manager = { toolSet: 'manager', handler } as const;
     const child = { toolSet: 'child', handler } as const;
+    const agent = { toolSet: 'agent', handler } as const;
 
     await expect(
       runSessionManagementTool(manager, 'StartTimSession', { prompt: 'Hi', host: ' laptop ' })
@@ -100,6 +105,10 @@ describe('session management tools', () => {
         'Invalid',
       ],
       [[manager, 'StartTimSession', { prompt: 'Hi', sessionAccess: 'all' }], 'Invalid'],
+      [[manager, 'StartTimSessions', { sessions: [{ prompt: 'Hi' }] }], 'is not available'],
+      [[agent, 'StartTimSessions', { sessions: [] }], 'Invalid'],
+      [[agent, 'StartTimSessions', { sessions: Array(21).fill({ prompt: 'Hi' }) }], 'Invalid'],
+      [[agent, 'StartTimSessions', { sessions: [{ prompt: 'Hi', approved: true }] }], 'Invalid'],
       [[manager, 'ReadTimSession', { sessionId: 'x', maxCharacters: 50_001 }], 'Invalid'],
     ];
     for (const [args, message] of refused) {
