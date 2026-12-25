@@ -8,6 +8,8 @@
   import {
     createAgentTaskConversation,
     getAgentConversationView,
+    getAgentInstructions,
+    saveAgentInstructions,
     sendAgentConversationMessage,
     setAgentConversationDefaults,
     startNewAgentConversation,
@@ -106,6 +108,17 @@
     await refresh();
   }
 
+  async function loadInstructions(): Promise<string> {
+    const query = getAgentInstructions();
+    // The file can have changed since an earlier load.
+    await query.refresh();
+    return await query;
+  }
+
+  async function saveInstructions(content: string): Promise<void> {
+    await saveAgentInstructions({ content });
+  }
+
   async function openConversation(conversationId: string | null): Promise<void> {
     const query = conversationId ? `?conversation=${encodeURIComponent(conversationId)}` : '';
     await goto(`/overseer${query}`, { reset: false });
@@ -142,6 +155,8 @@
       onStartNew={startNew}
       onCreateTask={createTask}
       onSetDefaults={setDefaults}
+      onLoadInstructions={loadInstructions}
+      onSaveInstructions={saveInstructions}
       onOpenConversation={(id) => void openConversation(id)}
       onShowEarlier={() => (messageLimit += MESSAGE_PAGE_SIZE)}
       sessionHref={view.connectionId

@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import * as fs from 'node:fs';
 import type { Database } from 'bun:sqlite';
 
 import type { AgentConversationRole } from '$tim/agent_conversation_roles.js';
-import { ensureAgentMemory, resolveAgentDirectory } from '$tim/agent_memory.js';
+import { agentInstructionsPath } from '$tim/agent_instructions.js';
+import {
+  ensureAgentMemory,
+  makeAgentDirectory,
+  resolveAgentDirectory,
+  type AgentDirectoryOwner,
+} from '$tim/agent_memory.js';
 import { effectiveAgentModel, validateAgentModelChoice } from '$tim/agent_model_choice.js';
 import { ORCHESTRATOR_AGENT_NAME } from '$tim/agent_messaging/contracts.js';
 import {
@@ -52,6 +57,7 @@ import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
 
 import type { AgentConversationState } from '../types/agent_conversation.js';
 
+import { loadAgentInstructions, saveAgentInstructions } from './agent_instructions.js';
 import type { RunnerHub } from './runner_hub.js';
 import type { DisplayMessage, SessionData, SessionManager } from './session_manager.js';
 import {
@@ -212,10 +218,21 @@ export class AgentConversationService {
 
   /** The directory of the overseer for new conversations, and the place of its memory. */
   private overseerDirectory(): string {
-    return resolveAgentDirectory({
-      role: 'overseer',
-      configuredDirectory: this.deps.overseerDirectory,
-    });
+    return resolveAgentDirectory(this.overseerOwner());
+  }
+
+  private overseerOwner(): AgentDirectoryOwner {
+    return { role: 'overseer', configuredDirectory: this.deps.overseerDirectory };
+  }
+
+  /** The instructions that the user wrote for the overseer. */
+  loadOverseerInstructions(): Promise<string> {
+    return loadAgentInstructions(this.overseerOwner());
+  }
+
+  /** A process that runs keeps its earlier instructions. */
+  saveOverseerInstructions(content: string): Promise<void> {
+    return saveAgentInstructions(this.overseerOwner(), content);
   }
 
   /**
@@ -548,6 +565,8 @@ export class AgentConversationService {
           role,
           '--agent-memory-directory',
           memoryDirectory,
+          '--agent-instructions-file',
+          agentInstructionsPath(this.overseerDirectory()),
           ...(conversation.native_id ? ['--resume-thread', conversation.native_id] : []),
           ...(conversation.model ? ['--model', conversation.model] : []),
           // A message that starts with "-" is not an option.
@@ -943,10 +962,6 @@ function taskTitle(content: string): string {
 function isMainAgent({ agentName, fromTunnel }: DisplayMessage): boolean {
   // A root session gives its own output the name of the orchestrator.
   return !fromTunnel && (agentName === undefined || agentName === ORCHESTRATOR_AGENT_NAME);
-}
-
-function makeAgentDirectory(directory: string): void {
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 }
 
 function findLastError(messages: readonly DisplayMessage[]): string | null {

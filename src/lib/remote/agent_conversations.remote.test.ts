@@ -25,6 +25,8 @@ vi.mock('#lib/server/init.js', () => ({
 import {
   createAgentTaskConversation,
   getAgentConversationView,
+  getAgentInstructions,
+  saveAgentInstructions,
   sendAgentConversationMessage,
   setAgentConversationDefaults,
   startNewAgentConversation,
@@ -187,6 +189,36 @@ describe('agent conversation remote functions', () => {
         invokeCommand(startNewAgentConversation, { conversationId: id })
       ).rejects.toMatchObject({ status: 404 });
     }
+  });
+
+  test('loads and saves the instructions of the overseer', async () => {
+    expect(await invokeQuery(getAgentInstructions)).toBe('');
+
+    await invokeCommand(saveAgentInstructions, { content: 'Answer briefly.\n' });
+
+    expect(await invokeQuery(getAgentInstructions)).toBe('Answer briefly.\n');
+  });
+
+  test('reports why the instructions were not saved or loaded', async () => {
+    const directory = path.join(tempDir, 'config', 'tim', 'agents', 'overseer');
+    fs.mkdirSync(path.join(directory, 'INSTRUCTIONS.md'), { recursive: true });
+
+    const failure = { status: 409, body: { message: expect.stringContaining('EISDIR') } };
+    await expect(invokeCommand(saveAgentInstructions, { content: 'text' })).rejects.toMatchObject(
+      failure
+    );
+    await expect(invokeQuery(getAgentInstructions)).rejects.toMatchObject(failure);
+  });
+
+  test('accepts no path from the caller', async () => {
+    const outside = path.join(tempDir, 'outside.md');
+
+    await expect(
+      invokeCommand(saveAgentInstructions, { content: 'text', path: outside } as never)
+    ).rejects.toThrow();
+
+    expect(fs.existsSync(outside)).toBe(false);
+    expect(await invokeQuery(getAgentInstructions)).toBe('');
   });
 
   test('says so when the service is not available', async () => {

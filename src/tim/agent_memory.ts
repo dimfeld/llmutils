@@ -34,6 +34,11 @@ export function resolveAgentDirectory(owner: AgentDirectoryOwner): string {
   return path.join(agents, 'projects', z.string().uuid().parse(owner.projectUuid));
 }
 
+/** Create a missing agent directory, which only the user can access. */
+export function makeAgentDirectory(directory: string): void {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+}
+
 /**
  * Create the memory directory and the index of an agent when they are missing. Existing files are
  * not changed. Returns the memory directory.

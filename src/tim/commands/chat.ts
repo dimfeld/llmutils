@@ -19,6 +19,7 @@ import {
   AGENT_CONVERSATION_INSTRUCTIONS,
   type AgentConversationRole,
 } from '../agent_conversation_roles.js';
+import { buildAgentInstructionsSection } from '../agent_instructions.js';
 import { buildAgentMemoryInstructions } from '../agent_memory.js';
 import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
 import { buildExecutorAndLog, DEFAULT_EXECUTOR } from '../executors/index.js';
@@ -91,6 +92,8 @@ export interface ChatCommandOptions {
   resumeThread?: string;
   /** With `agentConversation`: the absolute path of the memory notes of the agent. */
   agentMemoryDirectory?: string;
+  /** With `agentConversation`: the absolute path of the instructions of the user for the agent. */
+  agentInstructionsFile?: string;
 }
 
 export interface ChatGlobalOptions {
@@ -257,6 +260,14 @@ export async function handleChatCommand(
     }
     if (!path.isAbsolute(options.agentMemoryDirectory)) {
       throw new Error('--agent-memory-directory must be an absolute path');
+    }
+  }
+  if (options.agentInstructionsFile !== undefined) {
+    if (!options.agentConversation) {
+      throw new Error('--agent-instructions-file requires --agent-conversation');
+    }
+    if (!path.isAbsolute(options.agentInstructionsFile)) {
+      throw new Error('--agent-instructions-file must be an absolute path');
     }
   }
   if (options.agentConversation && !directoryChat) {
@@ -471,6 +482,10 @@ export async function handleChatCommand(
         if (options.agentConversation) {
           const memoryDirectory = options.agentMemoryDirectory;
           const instructions = [AGENT_CONVERSATION_INSTRUCTIONS[options.agentConversation]];
+          if (options.agentInstructionsFile) {
+            const section = await buildAgentInstructionsSection(options.agentInstructionsFile);
+            if (section) instructions.push(section);
+          }
           if (memoryDirectory) {
             instructions.push(
               await buildAgentMemoryInstructions(options.agentConversation, memoryDirectory)

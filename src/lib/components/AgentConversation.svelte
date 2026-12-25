@@ -9,6 +9,8 @@
   import { agentModelKey, agentModelLabel } from '#lib/utils/agent_model_choice.js';
   import { formatMessageTimestamp } from '#lib/utils/message_formatting.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { AgentInstructionsDraft } from './agent_instructions_draft.svelte.js';
+  import AgentInstructionsEditor from './AgentInstructionsEditor.svelte';
   import AgentModelSelect from './AgentModelSelect.svelte';
   import MarkdownContent from './MarkdownContent.svelte';
   import MessageBox from './MessageBox.svelte';
@@ -31,6 +33,8 @@
     onStartNew,
     onCreateTask,
     onSetDefaults,
+    onLoadInstructions,
+    onSaveInstructions,
     onOpenConversation,
     onShowEarlier,
     sessionHref = null,
@@ -57,6 +61,9 @@
     onCreateTask: (choice?: AgentModelChoice) => Promise<string>;
     /** Saves the agent and model of new conversations. */
     onSetDefaults: (choice: AgentModelChoice) => Promise<void>;
+    /** The instructions of the user for the agent. */
+    onLoadInstructions: () => Promise<string>;
+    onSaveInstructions: (content: string) => Promise<void>;
     /** Null opens the main conversation. */
     onOpenConversation: (conversationId: string | null) => void;
     onShowEarlier: () => void;
@@ -115,6 +122,8 @@
   });
   let sendError = $derived(sendErrors.get(conversationId));
   let optionsOpen = $state(false);
+  // Outside the panel, which unmounts when it closes, so that unsaved edits stay.
+  const instructions = new AgentInstructionsDraft();
   let savingDefaults = $state(false);
   // By key, so that a reload of the data with the same default keeps the selection.
   let defaultKey = $derived(agentModelKey(conversation.defaults));
@@ -307,11 +316,14 @@
       <Popover.Root bind:open={optionsOpen}>
         <Popover.Trigger
           class="shrink-0 rounded-md border border-border p-1.5 hover:bg-muted"
-          aria-label="Agent and model of new conversations"
+          aria-label="Agent, model, and instructions"
         >
           <SlidersHorizontalIcon class="size-4" aria-hidden="true" />
         </Popover.Trigger>
-        <Popover.Content align="end" class="max-w-[calc(100vw-2rem)]">
+        <Popover.Content
+          align="end"
+          class="max-h-(--bits-popover-content-available-height) w-96 max-w-[calc(100vw-2rem)] overflow-y-auto"
+        >
           <p class="text-muted-foreground">
             Default: {agentModelLabel(conversation.defaults)}
           </p>
@@ -338,6 +350,11 @@
               Save as default
             </button>
           </div>
+          <AgentInstructionsEditor
+            draft={instructions}
+            onLoad={onLoadInstructions}
+            onSave={onSaveInstructions}
+          />
         </Popover.Content>
       </Popover.Root>
     </div>

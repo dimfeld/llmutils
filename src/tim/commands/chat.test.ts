@@ -95,6 +95,7 @@ vi.mock('../plan_file_watcher.js', () => ({
   watchPlanFile: vi.fn(() => ({ close: vi.fn(), closeAndFlush: vi.fn() })),
 }));
 
+import { AGENT_INSTRUCTIONS_CHARACTER_LIMIT } from '../agent_instructions.js';
 import { handleChatCommand, resolveOptionalPromptText } from './chat.js';
 import * as adapterModule from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
@@ -298,6 +299,61 @@ describe('handleChatCommand', () => {
       }
     );
 
+    test.each([
+      ['codex', undefined],
+      ['codex', 'saved-thread'],
+      ['claude', undefined],
+      ['claude', 'saved-thread'],
+    ])(
+      'gives a %s thread the current instructions of the user (resume: %s)',
+      async (executor, resumeThread) => {
+        const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'chat-instructions-'));
+        const file = path.join(directory, 'INSTRUCTIONS.md');
+        const instructions = async (): Promise<string> => {
+          vi.mocked(buildExecutorAndLog).mockClear();
+          await handleChatCommand(
+            'hello',
+            {
+              ...options,
+              executor,
+              resumeThread,
+              agentInstructionsFile: file,
+              agentMemoryDirectory: directory,
+            },
+            {}
+          );
+          return vi.mocked(buildExecutorAndLog).mock.calls[0]![1].persistentThread!
+            .developerInstructions!;
+        };
+        try {
+          expect(await instructions()).not.toContain('USER INSTRUCTIONS');
+          await fs.writeFile(file, ' \n');
+          expect(await instructions()).not.toContain('USER INSTRUCTIONS');
+
+          await fs.writeFile(file, 'Report in French.');
+          const first = await instructions();
+          expect(first).toContain(
+            '----- BEGIN USER INSTRUCTIONS -----\nReport in French.\n----- END USER INSTRUCTIONS -----'
+          );
+          expect(first).toContain('do not grant tool permissions');
+          expect(first.indexOf('tim overseer')).toBeLessThan(first.indexOf('Report in French.'));
+          expect(first.indexOf('Report in French.')).toBeLessThan(first.indexOf('# Memory'));
+
+          await fs.writeFile(file, 'Report in German.');
+          const later = await instructions();
+          expect(later).toContain('Report in German.');
+          expect(later).not.toContain('French');
+
+          await fs.writeFile(file, `${'a'.repeat(AGENT_INSTRUCTIONS_CHARACTER_LIMIT)}CUT`);
+          const cut = await instructions();
+          expect(cut).toContain(`The instructions are cut here. Read ${file}`);
+          expect(cut).not.toContain('CUT');
+        } finally {
+          await fs.rm(directory, { recursive: true, force: true });
+        }
+      }
+    );
+
     test('does not add a persistent thread to an ordinary chat', async () => {
       await handleChatCommand('hello', { executor: 'codex', projectChatId }, {});
 
@@ -319,6 +375,14 @@ describe('handleChatCommand', () => {
         '--agent-memory-directory requires --agent-conversation',
       ],
       [{ ...options, agentMemoryDirectory: 'notes' }, 'must be an absolute path'],
+      [
+        { executor: 'codex', projectChatId, agentInstructionsFile: '/notes/INSTRUCTIONS.md' },
+        '--agent-instructions-file requires --agent-conversation',
+      ],
+      [
+        { ...options, agentInstructionsFile: 'INSTRUCTIONS.md' },
+        '--agent-instructions-file must be an absolute path',
+      ],
     ])('rejects %o before the session starts', async (invalid, message) => {
       await expect(handleChatCommand('hello', invalid, {})).rejects.toThrow(message);
 

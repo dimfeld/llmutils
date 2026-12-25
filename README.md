@@ -785,6 +785,8 @@ overseer:
 
 See [memory](docs/agent-conversations.md#memory).
 
+You can give the overseer your own instructions, for example about how to report or what to delegate. Open the button next to **New conversation** on the Overseer page, edit **Instructions for the agent**, and save. tim stores them in `INSTRUCTIONS.md` in the agent directory, beside `memory`. A change applies when the next agent process starts, for example with a new conversation. The instructions give no tool permissions. See [instructions](docs/agent-conversations.md#instructions).
+
 Select **New conversation** to start a task conversation beside the main one. Each conversation has its own history, provider thread, and process, and you can switch between them while the agent works.
 
 New conversations use Codex unless you save a different default. The button next to **New conversation** selects the agent (Codex or Claude) and model of one conversation, or saves them as the default. A conversation keeps its agent and model. Claude has no OS sandbox like Codex, so its permission rules are the protection. Claude also deletes old transcripts (`cleanupPeriodDays`), after which such a conversation cannot resume. See [`docs/agent-conversations.md`](docs/agent-conversations.md).

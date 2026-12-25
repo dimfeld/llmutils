@@ -48,6 +48,8 @@ const callbacks = {
   onSetDefaults: vi.fn(async (): Promise<void> => {}),
   onOpenConversation: vi.fn(),
   onShowEarlier: vi.fn(),
+  onLoadInstructions: vi.fn(async (): Promise<string> => ''),
+  onSaveInstructions: vi.fn(async (_content: string): Promise<void> => {}),
 };
 
 const textbox = page.getByRole('textbox', { name: 'Message to Overseer' });
@@ -322,7 +324,7 @@ describe('AgentConversation', () => {
   );
 
   const optionsButton = page.getByRole('button', {
-    name: 'Agent and model of new conversations',
+    name: 'Agent, model, and instructions',
   });
   const picker = page.getByRole('combobox', { name: 'Agent and model', exact: true });
   const replacementPicker = page.getByRole('combobox', {
@@ -385,6 +387,87 @@ describe('AgentConversation', () => {
       provider: 'codex',
       model: null,
     });
+  });
+
+  const editor = page.getByRole('textbox', { name: 'Instructions for the agent' });
+  const saveInstructions = page.getByRole('button', { name: 'Save instructions' });
+
+  test('saves instructions, and keeps the text of a failed save for a retry', async () => {
+    callbacks.onLoadInstructions.mockResolvedValue('Be brief.');
+    callbacks.onSaveInstructions.mockRejectedValueOnce(new Error('read-only file'));
+    show(conversation());
+    await optionsButton.click();
+    await expect.element(editor).toHaveValue('Be brief.');
+    await expect.element(saveInstructions).toBeDisabled();
+
+    await editor.fill('Be very brief.');
+    await saveInstructions.click();
+
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('The instructions were not saved: read-only file');
+    await expect.element(editor).toHaveValue('Be very brief.');
+
+    const saved = Promise.withResolvers<void>();
+    callbacks.onSaveInstructions.mockReturnValueOnce(saved.promise);
+    await saveInstructions.click();
+    await expect.element(page.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    await editor.fill('Typed during the save.');
+    saved.resolve();
+
+    await expect.element(saveInstructions).toBeEnabled();
+    await expect.element(page.getByText('Unsaved changes')).toBeVisible();
+    await expect.element(editor).toHaveValue('Typed during the save.');
+    expect(callbacks.onSaveInstructions).toHaveBeenLastCalledWith('Be very brief.');
+
+    await saveInstructions.click();
+    await expect.element(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('keeps unsaved instructions over a closed panel and a conversation switch', async () => {
+    callbacks.onLoadInstructions.mockResolvedValue('from the file');
+    const screen = show(conversation({ tasks }));
+    await optionsButton.click();
+    await editor.fill('not saved yet');
+    await optionsButton.click();
+    await expect.element(editor).not.toBeInTheDocument();
+
+    await screen.rerender({ conversation: task(), selectedId: 'task-1' });
+    await optionsButton.click();
+
+    await expect.element(editor).toHaveValue('not saved yet');
+    expect(callbacks.onLoadInstructions).toHaveBeenCalledOnce();
+  });
+
+  test('gives no editable box when the instructions do not load', async () => {
+    callbacks.onLoadInstructions
+      .mockRejectedValueOnce(new Error('not readable'))
+      .mockResolvedValue('from the file');
+    show(conversation());
+    await optionsButton.click();
+
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('The instructions did not load: not readable');
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(saveInstructions).not.toBeInTheDocument();
+    await page.getByRole('button', { name: 'Retry' }).click();
+
+    await expect.element(editor).toHaveValue('from the file');
+  });
+
+  test('fits the instructions on a narrow screen', async () => {
+    await page.viewport(375, 600);
+    callbacks.onLoadInstructions.mockResolvedValue('x'.repeat(400));
+    show(conversation());
+    await optionsButton.click();
+
+    await expect.element(editor).toBeVisible();
+    const box = editor.element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(375);
+    await page.viewport(414, 896);
   });
 
   test('does not scroll sideways on a narrow screen', async () => {

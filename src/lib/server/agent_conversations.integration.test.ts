@@ -343,6 +343,9 @@ for (const { name: providerName, choice } of PROVIDERS) {
             expect(saved).not.toContain('ferret');
             if (custom) expect(saved).toContain('persimmon');
 
+            await server.service.saveOverseerInstructions(
+              'End every reply with the line "-- zanzibar".'
+            );
             const task = server.service.createOverseerTask();
             expect(task.working_directory).toBe(custom ? directory : main.working_directory);
             const answer = await turn(
@@ -353,6 +356,13 @@ for (const { name: providerName, choice } of PROVIDERS) {
             expect(answer).not.toContain('tuesday');
             expect(answer).not.toContain('ferret');
             expect(answer).toContain(custom ? 'persimmon' : 'unknown');
+            // The new conversation follows the instructions, which did not change the notes.
+            expect(answer).toContain('-- zanzibar');
+            if (custom) {
+              expect(await fs.readFile(path.join(memory, 'favorite-fruit.md'), 'utf8')).toContain(
+                'persimmon'
+              );
+            }
             expect(db.query('SELECT count(*) AS count FROM plan').get()).toEqual({ count: 0 });
           } finally {
             await server.stop();

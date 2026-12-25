@@ -189,3 +189,17 @@ export const startNewAgentConversation = command(
     return { conversationId: next.id };
   }
 );
+
+/** The instructions of the user for the overseer. The server selects the file. */
+export const getAgentInstructions = query(async (): Promise<string> => {
+  const service = requireService();
+  return reportServiceError(() => service.loadOverseerInstructions());
+});
+
+export const saveAgentInstructions = command(
+  z.strictObject({ content: z.string() }),
+  async ({ content }): Promise<void> => {
+    const service = requireService();
+    await reportServiceError(() => service.saveOverseerInstructions(content));
+  }
+);
