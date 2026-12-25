@@ -49,6 +49,43 @@ The conversations, history, `native_id`, notes, and instructions stay. Child ses
 
 `AgentConversationService.reconcile()` applies the settings: after a write through the web server, at the server start after the first local discovery, and each 10 seconds, because a CLI or a remote host can also write the setting.
 
+## Delegation
+
+The overseer can send a request to the agent of a project with the session tool `DelegateToTimAgent` (see [session tools](session-tools.md#delegate-to-a-project-agent)). `src/lib/server/agent_requests.ts` handles the requests. The `agent_request` row decides what is necessary, and events only cause a check.
+
+The overseer uses one route for each request: it answers directly, it starts a project chat with `StartTimSession` (also when the project has an enabled agent), or it delegates. An explicit choice of the user decides.
+
+### Request
+
+Each request gets a new task conversation of the project agent, with a title from the first line of the request. Thus the turns of that conversation belong to that request only, and messages of the user in the main conversation do not mix with the reply. The message has the source `delegated` and a header that names the request ID and says that the user did not write it. It goes through the same queue, launch, and failure records as each other message.
+
+The tool returns at once. The call creates nothing for an unknown project UUID or a disabled agent. An open request of the same conversation with the same project and identical text is returned instead of a new one.
+
+After a server restart, tim sends a request only when its conversation has no message and no chat, so it was never sent. It never sends a request two times.
+
+### Outcome
+
+A request is `open` until it is `answered` or `failed`, and it changes only one time. It fails when:
+
+- The conversation of the project agent was deleted, for example with its project.
+- The project agent is disabled before the answer, also while the message waits or a turn runs. A later enable does not open the request again.
+- The conversation has a failure (`last_error`): the process did not start, a turn failed, or a turn was interrupted.
+- The message could not be delivered.
+
+It is answered when the message was sent and all of these are true: no turn is in progress, no prompt is open, no session that the agent started is working or queued, the agent got each notice about those sessions, and the session had no output for two seconds. When no process runs and no turn is open, it is answered at once. The answer is the last message of the agent in that conversation.
+
+### Reply
+
+The conversation that made the request gets one message with the source `event`: the result or the reason of the failure, the last message of the project agent (cut at the start to 20,000 characters), and the sessions that the project agent started, with their state. It goes to the stored conversation ID, so it wakes a sleeping overseer, also with a new chat ID. The page that the user shows has no effect. When that conversation is archived, the reply goes to the conversation that replaced it.
+
+tim sets `delivered_at` in the transaction that stores the reply in that conversation. When delivery stops before that, a later check or server start delivers it. `ChildSessionNotices` sends nothing for a request.
+
+## Project notes for the overseer
+
+The overseer can read the [memory](#memory) of each project agent. The service starts it with `--project-agents-directory <agents/projects directory>`, and `tim chat` adds instructions: where the notes are, to start at `MEMORY.md`, that a missing directory means no notes, and that only the project agent changes them. A read does not start the project agent.
+
+Claude gets an allow rule `Read(//<directory>/**)`, not `--add-dir`, which would also permit edits. Codex can read the directory in its `workspace-write` sandbox already, so it gets no writable root. tim creates no directory or file for this.
+
 ## Providers and models
 
 A conversation runs with Codex or Claude (`provider`) and, optionally, a model. A null model means the default model of the provider: the one of the Codex configuration, or `opus` for Claude, which the executor always passes. A conversation keeps its provider on each resume. tim never changes the provider or the model after a failure.
@@ -132,7 +169,8 @@ An `AgentOwner` names the agent: `{ role: 'overseer' }` or `{ role: 'project', p
 - `getStatus(conversationId)` returns the [state](#states) and the `connectionId` of the live session. It changes nothing.
 - `loadInstructions(owner)` and `saveInstructions(owner, content)` read and write the [instructions](#instructions).
 - `startNewConversation(conversationId, choice?)` replaces a failed conversation. See [Start a new conversation](#start-a-new-conversation).
-- `reconcile()` applies the settings of the [project agents](#project-agents).
+- `reconcile()` applies the settings of the [project agents](#project-agents), and checks the [requests](#delegation).
+- `delegate(originConversationId, projectUuid, request)` and `listPendingRequests(originConversationId)` are for [delegation](#delegation).
 
 A message has at most `SESSION_TOOL_LIMITS.messageCharacters` characters. The service stores the message before delivery. If delivery fails, it adds an `event` message with the reason and throws. It never sends a message or starts a process again by itself.
 
@@ -140,7 +178,7 @@ A message that waits in the queue, or for a process that is not ready, is not st
 
 ## Processes
 
-The service starts a detached `tim chat --agent-conversation <overseer|project>` in the directory of the conversation, with `--executor` of the conversation, `--session-tools manager`, `--agent-memory-directory`, and `--agent-instructions-file`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
+The service starts a detached `tim chat --agent-conversation <overseer|project>` in the directory of the conversation, with `--executor` of the conversation, `--session-tools` (`overseer` for the overseer, `manager` for a project agent), `--agent-memory-directory`, `--agent-instructions-file`, and for the overseer `--project-agents-directory`. When `native_id` is set, it adds `--resume-thread`. See [Persistent threads](codex-cli-integration.md#persistent-threads) for Codex and [Persistent root sessions](claude-mcp-bridge.md#persistent-root-sessions) for Claude.
 
 Each process gets a `launched_chat` row with the agent identity of the conversation (an [agent grant](session-tools.md#agent-grants)), and for a project agent with its project. The overseer can read, message, and stop the chat sessions of all projects, also sessions that it did not start. A project agent can do this in its project only. The child sessions of the earlier process of the same conversation move to the new chat ID, so the conversation keeps control of them. A conversation does not get the children of other conversations. A [replacement](#start-a-new-conversation) gets the children of the conversation that it replaced. This includes chats that still wait for a managed machine. A failed start moves them back.
 
@@ -160,7 +198,7 @@ If the process does not end, the service sends a forced end. If it still runs, t
 
 ## Record
 
-The service stores the text of each response of the main agent, and each input: `user` for input of the user (also input that the user typed on the Sessions page), and `event` for input from another session, such as a notice about a child session. Nested agents are not stored. The `source_ref` `<chatId>:<seq>` prevents duplicates when a session replays its history.
+The service stores the text of each response of the main agent, and each input: `user` for input of the user (also input that the user typed on the Sessions page), `delegated` for a [request of the overseer](#delegation), and `event` for a reply to such a request and for input from another session, such as a notice about a child session. Nested agents are not stored. The `source_ref` `<chatId>:<seq>` prevents duplicates when a session replays its history.
 
 `native_id` is stored only after the first turn has output, because Codex cannot resume a thread without a turn. It is the `threadId` (Codex) or the `sessionId` (Claude) of `agent_session_start`. For Claude, tim makes the UUID of a new session and gives it with `--session-id`. A resume with `--resume`, also after a compaction, keeps the same ID.
 
@@ -209,6 +247,8 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 ## Limits
 
+- A delegated request has no time limit. It stays open while the project agent waits for a prompt or for a session.
+- When the process of a project agent ends while a session that it started still works, the request is answered at once, and the reply shows that session with its state.
 - A session keeps a limited history. In a very long turn, old output can be lost before a restarted server reads it.
 - If the server is down when a process ends, the cause of the end is lost, and the event only says that the turn was interrupted.
 - Claude has no OS sandbox. See [Permissions](#permissions).
@@ -218,4 +258,4 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

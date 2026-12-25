@@ -22,8 +22,11 @@ export const SESSION_TOOL_LIMITS = {
   listedSessions: 50,
 } as const;
 
-/** `manager` is all tools. `child` is only the message to the parent. */
-export const SESSION_TOOL_SETS = ['manager', 'child'] as const;
+/**
+ * `manager` is the tools for sessions. `overseer` also has `DelegateToTimAgent`. `child` is only the
+ * message to the parent.
+ */
+export const SESSION_TOOL_SETS = ['manager', 'child', 'overseer'] as const;
 export type SessionToolSet = (typeof SESSION_TOOL_SETS)[number];
 
 export const SESSION_MANAGEMENT_TOOL_NAMES = [
@@ -33,6 +36,7 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'ReadTimSession',
   'SendTimSessionMessage',
   'StopTimSession',
+  'DelegateToTimAgent',
 ] as const;
 export type SessionManagementToolName = (typeof SESSION_MANAGEMENT_TOOL_NAMES)[number];
 
@@ -134,6 +138,15 @@ export const stopSessionArgumentsSchema = z
   })
   .strict();
 
+export const delegateArgumentsSchema = z
+  .object({
+    projectUuid: z.string().uuid().describe('The project UUID from ListTimSessionTargets'),
+    request: messageSchema.describe(
+      'The complete request. The project agent cannot see this conversation'
+    ),
+  })
+  .strict();
+
 export interface SessionManagementToolDefinition {
   readonly name: SessionManagementToolName;
   readonly description: string;
@@ -181,6 +194,16 @@ const MANAGER_TOOLS: readonly SessionManagementToolDefinition[] = [
   },
 ];
 
+const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [
+  ...MANAGER_TOOLS,
+  {
+    name: 'DelegateToTimAgent',
+    description:
+      'Send a request to the agent of one project. Use it when the user asks for that agent, or when its knowledge helps. The project agent cannot see this conversation, so `request` must be complete. The tool returns at once. One reply arrives automatically in this conversation, so do not poll, do not repeat the request, and do not start the same work. ListTimSessions shows the requests without a reply.',
+    schema: delegateArgumentsSchema,
+  },
+];
+
 const CHILD_TOOLS: readonly SessionManagementToolDefinition[] = [
   {
     name: 'SendTimSessionMessage',
@@ -192,6 +215,7 @@ const CHILD_TOOLS: readonly SessionManagementToolDefinition[] = [
 export function getSessionManagementTools(
   toolSet: SessionToolSet
 ): readonly SessionManagementToolDefinition[] {
+  if (toolSet === 'overseer') return OVERSEER_TOOLS;
   return toolSet === 'manager' ? MANAGER_TOOLS : CHILD_TOOLS;
 }
 

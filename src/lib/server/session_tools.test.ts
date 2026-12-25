@@ -13,10 +13,12 @@ import {
   getOrCreateGlobalAgent,
   getOrCreateMainConversation,
   getOrCreateProjectAgent,
+  listProjectAgentIdentities,
   setAgentConversationChat,
   type AgentConversationRow,
   type AgentIdentityRow,
 } from '$tim/db/agent_conversation.js';
+import { listUndeliveredAgentRequests } from '$tim/db/agent_request.js';
 import {
   getLaunchedChat,
   insertLaunchedChat,
@@ -40,6 +42,7 @@ import { SessionRelay } from '$tim/runner/session_relay.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
 import { createRecordingAdapter } from '../../logging/test_helpers.js';
 
+import { AgentConversationService } from './agent_conversations.js';
 import { SessionToolService, type SessionToolServiceDeps } from './session_tools.js';
 import { projectLabel } from './session_tool_targets.js';
 
@@ -550,6 +553,98 @@ describe('SessionToolService', () => {
       expect(result.text).toContain('The start is not confirmed');
       expect(result.text).toContain('Do not start it again');
       expect(result.text).toContain(`Session ID: ${row.chat_id}`);
+    });
+  });
+
+  describe('delegation', () => {
+    let agents: AgentConversationService;
+
+    beforeEach(() => {
+      setup();
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: true });
+      agents = new AgentConversationService({
+        db,
+        config: {} as never,
+        manager: server.manager,
+        hub: server.hub,
+        spawn,
+      });
+      agents.start();
+      service.stop();
+      startService({ agentConversations: agents });
+    });
+
+    afterEach(() => agents.stop());
+
+    /** The chat of an agent, with the records that the server creates for it. */
+    function agentChat(chatId: string, agent: AgentIdentityRow): TestSession {
+      const conversation = getOrCreateMainConversation(db, agent.id, {
+        title: chatId,
+        provider: 'codex',
+        model: null,
+        workingDirectory: tempDir,
+      });
+      insertLaunchedChat(db, { chatId, hostId: 'server-node', agentId: agent.id, title: chatId });
+      setAgentConversationChat(db, agent.id, conversation.id, chatId);
+      return runningChat(chatId, { title: chatId });
+    }
+
+    const overseer = () => agentChat('overseer', getOrCreateGlobalAgent(db));
+    const request = () => ({ projectUuid: project.uuid, request: 'Check the build' });
+
+    test('the overseer delegates, and sees the request until the reply', async () => {
+      const caller = overseer();
+
+      const targets = await caller.request('ListTimSessionTargets');
+      expect(targets.text).toContain(`UUID: ${project.uuid}`);
+      expect(targets.text).toContain('Project agent: enabled');
+
+      const result = await caller.request('DelegateToTimAgent', request());
+      expect(result).toMatchObject({ ok: true, text: expect.stringContaining('Do not poll') });
+      const [stored] = listUndeliveredAgentRequests(db);
+      expect(result.text).toContain(`Request ID: ${stored.id}`);
+
+      const list = await caller.request('ListTimSessions');
+      expect(list.text).toContain(`Request ID: ${stored.id}, project: acme/app, state: open`);
+    });
+
+    test('a project agent, a normal chat with all access, and a child cannot delegate', async () => {
+      const callers = [
+        agentChat('agent', getOrCreateProjectAgent(db, project.uuid)),
+        manager('full', 'all'),
+        child('worker', 'full'),
+      ];
+
+      for (const caller of callers) {
+        expect(await caller.request('DelegateToTimAgent', request())).toEqual({
+          ok: false,
+          text: expect.stringContaining('is not available'),
+        });
+      }
+      expect(listUndeliveredAgentRequests(db)).toEqual([]);
+      expect((await callers[0].request('ListTimSessionTargets')).text).not.toContain('UUID');
+    });
+
+    test('the overseer starts one chat directly in a project with an enabled agent', async () => {
+      server.addHost('laptop', 'Laptop');
+      setProjectSetting(db, project.id, HOST_POLICY_SETTING_KEY, {
+        mode: 'required',
+        hostId: 'server-node',
+      });
+      const caller = overseer();
+
+      const result = await caller.request('StartTimSession', {
+        prompt: 'Check the build',
+        project: String(project.id),
+      });
+
+      expect(result.ok).toBe(true);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(listChildLaunchedChats(db, 'overseer')).toMatchObject([
+        { project_id: project.id, host_id: 'server-node', agent_id: null },
+      ]);
+      expect(listUndeliveredAgentRequests(db)).toEqual([]);
+      expect(listProjectAgentIdentities(db)).toEqual([]);
     });
   });
 

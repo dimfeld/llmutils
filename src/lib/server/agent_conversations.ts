@@ -9,6 +9,7 @@ import {
   ensureAgentMemory,
   makeAgentDirectory,
   resolveAgentDirectory,
+  resolveProjectAgentsDirectory,
   type AgentDirectoryOwner,
 } from '$tim/agent_memory.js';
 import { effectiveAgentModel, validateAgentModelChoice } from '$tim/agent_model_choice.js';
@@ -76,6 +77,12 @@ import { writeProjectSettingSet } from '$tim/sync/write_router.js';
 import type { AgentConversationState } from '../types/agent_conversation.js';
 
 import { loadAgentInstructions, saveAgentInstructions } from './agent_instructions.js';
+import {
+  AgentRequests,
+  type ConversationActivity,
+  type IncomingMessage,
+  type PendingAgentRequest,
+} from './agent_requests.js';
 import type { RunnerHub } from './runner_hub.js';
 import type { DisplayMessage, SessionData, SessionManager } from './session_manager.js';
 import {
@@ -153,6 +160,8 @@ export interface AgentConversationServiceDeps {
   pollMs?: number;
   /** How often to check the settings of the project agents. Default 10 s. */
   reconcileMs?: number;
+  /** How long a delegated answer must be without new output. Default 2 s. */
+  requestSettleMs?: number;
 }
 
 /** What is known about the process of the chat that a conversation is bound to. */
@@ -188,6 +197,7 @@ export class AgentConversationService {
   private readonly discovery = Promise.withResolvers<void>();
   private unsubscribers: Array<() => void> = [];
   private stopped = false;
+  private readonly requests: AgentRequests;
 
   constructor(private readonly deps: AgentConversationServiceDeps) {
     this.lookup = new LaunchedChatLookup(
@@ -195,6 +205,21 @@ export class AgentConversationService {
       deps.manager,
       () => deps.hub?.getServerHostId() ?? null
     );
+    this.requests = new AgentRequests({
+      db: deps.db,
+      hub: deps.hub,
+      lookup: this.lookup,
+      settleMs: deps.requestSettleMs,
+      conversations: {
+        isReady: () => !this.stopped && this.discovered,
+        isProjectAgentEnabled: (projectUuid) => this.isEnabled({ role: 'project', projectUuid }),
+        createRequestTask: (projectUuid, content) =>
+          this.createTask({ role: 'project', projectUuid }, undefined, taskTitle(content)),
+        send: (conversationId, message) => this.send(conversationId, message),
+        currentConversation: (archived) => this.currentConversation(archived),
+        readActivity: (conversation) => this.readActivity(conversation),
+      },
+    });
   }
 
   start(): void {
@@ -231,6 +256,7 @@ export class AgentConversationService {
     this.timers.clear();
     if (this.reconcileTimer) clearInterval(this.reconcileTimer);
     this.reconcileTimer = null;
+    this.requests.stop();
     this.discovery.resolve();
   }
 
@@ -242,6 +268,7 @@ export class AgentConversationService {
       this.settleLater(conversation.id);
     }
     this.reconcile();
+    this.requests.sendUnsent();
   }
 
   /**
@@ -268,6 +295,7 @@ export class AgentConversationService {
         if (conversation.chat_id) this.settleLater(conversation.id);
       }
     }
+    this.requests.checkAll();
   }
 
   /** The identity of an agent. A project agent gets the defaults of its project setting. */
@@ -320,13 +348,17 @@ export class AgentConversationService {
    * A new task conversation of an agent. No process starts. `choice` replaces the defaults of the
    * agent for this conversation only.
    */
-  createTask(owner: AgentOwner, choice?: AgentModelChoice): AgentConversationRow {
+  createTask(
+    owner: AgentOwner,
+    choice?: AgentModelChoice,
+    title: string = NEW_TASK_TITLE
+  ): AgentConversationRow {
     const selected = choice && validateAgentModelChoice(choice);
     this.assertEnabled(owner);
     const main = this.getOrCreateMain(owner);
     const { provider, model } = selected ?? getAgentDefaults(this.deps.db, main.agent_id);
     const task = createTaskConversation(this.deps.db, main.agent_id, {
-      title: NEW_TASK_TITLE,
+      title,
       provider,
       model,
       workingDirectory: this.newWorkingDirectory(owner),
@@ -441,12 +473,39 @@ export class AgentConversationService {
       throw new Error(`A message needs text, and at most ${limit} characters`);
     }
 
+    await this.send(conversationId, { source: 'user', content });
+  }
+
+  /**
+   * Send a request of an overseer conversation to the agent of a project. It returns at once, and one
+   * reply goes to that conversation later.
+   */
+  delegate(originConversationId: string, projectUuid: string, request: string): { id: string } {
+    return this.requests.delegate(originConversationId, projectUuid, request);
+  }
+
+  /** The requests of a conversation that have no delivered reply. */
+  listPendingRequests(originConversationId: string): PendingAgentRequest[] {
+    return this.requests.listPending(originConversationId);
+  }
+
+  private async send(conversationId: string, message: IncomingMessage): Promise<void> {
     this.addPendingSends(conversationId, 1);
     try {
-      await this.enqueue(conversationId, () => this.deliver(conversationId, content));
+      await this.enqueue(conversationId, () => this.deliver(conversationId, message));
     } finally {
       this.addPendingSends(conversationId, -1);
+      this.requests.check(conversationId);
     }
+  }
+
+  private readActivity(conversation: AgentConversationRow): ConversationActivity {
+    if (this.pendingSends.has(conversation.id) || conversation.turn_in_progress) return 'busy';
+    const process = this.readProcessState(conversation);
+    if (process.state === 'alive') return 'busy';
+    if (process.state !== 'session') return 'ended';
+    if (this.isBusy(conversation, process.session)) return 'busy';
+    return { lastSeq: process.session.messages.at(-1)?.seq ?? 0 };
   }
 
   /**
@@ -565,6 +624,7 @@ export class AgentConversationService {
         return await operation();
       } finally {
         this.notifyStatusChange(conversationId);
+        this.requests.check(conversationId);
       }
     });
     this.queues.set(
@@ -606,12 +666,12 @@ export class AgentConversationService {
     return conversation;
   }
 
-  private async deliver(conversationId: string, content: string): Promise<void> {
+  private async deliver(conversationId: string, message: IncomingMessage): Promise<void> {
     const readyTimeoutMs = this.deps.readyTimeoutMs ?? LAUNCHED_CHAT_START_LIMIT_MS;
     const deadline = Date.now() + readyTimeoutMs;
     const owner = this.ownerOf(this.requireConversation(conversationId));
     this.assertEnabled(owner);
-    this.nameTask(this.requireConversation(conversationId), content);
+    this.nameTask(this.requireConversation(conversationId), message.content);
     for (;;) {
       // The user can disable the agent while the message waits.
       this.assertEnabled(owner);
@@ -622,7 +682,7 @@ export class AgentConversationService {
         // Record the end of the earlier process before the new message.
         this.settle(conversationId);
         conversation = this.requireConversation(conversationId);
-        await this.launch(conversation, content);
+        await this.launch(conversation, message);
         this.schedule(conversationId);
         return;
       }
@@ -631,13 +691,13 @@ export class AgentConversationService {
         !this.stuckChats.has(conversation.chat_id!) &&
         canReceiveInput(process.session)
       ) {
-        this.sendToSession(conversation, process.session, content);
+        this.sendToSession(conversation, process.session, message);
         this.schedule(conversationId);
         return;
       }
       if (Date.now() >= deadline) {
         const reason = 'The agent process did not become ready for input.';
-        this.append(conversation, 'user', content);
+        this.appendIncoming(conversation, message);
         this.appendFailure(conversation, `The message was not delivered. ${reason}`);
         throw new Error(reason);
       }
@@ -660,23 +720,32 @@ export class AgentConversationService {
   private sendToSession(
     conversation: AgentConversationRow,
     session: Readonly<SessionData>,
-    content: string
+    message: IncomingMessage
   ): void {
     const { db, manager } = this.deps;
+    const { source, content, senderName = 'tim' } = message;
     // Stored before the send, because the echo of the session can arrive during it.
-    const message = this.append(conversation, 'user', content, conversation.chat_id!);
+    const stored = this.appendIncoming(conversation, message, conversation.chat_id!);
     this.setTurnInProgress(conversation, true);
-    if (manager.sendUserInput(session.connectionId, content)) return;
+    const sent =
+      source === 'user'
+        ? manager.sendUserInput(session.connectionId, content)
+        : manager.sendInputFromSession(session.connectionId, content, senderName);
+    if (sent) return;
 
     const reason = 'The connection to the agent process failed.';
-    setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, message.seq, null);
+    setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, stored.seq, null);
     this.setTurnInProgress(conversation, readTurnHistory(session.messages).current !== null);
     this.appendFailure(conversation, `The message was not delivered. ${reason}`);
     throw new Error(reason);
   }
 
   /** Start a new `tim chat` process that gets the message as its first prompt. */
-  private async launch(conversation: AgentConversationRow, content: string): Promise<void> {
+  private async launch(
+    conversation: AgentConversationRow,
+    message: IncomingMessage
+  ): Promise<void> {
+    const { content } = message;
     const { db, hub } = this.deps;
     const chatId = randomUUID();
     const previousChatId = conversation.chat_id;
@@ -694,9 +763,9 @@ export class AgentConversationService {
     const projectId =
       owner.role === 'project' ? this.requireProject(owner.projectUuid).id : undefined;
 
-    const message = db
+    const storedMessage = db
       .transaction((): AgentMessageRow => {
-        const stored = this.append(conversation, 'user', content, chatId);
+        const stored = this.appendIncoming(conversation, message, chatId);
         setAgentConversationChat(db, conversation.agent_id, conversation.id, chatId);
         insertLaunchedChat(db, {
           chatId,
@@ -734,7 +803,7 @@ export class AgentConversationService {
           '--title',
           conversation.title,
           '--session-tools',
-          'manager',
+          role === 'overseer' ? 'overseer' : 'manager',
           '--no-terminal-input',
           '--agent-conversation',
           role,
@@ -742,6 +811,9 @@ export class AgentConversationService {
           memoryDirectory,
           '--agent-instructions-file',
           agentInstructionsPath(agentDirectory),
+          ...(role === 'overseer'
+            ? ['--project-agents-directory', resolveProjectAgentsDirectory()]
+            : []),
           ...(conversation.native_id ? ['--resume-thread', conversation.native_id] : []),
           ...(conversation.model ? ['--model', conversation.model] : []),
           // A message that starts with "-" is not an option.
@@ -760,7 +832,7 @@ export class AgentConversationService {
     const reason = `The agent did not start: ${cutTextStart(error, ERROR_TEXT_LIMIT)}`;
     this.deadChats.add(chatId);
     db.transaction(() => {
-      setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, message.seq, null);
+      setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, storedMessage.seq, null);
       setAgentConversationChat(db, conversation.agent_id, conversation.id, previousChatId);
       if (childSourceChatId) this.moveChildren(chatId, childSourceChatId);
       deleteLaunchedChat(db, chatId);
@@ -791,6 +863,21 @@ export class AgentConversationService {
     });
     this.deps.manager.emitAgentConversationUpdated(conversation.id);
     return message;
+  }
+
+  /** Store a message that tim delivers, with the records of its sender. */
+  private appendIncoming(
+    conversation: AgentConversationRow,
+    message: IncomingMessage,
+    sourceRef?: string
+  ): AgentMessageRow {
+    return this.deps.db
+      .transaction((): AgentMessageRow => {
+        const stored = this.append(conversation, message.source, message.content, sourceRef);
+        message.onStored?.();
+        return stored;
+      })
+      .immediate();
   }
 
   /** An event that reports a failure. It sets the failure marker of the conversation. */
@@ -870,6 +957,7 @@ export class AgentConversationService {
       const parentChatId = getLaunchedChat(this.deps.db, chatId)?.parent_chat_id;
       const parent = parentChatId ? getAgentConversationByChatId(this.deps.db, parentChatId) : null;
       if (parent && !this.timers.has(parent.id)) this.schedule(parent.id);
+      if (parent) this.requests.check(parent.id);
       return;
     }
 
@@ -881,6 +969,7 @@ export class AgentConversationService {
       this.schedule(conversation.id);
     }
     this.notifyStatusChange(conversation.id);
+    this.requests.check(conversation.id);
   }
 
   /**
@@ -905,10 +994,6 @@ export class AgentConversationService {
           this.append(conversation, 'agent', structured.text, ref);
         }
       } else if (structured.type === 'user_terminal_input') {
-        if (structured.source === 'session') {
-          this.append(conversation, 'event', structured.content, ref);
-          continue;
-        }
         // The echo of a message that the service sent, which is stored already.
         const sent = listAgentMessagesBySourceRef(db, conversation.id, chatId).find(
           (stored) => stored.content.trim() === structured.content.trim()
@@ -916,7 +1001,8 @@ export class AgentConversationService {
         if (sent) {
           setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, sent.seq, ref);
         } else {
-          this.append(conversation, 'user', structured.content, ref);
+          const source = structured.source === 'session' ? 'event' : 'user';
+          this.append(conversation, source, structured.content, ref);
         }
       } else if (structured.type === 'agent_session_end') {
         if (message.triggersNotification && !structured.success && !disabled) {
@@ -1033,7 +1119,9 @@ export class AgentConversationService {
   /** Set the timer for the next check of the process: for the idle stop, or for a later state. */
   private schedule(conversationId: string): void {
     if (this.stopped) return;
-    const conversation = this.requireConversation(conversationId);
+    const conversation = getAgentConversation(this.deps.db, conversationId);
+    // A delete of the project also deletes the conversations of its agent.
+    if (!conversation) return;
     const process = this.processState(conversation);
     const recheckMs = this.deps.recheckMs ?? DEFAULT_RECHECK_MS;
     // A disabled agent stops also when it is busy.

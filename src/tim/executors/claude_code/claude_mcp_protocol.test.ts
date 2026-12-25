@@ -668,6 +668,10 @@ describe('Claude tim MCP child server', () => {
     expect(createClaudeMcpServer(options).toolNames).toEqual([SHOW_IMAGE_TOOL_NAME]);
     expect(createClaudeMcpServer({ ...options, sessionToolSet: 'manager' }).toolNames).toEqual([
       SHOW_IMAGE_TOOL_NAME,
+      ...SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'DelegateToTimAgent'),
+    ]);
+    expect(createClaudeMcpServer({ ...options, sessionToolSet: 'overseer' }).toolNames).toEqual([
+      SHOW_IMAGE_TOOL_NAME,
       ...SESSION_MANAGEMENT_TOOL_NAMES,
     ]);
     const child = createClaudeMcpServer({ ...options, sessionToolSet: 'child' });

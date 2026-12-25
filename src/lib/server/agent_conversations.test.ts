@@ -13,6 +13,7 @@ import {
   getOrCreateProjectAgent,
   listAgentConversations,
   listAgentMessages,
+  listProjectAgentIdentities,
   type AgentConversationRow,
 } from '$tim/db/agent_conversation.js';
 import { resolveAgentScope } from '$tim/db/agent_scope.js';
@@ -236,7 +237,7 @@ describe('AgentConversationService', () => {
       '--title',
       'Overseer',
       '--session-tools',
-      'manager',
+      'overseer',
       '--no-terminal-input',
       '--agent-conversation',
       'overseer',
@@ -244,6 +245,8 @@ describe('AgentConversationService', () => {
       path.join(directory, 'memory'),
       '--agent-instructions-file',
       path.join(directory, 'INSTRUCTIONS.md'),
+      '--project-agents-directory',
+      path.join(tempDir, 'config', 'tim', 'agents', 'projects'),
       '--',
       '-v is a message',
     ]);
@@ -1580,6 +1583,19 @@ describe('AgentConversationService', () => {
         service.setDefaults(ownerOf(app), { provider: 'codex', model: null }, revision)
       ).rejects.toThrow();
       expect(current(main).provider).toBe('claude');
+    });
+
+    test('a start of the overseer leaves the project notes, and starts no project agent', async () => {
+      const memory = path.join(directoryOf(app), 'memory');
+      fs.mkdirSync(memory, { recursive: true });
+      fs.writeFileSync(path.join(memory, 'MEMORY.md'), 'the index');
+
+      await startedOverseer();
+
+      expect(fs.readdirSync(memory)).toEqual(['MEMORY.md']);
+      expect(fs.readFileSync(path.join(memory, 'MEMORY.md'), 'utf8')).toBe('the index');
+      expect(launches).toHaveLength(1);
+      expect(listProjectAgentIdentities(db)).toEqual([]);
     });
 
     test('refuses all work of a disabled agent, and leaves the overseer', async () => {

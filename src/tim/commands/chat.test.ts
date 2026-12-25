@@ -354,6 +354,24 @@ describe('handleChatCommand', () => {
       }
     );
 
+    test('tells the overseer where the project notes are, to read only', async () => {
+      await handleChatCommand(
+        'hello',
+        { ...options, projectAgentsDirectory: '/config/agents/projects' },
+        {}
+      );
+
+      const thread = vi.mocked(buildExecutorAndLog).mock.calls[0]![1].persistentThread!;
+      expect(thread.readOnlyDirectories).toEqual(['/config/agents/projects']);
+      expect(thread.memoryDirectory).toBeUndefined();
+      expect(thread.developerInstructions).toContain(
+        '/config/agents/projects/<project UUID>/memory'
+      );
+      expect(thread.developerInstructions).toContain('Start at MEMORY.md');
+      expect(thread.developerInstructions).toContain('Do not change these notes');
+      expect(thread.developerInstructions).toContain('A missing directory');
+    });
+
     test('does not add a persistent thread to an ordinary chat', async () => {
       await handleChatCommand('hello', { executor: 'codex', projectChatId }, {});
 
@@ -383,6 +401,15 @@ describe('handleChatCommand', () => {
         { ...options, agentInstructionsFile: 'INSTRUCTIONS.md' },
         '--agent-instructions-file must be an absolute path',
       ],
+      [
+        { executor: 'codex', projectChatId, projectAgentsDirectory: '/agents/projects' },
+        '--project-agents-directory requires --agent-conversation overseer',
+      ],
+      [
+        { ...options, agentConversation: 'project' as const, projectAgentsDirectory: '/agents' },
+        '--project-agents-directory requires --agent-conversation overseer',
+      ],
+      [{ ...options, projectAgentsDirectory: 'agents' }, 'must be an absolute path'],
     ])('rejects %o before the session starts', async (invalid, message) => {
       await expect(handleChatCommand('hello', invalid, {})).rejects.toThrow(message);
 

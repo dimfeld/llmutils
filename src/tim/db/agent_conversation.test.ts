@@ -427,6 +427,7 @@ describe('agent_conversation', () => {
     recordAgentConversationNativeId(db, agent.id, main.id, 'thread');
     db.run('ALTER TABLE agent_identity DROP COLUMN default_provider');
     db.run('ALTER TABLE agent_identity DROP COLUMN default_model');
+    db.run('DROP TABLE agent_request');
     db.run('ALTER TABLE launched_chat DROP COLUMN agent_id');
     db.run('UPDATE schema_version SET version = 116');
 
@@ -441,13 +442,14 @@ describe('agent_conversation', () => {
     db.run('DROP TABLE agent_message');
     db.run('DROP TABLE agent_conversation');
     db.run('DROP TABLE agent_identity');
+    db.run('DROP TABLE agent_request');
     db.run('ALTER TABLE launched_chat DROP COLUMN agent_id');
     db.run('UPDATE schema_version SET version = 112');
     const before = db.query('SELECT * FROM project ORDER BY id').all();
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 118 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 119 });
     expect(db.query('SELECT * FROM project ORDER BY id').all()).toEqual(before);
     const conversation = conversationFor(getOrCreateProjectAgent(db, project.uuid));
     append(conversation, 'after upgrade');

@@ -25,6 +25,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `ReadTimSession`        | Read the state, the prompts that wait, and the last result (`result`) or the end of the transcript (`recent`)        |
 | `SendTimSessionMessage` | Send a message to the agent of a session. In a child session, it has no `sessionId`: the target is always the parent |
 | `StopTimSession`        | End a session. `force` stops the process immediately                                                                 |
+| `DelegateToTimAgent`    | Only for the overseer: send a request to the agent of a project                                                      |
 
 The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
 
@@ -36,13 +37,29 @@ A host can fail to confirm a start in time. The tool then returns the session ID
 
 The tools get their arguments from `src/tim/executors/shared/session_management_tools.ts`. The Claude and Codex adapters and the server use the same schemas.
 
+### Tool sets
+
+`SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
+
+- `manager`: all tools except `DelegateToTimAgent`. A project agent and an ordinary chat get this set.
+- `overseer`: the tools of `manager` and `DelegateToTimAgent`.
+- `child`: only `SendTimSessionMessage`, to the parent.
+
+The server selects the set again for each request from the authorization of the chat. Thus an installed tool gives no permission.
+
+### Delegate to a project agent
+
+`DelegateToTimAgent` takes `{ projectUuid, request }`. Only a chat of the overseer, with a current [binding](#agent-grants), can use it. The conversation that is bound to the chat gets the reply. No argument selects it. The tool returns the request ID at once, and one reply arrives automatically. See [delegation](agent-conversations.md#delegation).
+
+For the overseer, `ListTimSessionTargets` also shows the UUID of each project and whether its agent is enabled, and `ListTimSessions` also shows the requests of the calling conversation that have no delivered reply. Use it to check a request with an unknown result.
+
 ## Authorization
 
 The `launched_chat` table is the only authorization (see [database.md](database.md)). The server creates each chat ID, and the row has the host of the chat. A session gets a permission only when its chat ID has a row and it runs on the host of that row. The chat ID in `session_info` is only a claim. The server does this check for the grant and again for each request.
 
 | Row                                       | Start, list, read | Send a message and stop             |
 | ----------------------------------------- | ----------------- | ----------------------------------- |
-| Agent: the overseer                       | All sessions      | Each chat session but itself        |
+| Agent: the overseer (also delegation)     | All sessions      | Each chat session but itself        |
 | Agent: a project agent                    | Only its project  | Each chat of its project but itself |
 | Agent without a current binding           | No                | No                                  |
 | Access level `children`                   | Yes               | Only its own child sessions         |

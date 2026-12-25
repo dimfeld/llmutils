@@ -77,6 +77,11 @@ export interface PersistentThreadOptions {
   developerInstructions?: string;
   /** The memory notes of the agent. The agent can write there also outside its working directory. */
   memoryDirectory?: string;
+  /**
+   * Directories that the agent can read without approval. Only Claude needs a rule for this: the
+   * sandbox of Codex can read them already.
+   */
+  readOnlyDirectories?: string[];
 }
 
 /**

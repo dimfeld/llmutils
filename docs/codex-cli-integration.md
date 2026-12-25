@@ -180,9 +180,10 @@ is in `src/tim/executors/shared/end_session_tool.ts`; the Codex provider is in
 `CodexStepOptions.sessionManagementTools` (set from
 `ExecutorCommonOptions.sessionManagementTools` and passed through bare/planning
 mode) installs the tools that start and manage independent sessions. The value
-`manager` installs all six tools. The value `child` installs only
-`SendTimSessionMessage`, for messages to the parent session.
-`tim chat --session-tools <manager|child>` sets it.
+`manager` installs the six tools for sessions. The value `overseer` also installs
+`DelegateToTimAgent`. The value `child` installs only `SendTimSessionMessage`,
+for messages to the parent session.
+`tim chat --session-tools <manager|child|overseer>` sets it.
 
 The names, descriptions, and schemas are in
 `src/tim/executors/shared/session_management_tools.ts`. One provider

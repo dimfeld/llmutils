@@ -2074,7 +2074,14 @@ describe('executeCodexStepViaAppServer', () => {
           'prompt',
           '/agents/overseer',
           {},
-          { persistentThread: { resumeThreadId, memoryDirectory } }
+          // The sandbox reads these already, so they add no writable root.
+          {
+            persistentThread: {
+              resumeThreadId,
+              memoryDirectory,
+              readOnlyDirectories: ['/agents/projects'],
+            },
+          }
         );
 
         const open = resumeThreadId

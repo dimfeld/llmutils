@@ -184,6 +184,17 @@ describe('ClaudeCodeExecutor persistent thread', () => {
     expect(errors).toEqual([]);
   });
 
+  test('permits reads, and no edits, in a read-only directory', async () => {
+    const directory = path.join(tempDir, 'agents', 'projects');
+
+    await run({ persistentThread: { readOnlyDirectories: [directory] } });
+    const { args } = await launch();
+
+    expect(argument(args, '--allowedTools')!.split(',')).toContain(`Read(/${directory}/**)`);
+    expect(args).not.toContain('--add-dir');
+    await expect(fs.stat(directory)).rejects.toThrow();
+  });
+
   test('lets the agent write its memory, and turns off the memory of Claude Code', async () => {
     vi.stubEnv('CLAUDE_CODE_DISABLE_AUTO_MEMORY', undefined);
     const memoryDirectory = path.join(tempDir, 'notes', 'memory');
