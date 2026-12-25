@@ -26,6 +26,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'When the result of a request is not known, check with ListTimSessions, and do not repeat the request.',
     'Report the reply of a project agent to the user one time.',
     PLAN_INSTRUCTIONS,
+    'Use the project tools (ListTimProjects, CreateTimProject, UpdateTimProject, DeleteTimProject) and the host tools (ListTimHosts, AddTimHost, RevokeTimHost, RemoveTimHost) to administer tim. DeleteTimProject, RevokeTimHost, and RemoveTimHost only propose the action, and the user approves it on a card. Never put an enrollment token of a host in the conversation: the user gets it from the Hosts page.',
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
   project: [

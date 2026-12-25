@@ -33,6 +33,14 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `CreateTimPlan`         | Only for agents: create a plan                                                                                       |
 | `UpdateTimPlan`         | Only for agents: change fields of a plan                                                                             |
 | `DeleteTimPlan`         | Only for agents: propose to delete a plan                                                                            |
+| `ListTimProjects`       | Only for the overseer: list all projects, also archived and discovered ones                                          |
+| `CreateTimProject`      | Only for the overseer: create a project on the server or on a runner host                                            |
+| `UpdateTimProject`      | Only for the overseer: name, description, archive, unarchive, adopt                                                  |
+| `DeleteTimProject`      | Only for the overseer: propose to delete a project                                                                   |
+| `ListTimHosts`          | Only for the overseer: list the hosts and their state                                                                |
+| `AddTimHost`            | Only for the overseer: register a runner host, without its token in the result                                       |
+| `RevokeTimHost`         | Only for the overseer: propose to revoke the token of a runner host                                                  |
+| `RemoveTimHost`         | Only for the overseer: propose to remove a runner host                                                               |
 
 The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
 
@@ -48,9 +56,9 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
-- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, and the [plan tools](#plan-tools). An ordinary chat gets this set.
+- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
 - `agent`: the tools of `manager`, `StartTimSessions`, and the plan tools. A project agent gets this set.
-- `overseer`: the tools of `agent` and `DelegateToTimAgent`.
+- `overseer`: the tools of `agent`, `DelegateToTimAgent`, and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
 The server selects the set again for each request from the authorization of the chat. Thus an installed tool gives no permission.
@@ -65,6 +73,16 @@ The overseer uses the plans of all projects, and a project agent only the plans 
 - `DeleteTimPlan` creates an [approval card](agent-conversations.md#approvals). A change of the plan before the decision makes the approval stale.
 - Without `project`, the lists of the overseer have only the projects that the user added. They do not have archived projects, or projects that a command only found. The overseer can still use a plan of such a project by its UUID or number, or name the project.
 - A list has at most 50 plans, and says when it is cut. `ListReadyTimPlans` sorts the plans in each project, not across projects. Thus a cut list of all projects can omit an urgent plan of a later project. Give `project` for a full view.
+
+### Project and host tools
+
+Only the overseer has these tools. The server verifies on each call that the caller is the overseer. An ordinary chat with `all` access, a child, and a project agent cannot use them. `src/lib/server/agent_admin_tools.ts` runs them with the same server functions as the web interface (`project_admin.ts`, `host_admin.ts`).
+
+- A project is named by its UUID, ID, name, or repository ID. A reference that matches more than one project is refused, and the error lists the candidates.
+- A host is named by its ID or name.
+- A new project has no project agent.
+- `AddTimHost` never returns the enrollment token, because the result goes into the model transcript. The user opens the Hosts page and selects **New token** on the host. tim shows the token and the configure command one time. Only a host that never connected can get a new token.
+- `DeleteTimProject`, `RevokeTimHost`, and `RemoveTimHost` only create an [approval card](agent-conversations.md#approvals). The card of a project shows the counts of the records that the delete removes. A change of the target or of a count before the decision makes the approval stale.
 
 ### Start a batch
 

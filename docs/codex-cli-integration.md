@@ -182,7 +182,9 @@ is in `src/tim/executors/shared/end_session_tool.ts`; the Codex provider is in
 mode) installs the tools that start and manage independent sessions. The value
 `manager` installs the six tools for sessions. The value `agent` also installs
 `StartTimSessions` and the [plan tools](session-tools.md#plan-tools), and the
-value `overseer` also installs those and `DelegateToTimAgent`. The value `child` installs only `SendTimSessionMessage`,
+value `overseer` also installs those, `DelegateToTimAgent`, and the
+[project and host tools](session-tools.md#project-and-host-tools). The value
+`child` installs only `SendTimSessionMessage`,
 for messages to the parent session.
 `tim chat --session-tools <manager|child|agent|overseer>` sets it.
 

@@ -670,12 +670,16 @@ describe('Claude tim MCP child server', () => {
       SHOW_IMAGE_TOOL_NAME,
       ...SESSION_MANAGEMENT_TOOL_NAMES.filter(
         (name) =>
-          name !== 'StartTimSessions' && name !== 'DelegateToTimAgent' && !/TimPlans?$/.test(name)
+          name !== 'StartTimSessions' &&
+          name !== 'DelegateToTimAgent' &&
+          !/Tim(Plan|Project|Host)s?$/.test(name)
       ),
     ]);
     expect(createClaudeMcpServer({ ...options, sessionToolSet: 'agent' }).toolNames).toEqual([
       SHOW_IMAGE_TOOL_NAME,
-      ...SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'DelegateToTimAgent'),
+      ...SESSION_MANAGEMENT_TOOL_NAMES.filter(
+        (name) => name !== 'DelegateToTimAgent' && !/Tim(Project|Host)s?$/.test(name)
+      ),
     ]);
     expect(createClaudeMcpServer({ ...options, sessionToolSet: 'overseer' }).toolNames).toEqual([
       SHOW_IMAGE_TOOL_NAME,

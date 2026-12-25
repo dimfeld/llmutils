@@ -2,8 +2,10 @@ import type * as z from 'zod/v4';
 
 import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
 import { formatMessageAsMarkdown } from '#lib/utils/session_export.js';
+import type { ProtectedOperation } from '$tim/db/agent_approval.js';
 import { getAgentConversationByChatId } from '$tim/db/agent_conversation.js';
 import { resolveAgentScope } from '$tim/db/agent_scope.js';
+import { resolveHostReference } from '$tim/db/host.js';
 import { listChildLaunchedChats, type LaunchedChatRow } from '$tim/db/launched_chat.js';
 import { getManagedLaunch, listWaitingManagedLaunchesOfParent } from '$tim/db/managed_machine.js';
 import { getProjectById, getProjectByUuid, type Project } from '$tim/db/project.js';
@@ -11,7 +13,12 @@ import {
   isSessionManagementToolName,
   runSessionManagementTool,
   SESSION_TOOL_LIMITS,
+  type addHostArgumentsSchema,
   type createPlanArgumentsSchema,
+  type createProjectArgumentsSchema,
+  type deleteProjectArgumentsSchema,
+  type hostTargetArgumentsSchema,
+  type updateProjectArgumentsSchema,
   type delegateArgumentsSchema,
   type deletePlanArgumentsSchema,
   type getPlanArgumentsSchema,
@@ -29,6 +36,12 @@ import {
   type stopSessionArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 
+import {
+  AgentAdminTools,
+  resolveAdminProject,
+  type HostChange,
+  type ProjectDeletion,
+} from './agent_admin_tools.js';
 import { checkAgentAction, MAX_UNAPPROVED_SESSIONS } from './agent_action_policy.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
 import type { AgentConversationService } from './agent_conversations.js';
@@ -263,6 +276,37 @@ export class SessionToolService {
         return this.planTools(caller).update(args as z.infer<typeof updatePlanArgumentsSchema>);
       case 'DeleteTimPlan':
         return this.deletePlan(caller, args as z.infer<typeof deletePlanArgumentsSchema>);
+      case 'ListTimProjects':
+        return this.adminTools(caller).listProjects();
+      case 'CreateTimProject':
+        return this.adminTools(caller).createProject(
+          args as z.infer<typeof createProjectArgumentsSchema>
+        );
+      case 'UpdateTimProject':
+        return this.adminTools(caller).updateProject(
+          args as z.infer<typeof updateProjectArgumentsSchema>
+        );
+      case 'DeleteTimProject':
+        return this.proposeProjectDeletion(
+          caller,
+          args as z.infer<typeof deleteProjectArgumentsSchema>
+        );
+      case 'ListTimHosts':
+        return this.adminTools(caller).listHosts();
+      case 'AddTimHost':
+        return this.adminTools(caller).addHost(args as z.infer<typeof addHostArgumentsSchema>);
+      case 'RevokeTimHost':
+        return this.proposeHostChange(
+          caller,
+          'revoke_host',
+          args as z.infer<typeof hostTargetArgumentsSchema>
+        );
+      case 'RemoveTimHost':
+        return this.proposeHostChange(
+          caller,
+          'remove_host',
+          args as z.infer<typeof hostTargetArgumentsSchema>
+        );
     }
   }
 
@@ -278,19 +322,82 @@ export class SessionToolService {
     args: z.infer<typeof deletePlanArgumentsSchema>
   ): Promise<string> {
     const plan = this.planTools(caller).resolvePlan(args.plan, args.project);
+    const payload: PlanDeletion = { planUuid: plan.uuid };
+    return this.proposeAction(caller, 'delete_plan', payload, {
+      notDone: 'The plan was not deleted. The deletion needs the approval of the user.',
+      after: 'deletes the plan',
+      instead: 'delete it',
+    });
+  }
+
+  /** The project and host tools. The check is on each call, also for a direct tool name. */
+  private adminTools(caller: Caller): AgentAdminTools {
+    if (!isOverseer(caller))
+      throw new Error('Only the overseer can administer projects and hosts.');
+    const { db, config, hub, remoteLaunchClient, manager } = this.deps;
+    if (!config) throw new Error('Project and host administration is not available now.');
+    return new AgentAdminTools({
+      db,
+      config,
+      hostSetup: {
+        hub,
+        client: remoteLaunchClient,
+        onLocationsChanged: (hostId) => manager.emitHostUpdated(hostId),
+      },
+      onHostChanged: (hostId) => manager.emitHostUpdated(hostId),
+    });
+  }
+
+  private async proposeProjectDeletion(
+    caller: Caller,
+    args: z.infer<typeof deleteProjectArgumentsSchema>
+  ): Promise<string> {
+    // Only for the check of the caller.
+    this.adminTools(caller);
+    const payload: ProjectDeletion = {
+      projectUuid: resolveAdminProject(this.deps.db, args.project).uuid,
+    };
+    return this.proposeAction(caller, 'delete_project', payload, {
+      notDone: 'The project was not deleted. The deletion needs the approval of the user.',
+      after: 'deletes the project',
+      instead: 'delete it',
+    });
+  }
+
+  private async proposeHostChange(
+    caller: Caller,
+    operation: 'revoke_host' | 'remove_host',
+    args: z.infer<typeof hostTargetArgumentsSchema>
+  ): Promise<string> {
+    this.adminTools(caller);
+    const payload: HostChange = { hostId: resolveHostReference(this.deps.db, args.host).host_id };
+    const revoke = operation === 'revoke_host';
+    return this.proposeAction(caller, operation, payload, {
+      notDone: `The host was not ${revoke ? 'revoked' : 'removed'}. This needs the approval of the user.`,
+      after: `${revoke ? 'revokes' : 'removes'} the host`,
+      instead: `${revoke ? 'revoke' : 'remove'} it`,
+    });
+  }
+
+  /** Create the approval card of an action, and tell the agent that nothing happened yet. */
+  private async proposeAction(
+    caller: Caller,
+    operation: ProtectedOperation,
+    payload: unknown,
+    text: { notDone: string; after: string; instead: string }
+  ): Promise<string> {
     const conversations = this.deps.agentConversations;
     const conversation = getAgentConversationByChatId(this.deps.db, caller.row.chat_id);
     if (!conversations || !conversation) throw new Error('Approvals are not available now.');
-    const payload: PlanDeletion = { planUuid: plan.uuid };
     const { id } = await conversations.requestApproval({
       conversationId: conversation.id,
-      operation: 'delete_plan',
+      operation,
       payload,
     });
     return [
-      'The plan was not deleted. The deletion needs the approval of the user.',
+      text.notDone,
       `Approval ID: ${id}`,
-      'The user approves or rejects it on the card in this conversation. A message cannot approve it. The decision arrives automatically, and after an approval tim deletes the plan. Do not poll, and do not delete it in another way.',
+      `The user approves or rejects it on the card in this conversation. A message cannot approve it. The decision arrives automatically, and after an approval tim ${text.after}. Do not poll, and do not ${text.instead} in another way.`,
     ].join('\n');
   }
 

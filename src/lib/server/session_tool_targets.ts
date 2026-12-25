@@ -4,6 +4,7 @@ import {
   getProject,
   getProjectById,
   getProjectByName,
+  getProjectByUuid,
   listProjects,
   type Project,
 } from '$tim/db/project.js';
@@ -28,9 +29,10 @@ export function projectLabel(project: Project): string {
   return project.name ?? project.repository_id;
 }
 
-/** Finds a project by its ID, then its name, then its repository ID. */
+/** Finds a project by its UUID, then its ID, then its name, then its repository ID. */
 export function findProjectReference(db: Database, reference: string): Project | null {
   return (
+    getProjectByUuid(db, reference) ??
     (/^\d+$/.test(reference) ? getProjectById(db, Number(reference)) : null) ??
     getProjectByName(db, reference) ??
     getProject(db, reference)

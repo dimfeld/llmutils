@@ -88,6 +88,8 @@ You cannot revoke or remove the server host.
 3. Select **Add host**.
 4. Copy the token or the configure command. The page shows them one time. After you select **Done**, you cannot see the token again.
 
+A host that never connected has a **New token** button, for example a host that the [overseer registered](session-tools.md#project-and-host-tools). It replaces the token, and the page shows the new token and command one time.
+
 ### Host IDs
 
 - A host ID has 1 to 64 characters: lowercase letters, digits, `-`, `_`, and `.`. The first character is a letter or a digit.

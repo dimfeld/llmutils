@@ -1,34 +1,35 @@
-import * as os from 'node:os';
-
 import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
+import { AdminError } from '#lib/server/admin_error.js';
+import {
+  addRunnerHost,
+  describeEnrollment,
+  removeRunnerHost,
+  renewHostToken,
+  revokeRunnerHost,
+  type HostEnrollment,
+} from '#lib/server/host_admin.js';
 import { listHostViews, type HostView } from '#lib/server/hosts.js';
 import { getServerContext } from '#lib/server/init.js';
 import { getRunnerHub } from '#lib/server/session_context.js';
-import {
-  createRunnerHost,
-  deleteHost,
-  getHost,
-  HostIdError,
-  ManagedHostError,
-  revokeHost as revokeHostInDb,
-} from '$tim/db/host.js';
-import { buildRunnerConfigureCommand, guessRunnerServerUrl } from '$tim/runner/config.js';
 
 export type { HostView };
 
-export interface AddHostResult {
-  hostId: string;
-  name: string;
-  /** Shown once. It is not stored and cannot be read again. */
-  token: string;
-  serverUrl: string;
-  configureCommand: string;
-}
+export type AddHostResult = HostEnrollment;
 
 const hostTargetSchema = z.object({ hostId: z.string().min(1) });
+
+/** Turns a refusal into its HTTP error. */
+function withAdminErrors<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof AdminError) error(err.status, err.message);
+    throw err;
+  }
+}
 
 export const listHostsWithStatus = query(async (): Promise<HostView[]> => {
   const { db } = await getServerContext();
@@ -44,63 +45,32 @@ export const addHost = command(
   }),
   async ({ name, hostId, ephemeral }): Promise<AddHostResult> => {
     const { config, db } = await getServerContext();
-    let created: ReturnType<typeof createRunnerHost>;
-    try {
-      created = createRunnerHost(db, { name, hostId: hostId || undefined, ephemeral });
-    } catch (err) {
-      if (err instanceof HostIdError) {
-        error(400, err.message);
-      }
-      throw err;
-    }
-
-    const serverUrl = guessRunnerServerUrl(config, os.hostname());
+    const { host, token } = withAdminErrors(() =>
+      addRunnerHost(db, { name, hostId: hostId || undefined, ephemeral })
+    );
+    const enrollment = describeEnrollment(config, host, token);
     await listHostsWithStatus().refresh();
-    return {
-      hostId: created.host.host_id,
-      name: created.host.name,
-      token: created.token,
-      serverUrl,
-      configureCommand: buildRunnerConfigureCommand({
-        serverUrl,
-        hostId: created.host.host_id,
-        token: created.token,
-        name: created.host.name,
-      }),
-    };
+    return enrollment;
   }
 );
 
-async function requireRunnerHost(hostId: string): Promise<void> {
-  const { db } = await getServerContext();
-  const host = getHost(db, hostId);
-  if (!host) {
-    error(404, `Host not found: ${hostId}`);
+/** A new token for a host that never connected, for example a host that the overseer added. */
+export const createHostToken = command(
+  hostTargetSchema,
+  async ({ hostId }): Promise<AddHostResult> => {
+    const { config, db } = await getServerContext();
+    return withAdminErrors(() => renewHostToken(db, config, hostId));
   }
-  if (host.kind !== 'runner') {
-    error(400, 'The server host cannot be revoked or removed');
-  }
-}
+);
 
 export const revokeHost = command(hostTargetSchema, async ({ hostId }): Promise<void> => {
-  await requireRunnerHost(hostId);
   const { db } = await getServerContext();
-  revokeHostInDb(db, hostId);
-  getRunnerHub()?.disconnectHost(hostId, 'revoked');
+  withAdminErrors(() => revokeRunnerHost(db, getRunnerHub(), hostId));
   await listHostsWithStatus().refresh();
 });
 
 export const removeHost = command(hostTargetSchema, async ({ hostId }): Promise<void> => {
-  await requireRunnerHost(hostId);
   const { db } = await getServerContext();
-  try {
-    deleteHost(db, hostId);
-  } catch (err) {
-    if (err instanceof ManagedHostError) {
-      error(409, err.message);
-    }
-    throw err;
-  }
-  getRunnerHub()?.disconnectHost(hostId, 'removed');
+  withAdminErrors(() => removeRunnerHost(db, getRunnerHub(), hostId));
   await listHostsWithStatus().refresh();
 });
