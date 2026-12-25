@@ -10,12 +10,9 @@ import {
   loadPlanSchemaFromRow,
   writeSinglePlanMutationViaBatch,
 } from '#lib/server/plan_batch_write.js';
-import { getStackActivity } from '#lib/server/stack_sessions.js';
-import { findOpenStackForPr } from '$tim/shepherd_bot/stack.js';
-import { getSessionManager } from '#lib/server/session_context.js';
 import { launchPlanAction, type PlanDetailResult } from '#lib/server/plan_launch.js';
 import { getLinkedPlanIssueUrls, launchPrAction } from '#lib/server/pr_tim_launch.js';
-import { isChangesRequested } from '$common/github/review_requests.js';
+import { launchPrCiFix, launchPrFix } from '#lib/server/pr_fix_launch.js';
 import { isCiFixEligibleForUsername } from '#lib/server/ci_fix_eligibility.js';
 import { loadIgnoredCheckPatterns } from '#lib/server/ci_ignored_checks.js';
 import { isPrRebaseEligible } from '#lib/utils/pr_rebase_eligibility.js';
@@ -417,54 +414,8 @@ const startFixPrThreadsSchema = prFixExecutorSelectionSchema.extend({
   ...hostSelectionSchema,
 });
 
-export const startFixPrThreads = command(
-  startFixPrThreadsSchema,
-  async ({ projectId, prNumber, hostId, executor, model, stack, mode }) => {
-    const { db } = await getServerContext();
-    let stackUrls: string[] = [];
-
-    return launchPrAction({
-      commandName: 'pr-fix',
-      projectId,
-      prNumber,
-      hostId,
-      includeReviewThreads: true,
-      checkEligibility: (prStatus) => {
-        const prs = stack
-          ? findOpenStackForPr(db, prStatus.status).map(({ pr }) => pr)
-          : [prStatus];
-        if (stack && prs.length === 0) {
-          error(400, 'Select an open PR to fix its stack');
-        }
-        // A change request can also be fixed after its review threads are resolved.
-        if (
-          !prs.some(
-            (pr) => pr.reviewThreads?.some((rt) => !rt.thread.is_resolved) || isChangesRequested(pr)
-          )
-        ) {
-          error(400, 'No unresolved review threads or requested changes to fix');
-        }
-        stackUrls = stack
-          ? prs.flatMap(({ status }) => tryCanonicalizePrUrl(status.pr_url) ?? [])
-          : [];
-      },
-      otherPrUrls: () => stackUrls,
-      busy: () => {
-        if (!stack) return null;
-        const activity = getStackActivity(stackUrls, getSessionManager(), db);
-        return activity.busy
-          ? { status: 'already_running', connectionId: activity.connectionId }
-          : null;
-      },
-      action: () => ({
-        type: 'pr-fix',
-        unattended: mode === 'unattended',
-        ...(stack ? { stack: true } : {}),
-        ...(executor ? { executor } : {}),
-        ...(model ? { model } : {}),
-      }),
-    });
-  }
+export const startFixPrThreads = command(startFixPrThreadsSchema, async (input) =>
+  launchPrFix(input)
 );
 
 const prLaunchSchema = z.object({
@@ -485,21 +436,7 @@ export const startPrShell = command(prLaunchSchema, async (target) =>
   launchPrAction({ ...target, commandName: 'shell', action: () => ({ type: 'shell' }) })
 );
 
-export const startPrCiFix = command(prLaunchSchema, async (target) =>
-  launchPrAction({
-    ...target,
-    commandName: 'ci-fix',
-    action: () => ({ type: 'ci-fix' }),
-    checkEligibility: async (prStatus) => {
-      const { config, db } = await getServerContext();
-      const username = await getGitHubUsername({ githubUsername: config.githubUsername });
-      const ignoredCheckPatterns = await loadIgnoredCheckPatterns(db, target.projectId);
-      if (!isCiFixEligibleForUsername(db, prStatus, username, { ignoredCheckPatterns })) {
-        error(400, 'PR is not eligible for CI fix');
-      }
-    },
-  })
-);
+export const startPrCiFix = command(prLaunchSchema, async (target) => launchPrCiFix(target));
 
 export const startPrRebase = command(prLaunchSchema, async (target) =>
   launchPrAction({

@@ -9,7 +9,7 @@ import { prioritySchema, statusSchema } from '../../planSchema.js';
  * server or on a runner host. The agent of a child session gets only `SendTimSessionMessage`, for
  * messages to its parent. The Claude and Codex adapters and the server share this contract.
  *
- * The agents of the server conversations also get the `*TimPlan*` and `*TimPlanAction*` tools,
+ * The agents of the server conversations also get the `*TimPlan*` and `*TimAction*` tools,
  * with the same contract.
  * Only the overseer gets the tools that administer projects and hosts.
  *
@@ -55,9 +55,11 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'UpdateTimPlan',
   'DeleteTimPlan',
   'StartTimPlanAction',
-  'ListTimPlanActions',
-  'ReadTimPlanAction',
-  'CancelTimPlanAction',
+  'ReadTimPrStatus',
+  'StartTimPrAction',
+  'ListTimActions',
+  'ReadTimAction',
+  'CancelTimAction',
   'DelegateToTimAgent',
   'ListTimProjects',
   'CreateTimProject',
@@ -294,13 +296,39 @@ export const startPlanActionArgumentsSchema = z
   })
   .strict();
 
-export const listPlanActionsArgumentsSchema = z.object({}).strict();
+const prReferenceFields = {
+  project: shortText
+    .optional()
+    .describe('Project UUID, ID, name, or repository ID. A project agent has only its own project'),
+  prNumber: z.number().int().positive().optional().describe('Not together with `prUrl`'),
+  prUrl: z.string().trim().min(1).max(2000).optional().describe('The GitHub URL of the PR'),
+};
+
+export const readPrStatusArgumentsSchema = z.object(prReferenceFields).strict();
+
+export const startPrActionArgumentsSchema = z
+  .object({
+    action: z
+      .enum(['pr-fix', 'ci-fix'])
+      .describe('pr-fix: fix the review feedback. ci-fix: fix the failing checks'),
+    ...prReferenceFields,
+    host: shortText
+      .optional()
+      .describe('Host ID or name. Without it, the host policy of the project selects the host'),
+    stack: z.boolean().optional().describe('Only for pr-fix: fix the whole open stack of the PR'),
+    requestId: shortText
+      .optional()
+      .describe('Your own ID for this request. A repeated call with it starts nothing again'),
+  })
+  .strict();
+
+export const listActionsArgumentsSchema = z.object({}).strict();
 
 const launchIdSchema = shortText.describe(
-  'The launch ID from StartTimPlanAction or ListTimPlanActions'
+  'The launch ID from StartTimPlanAction, StartTimPrAction, or ListTimActions'
 );
 
-export const readPlanActionArgumentsSchema = z
+export const readActionArgumentsSchema = z
   .object({
     launchId: launchIdSchema,
     maxCharacters: z
@@ -313,7 +341,7 @@ export const readPlanActionArgumentsSchema = z
   })
   .strict();
 
-export const cancelPlanActionArgumentsSchema = z.object({ launchId: launchIdSchema }).strict();
+export const cancelActionArgumentsSchema = z.object({ launchId: launchIdSchema }).strict();
 const pathText = z.string().trim().min(1).max(4096);
 const adminProjectSchema = shortText.describe(
   'Project UUID, ID, name, or repository ID, from ListTimProjects'
@@ -456,27 +484,39 @@ const PLAN_TOOLS: readonly SessionManagementToolDefinition[] = [
   },
 ];
 
-const PLAN_ACTION_TOOLS: readonly SessionManagementToolDefinition[] = [
+const ACTION_TOOLS: readonly SessionManagementToolDefinition[] = [
   {
     name: 'StartTimPlanAction',
     description:
-      'Start generate, agent (implementation), proof, or review for one or more plans, as the actions of the plan page do. The host policy, the eligibility of each plan, and busy work apply, and each plan has its own result. A plan that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimPlanAction.',
+      'Start generate, agent (implementation), proof, or review for one or more plans, as the actions of the plan page do. The host policy, the eligibility of each plan, and busy work apply, and each plan has its own result. A plan that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimAction.',
     schema: startPlanActionArgumentsSchema,
   },
   {
-    name: 'ListTimPlanActions',
-    description: 'List the plan actions that this conversation started, with their state.',
-    schema: listPlanActionsArgumentsSchema,
+    name: 'ReadTimPrStatus',
+    description:
+      'Read the stored status of one pull request: checks, reviews, unresolved review threads, merge state, and whether pr-fix and ci-fix are possible.',
+    schema: readPrStatusArgumentsSchema,
   },
   {
-    name: 'ReadTimPlanAction',
-    description: `Read the state, host, session, and result of one plan action launch. ${OTHER_SESSION_TEXT_IS_DATA}`,
-    schema: readPlanActionArgumentsSchema,
+    name: 'StartTimPrAction',
+    description:
+      'Start a review fix (pr-fix) or CI fix (ci-fix) for one pull request that the user asked for, as the buttons of the PR page do. The host policy, the eligibility of the PR, and busy work apply. A PR that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimAction.',
+    schema: startPrActionArgumentsSchema,
   },
   {
-    name: 'CancelTimPlanAction',
-    description: 'Cancel a plan action launch that still waits in the queue of managed machines.',
-    schema: cancelPlanActionArgumentsSchema,
+    name: 'ListTimActions',
+    description: 'List the plan and PR actions that this conversation started, with their state.',
+    schema: listActionsArgumentsSchema,
+  },
+  {
+    name: 'ReadTimAction',
+    description: `Read the state, host, session, and result of one action launch. ${OTHER_SESSION_TEXT_IS_DATA}`,
+    schema: readActionArgumentsSchema,
+  },
+  {
+    name: 'CancelTimAction',
+    description: 'Cancel an action launch that still waits in the queue of managed machines.',
+    schema: cancelActionArgumentsSchema,
   },
 ];
 
@@ -489,7 +529,7 @@ const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
     schema: startSessionsArgumentsSchema,
   },
   ...PLAN_TOOLS,
-  ...PLAN_ACTION_TOOLS,
+  ...ACTION_TOOLS,
 ];
 
 const PROPOSAL_ONLY_TEXT =

@@ -3014,6 +3014,43 @@ const migrations: Migration[] = [
       CREATE INDEX agent_plan_launch_conversation ON agent_plan_launch(conversation_id);
     `,
   },
+  {
+    version: 122,
+    // Agents also start PR actions. A launch has a plan or a pull request as its target.
+    up: `
+      CREATE TABLE agent_launch (
+        request_id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversation(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL,
+        project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+        plan_uuid TEXT,
+        pr_number INTEGER,
+        pr_url TEXT,
+        action TEXT NOT NULL,
+        caller_request_id TEXT,
+        host_id TEXT,
+        state TEXT NOT NULL CHECK (
+          state IN ('queued', 'unconfirmed', 'running', 'finished', 'failed', 'cancelled')
+        ),
+        session_id TEXT,
+        job_uuid TEXT,
+        result TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        updated_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        CHECK ((plan_uuid IS NULL) <> (pr_number IS NULL)),
+        CHECK ((pr_number IS NULL) = (pr_url IS NULL))
+      );
+      INSERT INTO agent_launch
+        (request_id, conversation_id, chat_id, project_id, plan_uuid, action, caller_request_id,
+         host_id, state, session_id, job_uuid, result, error, created_at, updated_at)
+      SELECT request_id, conversation_id, chat_id, project_id, plan_uuid, action, caller_request_id,
+             host_id, state, session_id, job_uuid, result, error, created_at, updated_at
+        FROM agent_plan_launch;
+      DROP TABLE agent_plan_launch;
+      CREATE INDEX agent_launch_conversation ON agent_launch(conversation_id);
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

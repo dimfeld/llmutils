@@ -34,9 +34,11 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `UpdateTimPlan`         | Only for agents: change fields of a plan                                                                             |
 | `DeleteTimPlan`         | Only for agents: propose to delete a plan                                                                            |
 | `StartTimPlanAction`    | Only for agents: start generate, agent, proof, or review for one or more plans                                       |
-| `ListTimPlanActions`    | Only for agents: list the plan action launches of the conversation                                                   |
-| `ReadTimPlanAction`     | Only for agents: read the state and result of one launch                                                             |
-| `CancelTimPlanAction`   | Only for agents: cancel a launch that waits in the queue of managed machines                                         |
+| `ReadTimPrStatus`       | Only for agents: read the stored status of one pull request                                                          |
+| `StartTimPrAction`      | Only for agents: start a review fix or CI fix for one pull request                                                   |
+| `ListTimActions`        | Only for agents: list the plan and PR action launches of the conversation                                            |
+| `ReadTimAction`         | Only for agents: read the state and result of one launch                                                             |
+| `CancelTimAction`       | Only for agents: cancel a launch that waits in the queue of managed machines                                         |
 | `ListTimProjects`       | Only for the overseer: list all projects, also archived and discovered ones                                          |
 | `CreateTimProject`      | Only for the overseer: create a project on the server or on a runner host                                            |
 | `UpdateTimProject`      | Only for the overseer: name, description, archive, unarchive, adopt                                                  |
@@ -60,8 +62,8 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
-- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
-- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, and the plan action tools. A project agent gets this set.
+- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
+- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, and the PR tools. A project agent gets this set.
 - `overseer`: the tools of `agent`, `DelegateToTimAgent`, and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
@@ -80,7 +82,7 @@ The overseer uses the plans of all projects, and a project agent only the plans 
 
 ### Plan actions
 
-The plan action tools start and follow the work of a plan. `src/lib/server/agent_plan_actions.ts` runs them.
+The plan action tools start and follow the work of a plan. `src/lib/server/agent_plan_actions.ts` starts them, and `agent_launches.ts` follows the launches.
 
 `StartTimPlanAction` has these arguments:
 
@@ -96,11 +98,11 @@ The plan action tools start and follow the work of a plan. `src/lib/server/agent
 - Each plan goes through `launchStandardAction()`, as the actions of the plan page do. Thus the Git check, the [host policy](runner.md#project-locations-and-host-policy), the [reservations](runner.md#launch), the managed machine checks, and `getPlanActionRefusal()` apply. An offline required host is a refusal. tim does not use a different host.
 - Each plan has its own result. A refusal of one plan does not stop the others.
 - There is no workspace choice. The launch path has none: each action selects a workspace automatically.
-- The [limit of three](#start-a-batch) applies to plan actions and sessions together. With more than three, nothing starts, and the user decides on a card (`start_plan_actions`).
+- The [limit of three](#start-a-batch) applies to plan actions, PR actions, and sessions together. With more than three, nothing starts, and the user decides on a card (`start_plan_actions`).
 
 #### Tracking
 
-A plan action session has no parent chat, so tim sends no notice about it. The table `agent_plan_launch` links each launch to the conversation. The launch ID is the request ID of the launch reservation or of the managed launch. tim writes the row before the launch starts, and removes it when the launch is refused.
+This section applies to plan actions and to [PR actions](#pr-status-and-pr-actions). An action session has no parent chat, so tim sends no notice about it. The table `agent_launch` links each launch to the conversation. The launch ID is the request ID of the launch reservation or of the managed launch. tim writes the row before the launch starts, and removes it when the launch is refused.
 
 | State         | Meaning                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------- |
@@ -111,19 +113,45 @@ A plan action session has no parent chat, so tim sends no notice about it. The t
 | `failed`      | The job or the last turn failed, the managed launch failed, or no session and no job appeared |
 | `cancelled`   | The queued launch was cancelled. It did not run                                               |
 
-`refreshPlanLaunch()` finds the state from the managed launch record, the jobs of the launch, and the session with the same launch request ID. `SessionToolService` also calls it for each session change, so that the session ID and the last result stay after the session is gone. A session counts only on the host of the launch.
+`refreshAgentLaunch()` finds the state from the managed launch record, the jobs of the launch, and the session with the same launch request ID. `SessionToolService` also calls it for each session change, so that the session ID and the last result stay after the session is gone. A session counts only on the host of the launch.
 
 tim does not start the same work again:
 
 - A call with the `requestId` of an earlier call returns the earlier launch, in each state.
-- While a launch of the same plan and action is `queued`, `unconfirmed`, or `running` in the conversation, a call returns that launch.
+- While a launch of the same plan or PR and action is `queued`, `unconfirmed`, or `running` in the conversation, a call returns that launch.
 - An `unconfirmed` launch of a runner host keeps its reservation. It becomes `running` when its session appears. It becomes `failed` only when the host reports late that the start failed, or after the user clears the launch on the plan page.
 
-`ReadTimPlanAction` returns the state, the host, the session ID, and the job ID. For a finished or failed launch, it also returns the last result of the session, or the end of the transcript. The output limits are those of `ReadTimSession`.
+`ReadTimAction` returns the state, the host, the session ID, and the job ID. For a finished or failed launch, it also returns the last result of the session, or the end of the transcript. The output limits are those of `ReadTimSession`.
 
-`CancelTimPlanAction` cancels only a launch that is in the managed launch queue.
+`CancelTimAction` cancels only a launch that is in the managed launch queue.
 
-The session tools give only a part of their functions for the session ID of a launch, because the session is not a chat and has no `launched_chat` row. The overseer can read the session with `ReadTimSession`. A project agent gets "not found", also for a plan of its project, and must use `ReadTimPlanAction`. No agent can send a message to the session or stop it. The user does this in the web interface.
+The session tools give only a part of their functions for the session ID of a launch, because the session is not a chat and has no `launched_chat` row. The overseer can read the session with `ReadTimSession`. A project agent gets "not found", also for work of its project, and must use `ReadTimAction`. No agent can send a message to the session or stop it. The user does this in the web interface.
+
+### PR status and PR actions
+
+The overseer uses the PRs of all projects, and a project agent only the PRs of its project. A PR is named by `prNumber` with an optional `project` (UUID, ID, name, or repository ID), or by `prUrl`. A project agent can omit `project`. The overseer must give `project` or `prUrl`. A directory project, and a project without a GitHub repository, give a refusal.
+
+`ReadTimPrStatus` (`src/lib/server/agent_pr_status.ts`) reads only the data that tim stored, and shows the time of that data. It does not ask GitHub. It returns:
+
+- The state, author, and branches.
+- The checks that do not pass, with a mark for required checks and for checks that `ciFix.ignoredChecks` excludes.
+- The reviews, and a short text of each unresolved review thread.
+- The mergeable state, and the [PR shepherd](database.md#pr-shepherd) evaluation with its reasons.
+- Whether `pr-fix`, `pr-fix` of the stack, and `ci-fix` are possible, with the reason when not.
+
+A PR that tim has no data for is reported as unknown.
+
+`StartTimPrAction` (`src/lib/server/agent_pr_actions.ts`) has these arguments:
+
+| Argument                       | Use                                                                         |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| `action`                       | `pr-fix` or `ci-fix`                                                        |
+| `project`, `prNumber`, `prUrl` | The PR                                                                      |
+| `host`                         | Optional host ID or name. Without it, the host policy selects the host      |
+| `stack`                        | Only for `pr-fix`: fix the whole open stack                                 |
+| `requestId`                    | Optional ID of the request. A repeated call with the same ID starts nothing |
+
+The web commands and this tool use the same functions (`src/lib/server/pr_fix_launch.ts`), so the eligibility, stack, busy, reservation, and host policy checks are the same. The run is unattended, with the executor and model of the project. Managed machines do not run PR actions. A refusal gives its reason and starts nothing. More than [three starts in one turn](#start-a-batch) need a card (`start_pr_actions`). The launch is [tracked](#tracking) as a plan action is.
 
 ### Project and host tools
 

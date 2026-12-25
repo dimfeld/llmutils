@@ -45,6 +45,8 @@ export interface PrLaunchInput {
   busy?: () => LaunchAlreadyRunning | null;
   /** See `ExecuteLaunchOptions.decideItemIds`. */
   decideItemIds?: readonly number[];
+  /** For a caller that must know the ID before the launch ends. */
+  requestId?: string;
 }
 
 /**
@@ -84,6 +86,7 @@ export async function launchPrAction(input: PrLaunchInput): Promise<PrTimCommand
       action: input.action(pr.prStatus),
     }),
     decideItemIds: input.decideItemIds,
+    requestId: input.requestId,
   });
   return result.status === 'started' ? { ...result, prUrl: pr.prUrl } : result;
 }

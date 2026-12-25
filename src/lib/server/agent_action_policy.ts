@@ -20,6 +20,7 @@ const OPERATION_POLICIES: Record<ProtectedOperation, OperationPolicy> = {
   enable_auto_merge: { projectAgent: true, unapprovedTargets: 0 },
   start_sessions: { projectAgent: true, unapprovedTargets: MAX_UNAPPROVED_SESSIONS },
   start_plan_actions: { projectAgent: true, unapprovedTargets: MAX_UNAPPROVED_SESSIONS },
+  start_pr_actions: { projectAgent: true, unapprovedTargets: MAX_UNAPPROVED_SESSIONS },
 };
 
 /**

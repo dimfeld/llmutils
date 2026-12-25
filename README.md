@@ -780,6 +780,8 @@ The overseer and project agents can also search, read, create, and edit tim plan
 
 The agents can also start **Generate**, **Run Agent**, **Generate Proof**, and **Review** for plans, with the same host policy and checks as the plan page, and follow each launch to its result. More than three starts in one turn need your approval on a card. See [plan actions](docs/session-tools.md#plan-actions).
 
+The agents can also report the status of a pull request (checks, reviews, unresolved threads, and merge state), and start a review fix or CI fix that you ask for, with the same checks as the PR page. See [PR status and PR actions](docs/session-tools.md#pr-status-and-pr-actions).
+
 The overseer can also list, create, change, and delete projects, and list, add, revoke, and remove runner hosts. A project deletion and a host revocation or removal need your approval on a card. The overseer never sees an enrollment token: after it adds a host, select **New token** on the Hosts page. See [project and host tools](docs/session-tools.md#project-and-host-tools).
 
 The overseer keeps durable facts, such as your preferences and decisions, as Markdown notes on the server machine: one file for each fact and the index `MEMORY.md`. Each new process of a conversation gets the current index, and you can read or edit the files. By default they are in `~/.config/tim/agents/overseer/memory`. To use a different directory for the overseer, set it in the global config and restart the web server. The notes are then in its `memory` subdirectory, and tim does not move the earlier notes:
