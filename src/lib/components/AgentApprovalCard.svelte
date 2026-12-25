@@ -44,6 +44,12 @@
       many: 'plans',
       note: 'An agent needs your approval to start more than three sessions in one turn.',
     },
+    start_pr_actions: {
+      title: 'Start PR fixes',
+      one: 'pull request',
+      many: 'pull requests',
+      note: 'An agent needs your approval to start more than three sessions in one turn.',
+    },
   };
 
   let operation = $derived(OPERATIONS[approval.operation]);

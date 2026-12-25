@@ -18,6 +18,7 @@ export const PROTECTED_OPERATIONS = [
   'enable_auto_merge',
   'start_sessions',
   'start_plan_actions',
+  'start_pr_actions',
 ] as const;
 export type ProtectedOperation = (typeof PROTECTED_OPERATIONS)[number];
 

@@ -1,4 +1,4 @@
-// The plan action tools of the agents, through the real session tools, launch path, reservations,
+// The plan and PR action tools of the agents, through the real session tools, launch path, reservations,
 // and runner hub. Only the process start of the server and the managed machines are replaced.
 
 import type { Database } from 'bun:sqlite';
@@ -11,6 +11,7 @@ import { openDatabase } from '$tim/db/database.js';
 import { markJobFinished, recordJobStart } from '$tim/db/job.js';
 import { cancelManagedLaunch, enqueueManagedLaunch } from '$tim/db/managed_machine.js';
 import { upsertPlanInTransaction, type UpsertPlanInput } from '$tim/db/plan.js';
+import { upsertPrStatus, type UpsertPrStatusInput } from '$tim/db/pr_status.js';
 import { getOrCreateProject, type Project } from '$tim/db/project.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
@@ -26,6 +27,7 @@ import { RunnerTestServer, waitUntil, type TestRunner } from '../test-utils/runn
 import { TestSession } from '../test-utils/test_session.js';
 import { AgentConversationService, type AgentOwner } from './agent_conversations.js';
 import { createPlanActionBatchAction } from './agent_plan_actions.js';
+import { createPrActionApprovalAction } from './agent_pr_actions.js';
 import type { ManagedLaunchService } from './ephemeral/managed_launch_service.js';
 import { resetLaunchLockState, setLaunchLock } from './launch_lock.js';
 import {
@@ -46,7 +48,7 @@ vi.mock('$tim/launch/spawn_process.js', () => ({
 
 const spawn = vi.mocked(spawnDetachedTimProcess);
 
-describe('plan actions of agents', () => {
+describe('plan and PR actions of agents', () => {
   let tempDir: string;
   let server: RunnerTestServer;
   let service: AgentConversationService;
@@ -95,7 +97,10 @@ describe('plan actions of agents', () => {
         agents.set(chatId, agent);
         return { success: true as const };
       },
-      approvalActions: { start_plan_actions: createPlanActionBatchAction(approvalDeps) },
+      approvalActions: {
+        start_plan_actions: createPlanActionBatchAction(approvalDeps),
+        start_pr_actions: createPrActionApprovalAction(approvalDeps),
+      },
       pollMs: 5,
       recheckMs: 20,
     });
@@ -219,7 +224,7 @@ describe('plan actions of agents', () => {
     expect(noGit.text).toMatch(/It did not start: .*directory/i);
 
     expect(spawn).not.toHaveBeenCalled();
-    expect((await agent.request('ListTimPlanActions')).text).toContain('did not start any');
+    expect((await agent.request('ListTimActions')).text).toContain('did not start any');
 
     // The same stub is ready for planning.
     const planning = await agent.request('StartTimPlanAction', {
@@ -270,7 +275,7 @@ describe('plan actions of agents', () => {
     await waitUntil(() => agent.inputs.length === 1);
 
     expect(spawn).toHaveBeenCalledTimes(4);
-    const list = await agent.request('ListTimPlanActions');
+    const list = await agent.request('ListTimActions');
     expect(list.text).toContain('4 launches');
   });
 
@@ -309,7 +314,7 @@ describe('plan actions of agents', () => {
       expect(again.text).toContain('tim did not start it again');
       expect(again.text).toContain(id);
     }
-    expect((await agent.request('ReadTimPlanAction', { launchId: id })).text).toContain(
+    expect((await agent.request('ReadTimAction', { launchId: id })).text).toContain(
       'State: unconfirmed'
     );
 
@@ -318,7 +323,7 @@ describe('plan actions of agents', () => {
       host: { hostId: 'laptop', hostName: 'Laptop' },
       launchRequestId: id,
     });
-    const running = await agent.request('ReadTimPlanAction', { launchId: id });
+    const running = await agent.request('ReadTimAction', { launchId: id });
     expect(running.text).toContain('State: running');
     expect(running.text).toContain('Session ID: laptop-run');
     expect(running.text).not.toContain('Error:');
@@ -326,7 +331,7 @@ describe('plan actions of agents', () => {
     run.startAgent();
     run.endTurn('All tasks are complete.');
     run.disconnect();
-    const finished = await agent.request('ReadTimPlanAction', { launchId: id });
+    const finished = await agent.request('ReadTimAction', { launchId: id });
     expect(finished.text).toContain('State: finished');
     expect(finished.text).toContain('All tasks are complete.');
     // The same request ID still gives the finished launch.
@@ -357,13 +362,13 @@ describe('plan actions of agents', () => {
     markJobFinished(db, jobId, 'failed');
     run.disconnect();
 
-    const result = await agent.request('ReadTimPlanAction', { launchId: id });
+    const result = await agent.request('ReadTimAction', { launchId: id });
     expect(result.text).toContain('State: failed');
     expect(result.text).toContain('The generation failed.');
     expect(result.text).toContain('Job ID:');
 
     const another = await working('project');
-    const foreign = await another.agent.request('ReadTimPlanAction', { launchId: id });
+    const foreign = await another.agent.request('ReadTimAction', { launchId: id });
     expect(foreign.ok).toBe(false);
   });
 
@@ -386,13 +391,226 @@ describe('plan actions of agents', () => {
     const id = launchId(queued.text);
     expect((await agent.request('StartTimPlanAction', args)).text).toContain(id);
 
-    const cancelled = await agent.request('CancelTimPlanAction', { launchId: id });
+    const cancelled = await agent.request('CancelTimAction', { launchId: id });
     expect(cancelled.text).toContain('State: cancelled');
-    const read = await agent.request('ReadTimPlanAction', { launchId: id });
+    const read = await agent.request('ReadTimAction', { launchId: id });
     expect(read.text).toContain('State: cancelled');
     expect(read.text).not.toContain('finished');
-    expect((await agent.request('CancelTimPlanAction', { launchId: id })).ok).toBe(false);
+    expect((await agent.request('CancelTimAction', { launchId: id })).ok).toBe(false);
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  /** An open PR of the configured user with a failing check and an unresolved review thread. */
+  function addPr(
+    project: Project,
+    prNumber: number,
+    fields: Partial<UpsertPrStatusInput> = {}
+  ): string {
+    config = { githubUsername: 'me' };
+    const repo = project.repository_id.split('__').at(-1)!;
+    const prUrl = `https://github.com/acme/${repo}/pull/${prNumber}`;
+    upsertPrStatus(db, {
+      prUrl,
+      owner: 'acme',
+      repo,
+      prNumber,
+      author: 'me',
+      title: `PR of ${repo}`,
+      state: 'open',
+      draft: false,
+      headBranch: `branch-${prNumber}`,
+      baseBranch: 'main',
+      checkRollupState: 'failure',
+      checks: [{ name: 'unit', source: 'check_run', status: 'completed', conclusion: 'failure' }],
+      reviewThreads: [
+        {
+          threadId: `thread-${repo}-${prNumber}`,
+          path: 'src/a.ts',
+          line: 4,
+          isResolved: false,
+          isOutdated: false,
+          comments: [{ commentId: `c-${repo}-${prNumber}`, author: 'rev', body: 'Fix this name' }],
+        },
+      ],
+      lastFetchedAt: new Date().toISOString(),
+      ...fields,
+    });
+    return prUrl;
+  }
+
+  function ignoreChecks(patterns: string[]): void {
+    const directory = path.join(tempDir, 'app', '.tim', 'config');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, 'tim.yml'),
+      `ciFix:\n  ignoredChecks: ${JSON.stringify(patterns)}\n`
+    );
+  }
+
+  test('reads the status of the PR of the right project', async () => {
+    addPr(app, 7);
+    const otherUrl = addPr(other, 7, { checkRollupState: null, checks: [], reviewThreads: [] });
+    const { agent } = await working();
+
+    const mine = await agent.request('ReadTimPrStatus', { project: String(app.id), prNumber: 7 });
+    expect(mine.text).toContain('PR of app');
+    expect(mine.text).toContain('- unit: failing (failure)');
+    expect(mine.text).toContain('Unresolved review threads: 1');
+    expect(mine.text).toContain('src/a.ts:4 (rev): Fix this name');
+    expect(mine.text).toContain('pr-fix: eligible');
+    expect(mine.text).toContain('ci-fix: eligible');
+
+    const theirs = await agent.request('ReadTimPrStatus', { prUrl: otherUrl });
+    expect(theirs.text).toContain('PR of other');
+    expect(theirs.text).toContain('Checks: unknown or none');
+    expect(theirs.text).toContain('Mergeable: unknown');
+    expect(theirs.text).toContain('pr-fix: not eligible: No unresolved review threads');
+    expect(theirs.text).toContain('ci-fix: not eligible');
+  });
+
+  test('reports a PR without stored status, and a project without Git', async () => {
+    const files = String(addProject('files', { kind: 'directory' }).id);
+    const { agent } = await working();
+
+    const unknown = await agent.request('ReadTimPrStatus', {
+      project: String(app.id),
+      prNumber: 99,
+    });
+    expect(unknown.text).toContain('tim has no status for this PR');
+    const noGit = await agent.request('ReadTimPrStatus', { project: files, prNumber: 1 });
+    expect(noGit.ok).toBe(false);
+    expect(noGit.text).toContain('directory project');
+    const start = await agent.request('StartTimPrAction', {
+      action: 'pr-fix',
+      project: files,
+      prNumber: 1,
+    });
+    expect(start.text).toContain('directory project');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  test('a project agent cannot use the PRs of another project', async () => {
+    const theirs = addPr(other, 2);
+    const { agent } = await working('project');
+
+    for (const reference of [{ prUrl: theirs }, { project: String(other.id), prNumber: 2 }]) {
+      for (const [tool, args] of [
+        ['ReadTimPrStatus', reference],
+        ['StartTimPrAction', { action: 'pr-fix', ...reference }],
+      ] as const) {
+        const result = await agent.request(tool, args);
+        expect(result.ok).toBe(false);
+        expect(result.text).toContain('only use the PRs of its own project');
+      }
+    }
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  test.each(['pr-fix', 'ci-fix'])('starts %s and tracks it to its result', async (action) => {
+    const prUrl = addPr(app, 7);
+    const { agent } = await working('project');
+    const args = { action, prNumber: 7, requestId: 'first' };
+
+    const started = await agent.request('StartTimPrAction', args);
+    expect(started.text).toContain('The work started.');
+    expect(spawn).toHaveBeenCalledTimes(1);
+    const id = launchId(started.text);
+
+    const run = new TestSession(server.manager, 'fix-run', {
+      command: action,
+      launchRequestId: id,
+    });
+    run.startAgent();
+    run.endTurn('The fix is pushed.');
+    run.disconnect();
+
+    const result = await agent.request('ReadTimAction', { launchId: id });
+    expect(result.text).toContain(`${action} of PR #7`);
+    expect(result.text).toContain(prUrl);
+    expect(result.text).toContain('State: finished');
+    expect(result.text).toContain('The fix is pushed.');
+    expect((await agent.request('ListTimActions')).text).toContain(`${action} of PR #7`);
+
+    const again = await agent.request('StartTimPrAction', args);
+    expect(again.text).toContain('tim did not start it again');
+    expect(again.text).toContain(id);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  test('refuses ci-fix when only ignored checks fail', async () => {
+    ignoreChecks(['unit']);
+    addPr(app, 7);
+    const { agent } = await working();
+
+    const status = await agent.request('ReadTimPrStatus', { project: String(app.id), prNumber: 7 });
+    expect(status.text).toContain('ignored by ciFix.ignoredChecks');
+    const result = await agent.request('StartTimPrAction', {
+      action: 'ci-fix',
+      project: String(app.id),
+      prNumber: 7,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.text).toContain('did not start: PR is not eligible for CI fix');
+    expect(result.text).toContain('Only checks that ciFix.ignoredChecks excludes fail: unit');
+    expect(spawn).not.toHaveBeenCalled();
+    expect((await agent.request('ListTimActions')).text).toContain('did not start any');
+  });
+
+  test('refuses a stack fix while a fix runs on another PR of the stack', async () => {
+    addPr(app, 1);
+    const upper = addPr(app, 2, { baseBranch: 'branch-1' });
+    new TestSession(server.manager, 'busy-run', { command: 'pr-fix', linkedPrUrl: upper });
+    const { agent } = await working();
+
+    const result = await agent.request('StartTimPrAction', {
+      action: 'pr-fix',
+      project: String(app.id),
+      prNumber: 1,
+      stack: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.text).toContain('The PR is busy.');
+    expect(result.text).toContain('busy-run');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  test('starts a PR fix on the required host, and refuses it while the host is offline', async () => {
+    addPr(app, 1);
+    addPr(app, 2);
+    const runner = await addRunner();
+    requireHost('laptop');
+    const { agent } = await working('project');
+
+    const started = await agent.request('StartTimPrAction', { action: 'pr-fix', prNumber: 1 });
+    expect(started.text).toContain('Host: Laptop');
+    expect(launches).toHaveLength(1);
+
+    await runner.close();
+    const refused = await agent.request('StartTimPrAction', { action: 'pr-fix', prNumber: 2 });
+    expect(refused.ok).toBe(false);
+    expect(refused.text).toContain('Host Laptop is offline.');
+    expect(launches).toHaveLength(1);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  test('a fourth PR fix in one turn starts only after the approval of the user', async () => {
+    for (const prNumber of [1, 2, 3, 4]) addPr(app, prNumber);
+    const { conversation, agent } = await working('project');
+
+    for (const prNumber of [1, 2, 3]) {
+      await agent.request('StartTimPrAction', { action: 'pr-fix', prNumber });
+    }
+    const proposal = await agent.request('StartTimPrAction', { action: 'pr-fix', prNumber: 4 });
+    const [card] = service.listApprovals(conversation.id);
+    expect(proposal.text).toContain(`Approval ID: ${card.id}`);
+    expect(spawn).toHaveBeenCalledTimes(3);
+    agent.endTurn('I wait.');
+
+    await service.decideApproval(conversation.id, card.id, 'approve');
+    await waitUntil(() => agent.inputs.length === 1);
+
+    expect(spawn).toHaveBeenCalledTimes(4);
+    expect((await agent.request('ListTimActions')).text).toContain('4 launches');
   });
 });

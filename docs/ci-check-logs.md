@@ -277,7 +277,9 @@ individual `pr_check_run` rows, because webhook ingest can drop `check_run` even
 before the PR row exists, while refresh always fills in the rollup. The rollup used is the
 _effective_ one from `withRequiredCheckRollupState()`, so a failing optional check does not offer
 the button. The server re-checks the same rule with `isCiFixEligibleForUsername()`
-(`src/lib/server/ci_fix_eligibility.ts`) and returns HTTP 400 when it does not hold.
+(`src/lib/server/ci_fix_eligibility.ts`) and returns HTTP 400 when it does not hold. The overseer and
+project agents can start the no-plan form with the same rules. See
+[PR status and PR actions](session-tools.md#pr-status-and-pr-actions).
 
 The fix can start on the server or on a runner host. The client hides or disables the button while a
 session is active, and the shared launch path blocks a second launch for the PR and its linked plans

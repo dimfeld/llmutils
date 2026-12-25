@@ -35,8 +35,10 @@ import {
   type startSessionsArgumentsSchema,
   type stopSessionArgumentsSchema,
   type startPlanActionArgumentsSchema,
-  type readPlanActionArgumentsSchema,
-  type cancelPlanActionArgumentsSchema,
+  type readActionArgumentsSchema,
+  type cancelActionArgumentsSchema,
+  type readPrStatusArgumentsSchema,
+  type startPrActionArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 
 import {
@@ -48,16 +50,28 @@ import {
 import { checkAgentAction, MAX_UNAPPROVED_SESSIONS } from './agent_action_policy.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
 import {
-  cancelPlanLaunch,
+  cancelAgentLaunch,
+  formatAgentLaunches,
+  readAgentLaunch,
+  trackAgentLaunchSession,
+  type AgentLaunchOrigin,
+} from './agent_launches.js';
+import {
   describePlanActionTarget,
-  findPlanLaunch,
-  formatPlanLaunches,
-  readPlanLaunch,
+  isPlanLaunchKnown,
   startPlanActions,
-  trackPlanLaunchSession,
   type PlanActionBatch,
-  type PlanActionOrigin,
 } from './agent_plan_actions.js';
+import {
+  describePrActionTarget,
+  isPrLaunchKnown,
+  resolvePrReference,
+  startPrAction,
+  type PrActionRequest,
+  type PrReference,
+  type ResolvedPr,
+} from './agent_pr_actions.js';
+import { formatPrStatus } from './agent_pr_status.js';
 import type { AgentConversationService } from './agent_conversations.js';
 import type { SessionData, SessionManager, SessionToolRequestEvent } from './session_manager.js';
 import { getSessionLastActivityMs } from './session_retention.js';
@@ -173,12 +187,12 @@ export class SessionToolService {
       manager.subscribe('session:new', ({ session }) => forget(session.connectionId)),
       manager.subscribe('session:disconnect', ({ session }) => {
         forget(session.connectionId);
-        trackPlanLaunchSession(this.deps, session);
+        trackAgentLaunchSession(this.deps, session);
       }),
       manager.subscribe('session:dismissed', ({ connectionId }) => forget(connectionId)),
       manager.subscribe('session:update', ({ session }) => {
         this.grant(session);
-        trackPlanLaunchSession(this.deps, session);
+        trackAgentLaunchSession(this.deps, session);
       }),
       manager.subscribe('session:tool-request', (request) => void this.handleRequest(request)),
     ];
@@ -298,22 +312,29 @@ export class SessionToolService {
         return this.deletePlan(caller, args as z.infer<typeof deletePlanArgumentsSchema>);
       case 'StartTimPlanAction':
         return this.startPlanAction(caller, args as z.infer<typeof startPlanActionArgumentsSchema>);
-      case 'ListTimPlanActions':
-        return formatPlanLaunches(this.deps, this.planActionOrigin(caller).conversationId);
-      case 'ReadTimPlanAction': {
-        const { launchId, maxCharacters } = args as z.infer<typeof readPlanActionArgumentsSchema>;
-        return readPlanLaunch(
+      case 'ReadTimPrStatus':
+        return formatPrStatus(
+          this.deps.db,
+          this.resolvePr(caller, args as z.infer<typeof readPrStatusArgumentsSchema>)
+        );
+      case 'StartTimPrAction':
+        return this.startPrAction(caller, args as z.infer<typeof startPrActionArgumentsSchema>);
+      case 'ListTimActions':
+        return formatAgentLaunches(this.deps, this.actionOrigin(caller).conversationId);
+      case 'ReadTimAction': {
+        const { launchId, maxCharacters } = args as z.infer<typeof readActionArgumentsSchema>;
+        return readAgentLaunch(
           this.deps,
-          this.planActionOrigin(caller).conversationId,
+          this.actionOrigin(caller).conversationId,
           launchId,
           maxCharacters
         );
       }
-      case 'CancelTimPlanAction':
-        return cancelPlanLaunch(
+      case 'CancelTimAction':
+        return cancelAgentLaunch(
           this.deps,
-          this.planActionOrigin(caller).conversationId,
-          (args as z.infer<typeof cancelPlanActionArgumentsSchema>).launchId
+          this.actionOrigin(caller).conversationId,
+          (args as z.infer<typeof cancelActionArgumentsSchema>).launchId
         );
       case 'ListTimProjects':
         return this.adminTools(caller).listProjects();
@@ -369,7 +390,7 @@ export class SessionToolService {
     });
   }
 
-  private planActionOrigin(caller: Caller): PlanActionOrigin {
+  private actionOrigin(caller: Caller): AgentLaunchOrigin {
     const conversation = getAgentConversationByChatId(this.deps.db, caller.row.chat_id);
     if (!conversation) throw new Error(NO_PERMISSION_ERROR);
     return { conversationId: conversation.id, chatId: caller.row.chat_id };
@@ -391,10 +412,10 @@ export class SessionToolService {
       provider: args.provider ?? null,
       callerRequestId: args.requestId ?? null,
     };
-    const origin = this.planActionOrigin(caller);
+    const origin = this.actionOrigin(caller);
     // A repeated request starts nothing, so it needs no approval.
     const fresh = planUuids.filter(
-      (planUuid) => !findPlanLaunch(this.deps, origin.conversationId, batch, planUuid)
+      (planUuid) => !isPlanLaunchKnown(this.deps, origin.conversationId, batch, planUuid)
     );
     if (fresh.length === 0) return (await startPlanActions(this.deps, batch, origin)).text;
 
@@ -412,6 +433,50 @@ export class SessionToolService {
     const { text, failed } = await startPlanActions(this.deps, batch, origin);
     gate.release(failed);
     return text;
+  }
+
+  /** `toolSetOf()` permits the PR tools only for agents. */
+  private resolvePr(caller: Caller, reference: PrReference): ResolvedPr {
+    const { access } = caller;
+    if (access.kind !== 'all' && access.kind !== 'project') throw new Error(NO_PERMISSION_ERROR);
+    return resolvePrReference(
+      this.deps.db,
+      reference,
+      access.kind === 'project' ? access.projectId : null
+    );
+  }
+
+  private async startPrAction(
+    caller: Caller,
+    args: z.infer<typeof startPrActionArgumentsSchema>
+  ): Promise<string> {
+    const { db } = this.deps;
+    const { project, prNumber } = this.resolvePr(caller, args);
+    if (args.stack && args.action !== 'pr-fix') throw new Error('Only pr-fix can fix a stack.');
+    const request: PrActionRequest = {
+      action: args.action,
+      projectId: project.id,
+      prNumber,
+      hostId: args.host ? resolveHostReference(db, args.host).host_id : null,
+      stack: args.stack ?? false,
+      callerRequestId: args.requestId ?? null,
+    };
+    const origin = this.actionOrigin(caller);
+    // A repeated request starts nothing, so it needs no approval.
+    if (isPrLaunchKnown(this.deps, origin.conversationId, request)) {
+      return startPrAction(this.deps, request, origin);
+    }
+
+    const gate = this.gateStarts(caller, [describePrActionTarget(db, request)]);
+    if (gate.needsApproval) {
+      return gate.propose('start_pr_actions', request, 'Pull requests in this request: 1.');
+    }
+    try {
+      return await startPrAction(this.deps, request, origin);
+    } catch (err) {
+      gate.release(1);
+      throw err;
+    }
   }
 
   /** The project and host tools. The check is on each call, also for a direct tool name. */
@@ -605,7 +670,7 @@ export class SessionToolService {
   ): {
     needsApproval: boolean;
     propose: (
-      operation: 'start_sessions' | 'start_plan_actions',
+      operation: 'start_sessions' | 'start_plan_actions' | 'start_pr_actions',
       payload: unknown,
       size: string
     ) => Promise<string>;
