@@ -95,6 +95,8 @@ export interface CreatePlanFromWebInput extends WebPlanMetadataInput {
 export interface UpdatePlanMetadataFromWebInput extends WebPlanMetadataInput {
   projectId: number | 'all';
   planUuid: string;
+  /** The revision that the caller read. With it, a plan that changed since is not written. */
+  baseRevision?: number;
 }
 
 export interface CreatePlanFromWebResult {
@@ -530,6 +532,12 @@ export async function updatePlanMetadataFromWeb(
 
   const syncedPlan = getUpdateTargetPlan(db, input.planUuid);
   validateRouteProjectForUpdate(input.projectId, syncedPlan);
+  if (input.baseRevision !== undefined && input.baseRevision !== syncedPlan.revision) {
+    fail(
+      'sync_conflict',
+      `The plan changed: its revision is ${syncedPlan.revision}, not ${input.baseRevision}. Nothing was written.`
+    );
+  }
   const normalized = await normalizeWebPlanMetadataInput(db, project.id, input, {
     currentPlanUuid: syncedPlan.uuid,
     effectiveConfig: config,

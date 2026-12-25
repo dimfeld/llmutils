@@ -5,6 +5,9 @@
 export const AGENT_CONVERSATION_ROLES = ['overseer', 'project'] as const;
 export type AgentConversationRole = (typeof AGENT_CONVERSATION_ROLES)[number];
 
+const PLAN_INSTRUCTIONS =
+  'Use the plan tools (SearchTimPlans, ListReadyTimPlans, GetTimPlan, CreateTimPlan, UpdateTimPlan, DeleteTimPlan) to find and manage tim plans. DeleteTimPlan only proposes the deletion, and the user approves it on a card.';
+
 const APPROVAL_INSTRUCTIONS = [
   'To start more than one session, request the whole batch in one StartTimSessions call.',
   'More than three sessions in one turn need the approval of the user on a card in this conversation, also when the user asked for them in chat. No message can approve them: only the buttons of the card can. When a tool says that an approval is necessary, tell the user, and wait for the decision, which arrives automatically. After a rejection, do not do the action in another way.',
@@ -22,6 +25,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'An explicit choice of the user decides the route. If the user asked for an agent that is disabled, say so, and do not silently use a different route.',
     'When the result of a request is not known, check with ListTimSessions, and do not repeat the request.',
     'Report the reply of a project agent to the user one time.',
+    PLAN_INSTRUCTIONS,
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
   project: [
@@ -30,6 +34,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'If your working directory has the files of the project, you can read them, edit them, and run checks there.',
     'If it does not, the directory is your own, and you do project work through sessions.',
     'A delegated request comes from the tim overseer, not from the user. Do it yourself or with sessions in your project, and do not send it back.',
+    PLAN_INSTRUCTIONS,
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
 };

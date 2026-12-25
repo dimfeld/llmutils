@@ -1,3 +1,5 @@
+import type { Database } from 'bun:sqlite';
+
 import { getDatabase } from './db/database.js';
 import {
   getPlanDependenciesByProject,
@@ -34,14 +36,17 @@ function parseOptionalReviewIssues(value: string | null): PlanSchema['reviewIssu
   return JSON.parse(value) as PlanSchema['reviewIssues'];
 }
 
-function resolveUuidToPlanId(uuid: string, uuidToPlanId?: Map<string, number>): number | undefined {
+function resolveUuidToPlanId(
+  uuid: string,
+  uuidToPlanId?: Map<string, number>,
+  database?: Database
+): number | undefined {
   const mappedPlanId = uuidToPlanId?.get(uuid);
   if (typeof mappedPlanId === 'number') {
     return mappedPlanId;
   }
 
-  const db = getDatabase();
-  return getPlanByUuid(db, uuid)?.plan_id;
+  return getPlanByUuid(database ?? getDatabase(), uuid)?.plan_id;
 }
 
 /**
@@ -60,15 +65,19 @@ export function planRowToSchemaInput(
   }>,
   dependencyUuids: string[],
   tags: string[],
-  uuidToPlanId?: Map<string, number>
+  uuidToPlanId?: Map<string, number>,
+  /** The database for a UUID that is not in the map. The default is the tim database. */
+  db?: Database
 ): PlanSchema {
-  const parent = row.parent_uuid ? resolveUuidToPlanId(row.parent_uuid, uuidToPlanId) : undefined;
+  const parent = row.parent_uuid
+    ? resolveUuidToPlanId(row.parent_uuid, uuidToPlanId, db)
+    : undefined;
   const basePlan = row.base_plan_uuid
-    ? resolveUuidToPlanId(row.base_plan_uuid, uuidToPlanId)
+    ? resolveUuidToPlanId(row.base_plan_uuid, uuidToPlanId, db)
     : undefined;
 
   const dependencies = dependencyUuids
-    .map((uuid) => resolveUuidToPlanId(uuid, uuidToPlanId))
+    .map((uuid) => resolveUuidToPlanId(uuid, uuidToPlanId, db))
     .filter((id): id is number => typeof id === 'number')
     .toSorted((a, b) => a - b);
 
@@ -138,13 +147,18 @@ export function loadPlansFromDb(_searchDir: string, repositoryId: string): Plans
     return { plans: new Map(), duplicates: {} };
   }
 
-  const rows = getPlansByProject(db, project.id);
+  return loadProjectPlans(db, project.id);
+}
+
+/** All plans of a project, by plan number. */
+export function loadProjectPlans(db: Database, projectId: number): PlansLoadResult {
+  const rows = getPlansByProject(db, projectId);
   if (rows.length === 0) {
     return { plans: new Map(), duplicates: {} };
   }
 
   const tagsByPlanUuid = new Map<string, string[]>();
-  const tagsByProject = getPlanTagsByProject(db, project.id);
+  const tagsByProject = getPlanTagsByProject(db, projectId);
   for (const tagRow of tagsByProject) {
     const list = tagsByPlanUuid.get(tagRow.plan_uuid) ?? [];
     list.push(tagRow.tag);
@@ -160,7 +174,7 @@ export function loadPlansFromDb(_searchDir: string, repositoryId: string): Plans
     string,
     Array<{ uuid?: string; title: string; description: string; done: boolean; revision?: number }>
   >();
-  const taskRows = getPlanTasksByProject(db, project.id);
+  const taskRows = getPlanTasksByProject(db, projectId);
   for (const taskRow of taskRows) {
     const list = tasksByPlanUuid.get(taskRow.plan_uuid) ?? [];
     list.push({
@@ -174,7 +188,7 @@ export function loadPlansFromDb(_searchDir: string, repositoryId: string): Plans
   }
 
   const dependencyUuidsByPlanUuid = new Map<string, string[]>();
-  const dependencyRows = getPlanDependenciesByProject(db, project.id);
+  const dependencyRows = getPlanDependenciesByProject(db, projectId);
   for (const dependencyRow of dependencyRows) {
     const list = dependencyUuidsByPlanUuid.get(dependencyRow.plan_uuid) ?? [];
     list.push(dependencyRow.depends_on_uuid);
@@ -194,7 +208,8 @@ export function loadPlansFromDb(_searchDir: string, repositoryId: string): Plans
       tasksByPlanUuid.get(row.uuid) ?? [],
       dependencyUuidsByPlanUuid.get(row.uuid) ?? [],
       tagsByPlanUuid.get(row.uuid) ?? [],
-      planUuidToId
+      planUuidToId,
+      db
     );
 
     plans.set(row.plan_id, plan);

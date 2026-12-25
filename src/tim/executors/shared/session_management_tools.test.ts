@@ -30,11 +30,14 @@ describe('session management tools', () => {
     const managerNames = getSessionManagementTools('manager').map((tool) => tool.name);
     expect(managerNames).toEqual(
       SESSION_MANAGEMENT_TOOL_NAMES.filter(
-        (name) => name !== 'StartTimSessions' && name !== 'DelegateToTimAgent'
+        (name) =>
+          name !== 'StartTimSessions' && name !== 'DelegateToTimAgent' && !/TimPlans?$/.test(name)
       )
     );
     const agentNames = getSessionManagementTools('agent').map((tool) => tool.name);
-    expect(agentNames).toEqual([...managerNames, 'StartTimSessions']);
+    expect(agentNames).toEqual(
+      SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'DelegateToTimAgent')
+    );
     const overseer = { toolSet: 'overseer' } as const;
     expect(getSessionManagementTools(overseer.toolSet).map((tool) => tool.name)).toEqual([
       ...agentNames,
