@@ -10,6 +10,8 @@ import {
   type CodexAppServerMode,
   type PersistentThreadOptions,
 } from './codex_runner.js';
+import type { CodexDynamicToolProvider } from './app_server_dynamic_tools.js';
+import type { DeferredAgentInputAdapter } from '../../agent_messaging/agent_input_adapter.js';
 
 /**
  * Execute bare mode: single prompt with no orchestration or subagents.
@@ -38,6 +40,9 @@ export async function executeBareMode(
     /** Run in the read-only sandbox, and decline all approval requests. */
     readOnly?: boolean;
     persistentThread?: PersistentThreadOptions;
+    /** Agent tools of the root, and the input for the messages of its subagents. */
+    dynamicToolProvider?: CodexDynamicToolProvider;
+    orchestratorInputAdapter?: DeferredAgentInputAdapter;
   }
 ): Promise<void | ExecutorOutput> {
   // The directory of an agent conversation can be inside an unrelated repository.
@@ -63,6 +68,10 @@ export async function executeBareMode(
       : {}),
     ...(options?.readOnly === true ? { readOnly: true } : {}),
     ...(options?.persistentThread ? { persistentThread: options.persistentThread } : {}),
+    ...(options?.dynamicToolProvider ? { dynamicToolProvider: options.dynamicToolProvider } : {}),
+    ...(options?.orchestratorInputAdapter
+      ? { orchestratorInputAdapter: options.orchestratorInputAdapter }
+      : {}),
   } as const;
 
   const output = await executeCodexStep(contextContent, cwd, timConfig, codexStepOptions);

@@ -202,7 +202,7 @@ export class PersistentClaudeSessionRuntime {
     resultText: string | undefined
   ): void {
     this.settledResultText = resultText;
-    this.notifyObservers((observer) => observer.turnComplete());
+    this.notifyObservers((observer) => observer.turnComplete(successful));
     this.options.debugLog(
       `Claude ${this.options.label} persistent turn ${generation} settled (${successful ? 'success' : 'failure'})`
     );

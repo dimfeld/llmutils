@@ -1,8 +1,25 @@
 import * as z from 'zod/v4';
 
-export const AGENT_TYPES = ['implementer', 'tester', 'tdd-tests', 'reviewer'] as const;
+export const AGENT_TYPES = [
+  'implementer',
+  'tester',
+  'tdd-tests',
+  'reviewer',
+  'researcher',
+] as const;
 export type AgentType = (typeof AGENT_TYPES)[number];
 export const agentTypeSchema = z.enum(AGENT_TYPES);
+
+/** The types that a `tim agent` session can start. */
+export const PLAN_AGENT_TYPES = [
+  'implementer',
+  'tester',
+  'tdd-tests',
+  'reviewer',
+] as const satisfies readonly AgentType[];
+
+/** The only types that an agent conversation can start. */
+export const RESEARCH_AGENT_TYPES = ['researcher'] as const satisfies readonly AgentType[];
 
 export const AGENT_EXECUTORS = ['claude-code', 'codex-cli'] as const;
 export type AgentExecutor = (typeof AGENT_EXECUTORS)[number];
@@ -48,6 +65,19 @@ export const AGENT_TOOL_DESCRIPTIONS = {
   FinishTimAgent:
     'Finish your own subagent assignment. It cannot finish another agent. `message` is an optional final result delivered to the orchestrator before this call returns. The orchestrator can use the result while the agent closes. A later terminal notification reports shutdown status. Returns the `finishing` state.',
 } as const satisfies Readonly<Record<AgentToolName, string>>;
+
+/**
+ * The model-facing description of a tool. An agent conversation can start researchers only, so
+ * `researchOnly` replaces the description of StartTimAgent.
+ */
+const RESEARCH_START_AGENT_DESCRIPTION =
+  'Start a research subagent and return immediately without waiting for it to finish. `type` must be `researcher`: it reads and searches, and does not edit files. `executor` is claude-code or codex-cli. `initialMessage` is the question, with the context that the researcher needs. `name` is optional: lowercase letters, digits, and hyphens, at most 48 characters, and `orchestrator` is reserved. The result, or the reason of a failure, arrives later as a message in this conversation, so do not wait or poll for it. Fails when 3 research subagents are active.';
+
+export function getAgentToolDescription(toolName: AgentToolName, researchOnly = false): string {
+  return researchOnly && toolName === 'StartTimAgent'
+    ? RESEARCH_START_AGENT_DESCRIPTION
+    : AGENT_TOOL_DESCRIPTIONS[toolName];
+}
 
 export function getAgentToolNames(role: AgentRuntimeRole): readonly AgentToolName[] {
   return role === 'orchestrator' ? ORCHESTRATOR_AGENT_TOOL_NAMES : SUBAGENT_AGENT_TOOL_NAMES;
@@ -112,6 +142,8 @@ export const stopAgentAcknowledgementSchema = z.enum(STOP_AGENT_ACKNOWLEDGEMENTS
 export const ORCHESTRATOR_AGENT_NAME = 'orchestrator' as const;
 export const MAX_AGENT_NAME_LENGTH = 48;
 export const MAX_SUBAGENTS_PER_SESSION = 8;
+/** The research subagents that one agent conversation process can run at the same time. */
+export const MAX_RESEARCH_SUBAGENTS = 3;
 export const MAX_AGENT_MESSAGE_BYTES = 65_536;
 export const MAX_PENDING_MESSAGES_PER_RECIPIENT = 100;
 /** Finish, graceful stop, and provider End escalate after this much output inactivity. */
@@ -165,6 +197,16 @@ export const startAgentArgumentsSchema = z
   })
   .strict();
 export type StartAgentArguments = z.infer<typeof startAgentArgumentsSchema>;
+
+/**
+ * The schema that the model sees. It lists only the types that the session can start. Calls are
+ * validated with `startAgentArgumentsSchema`, so the manager can refuse a type with a clear error.
+ */
+export function getStartAgentInputSchema(researchOnly = false) {
+  return startAgentArgumentsSchema.extend({
+    type: z.enum(researchOnly ? RESEARCH_AGENT_TYPES : PLAN_AGENT_TYPES),
+  });
+}
 
 export const startAgentResultSchema = z
   .object({

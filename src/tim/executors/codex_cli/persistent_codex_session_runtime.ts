@@ -89,7 +89,9 @@ export class PersistentCodexSessionRuntime {
 
   public async initialize(callbacks: PersistentCodexRuntimeCallbacks): Promise<void> {
     this.callbacks = callbacks;
-    const allowAllTools = ['true', '1'].includes(process.env.ALLOW_ALL_TOOLS || '');
+    const identity = this.options.identity;
+    const readOnly = identity.role === 'subagent' && identity.type === 'researcher';
+    const allowAllTools = !readOnly && ['true', '1'].includes(process.env.ALLOW_ALL_TOOLS || '');
     const writableRoots = [this.options.cwd];
     if (
       this.options.timConfig.isUsingExternalStorage &&
@@ -99,11 +101,12 @@ export class PersistentCodexSessionRuntime {
       writableRoots.push(this.options.timConfig.externalRepositoryConfigDir);
     }
 
-    const approvalPolicy = allowAllTools ? 'never' : undefined;
-    const sandbox = allowAllTools ? 'danger-full-access' : undefined;
+    const approvalPolicy = allowAllTools || readOnly ? 'never' : undefined;
+    const sandbox = readOnly ? 'read-only' : allowAllTools ? 'danger-full-access' : undefined;
     const approvalHandler = createApprovalHandler({
-      sandboxAllowsFileWrites: !allowAllTools,
-      writableRoots,
+      sandboxAllowsFileWrites: !allowAllTools && !readOnly,
+      writableRoots: readOnly ? [] : writableRoots,
+      ...(readOnly ? { declineAll: true } : {}),
     });
 
     await this.createOutputTunnel();
@@ -334,7 +337,7 @@ export class PersistentCodexSessionRuntime {
 
   private buildThreadStartParams(
     approvalPolicy: string | undefined,
-    sandbox: 'danger-full-access' | undefined
+    sandbox: ThreadStartParams['sandbox']
   ): ThreadStartParams {
     const provider = this.options
       .dynamicToolProvider as CodexDynamicToolProvider<CodexAgentToolContext>;

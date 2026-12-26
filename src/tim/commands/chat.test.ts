@@ -1,3 +1,4 @@
+import type { ExecutorCommonOptions } from '../executors/types.js';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -264,6 +265,44 @@ describe('handleChatCommand', () => {
         });
       }
     );
+
+    test.each(['codex', 'claude'])(
+      'gives a %s conversation the research subagents, and closes them',
+      async (executor) => {
+        let during: ExecutorCommonOptions | undefined;
+        mockExecutorExecute.mockImplementationOnce(async () => {
+          during = vi.mocked(buildExecutorAndLog).mock.calls[0]![1];
+        });
+
+        await handleChatCommand('hello', { ...options, executor }, {});
+
+        expect(during?.persistentThread?.developerInstructions).toContain('research subagents');
+        expect(during?.claudeAgentToolContext).toMatchObject({ researchOnly: true });
+        expect(
+          during?.codexDynamicToolProvider?.definitions.map((definition) => definition.name)
+        ).toContain('StartTimAgent');
+        expect(during?.orchestratorInputAdapter).toBeDefined();
+        expect(during?.claudePermissionPromptCoordinator).toBeDefined();
+        expect(during?.hasActiveCollaborativeSubagents?.()).toBe(false);
+        // A closed manager refuses each start.
+        await expect(
+          during!.claudeAgentToolContext!.dispatcher.startAgent(
+            during!.claudeAgentToolContext!.caller,
+            { type: 'researcher', executor: 'codex-cli', initialMessage: 'late' }
+          )
+        ).rejects.toMatchObject({ code: 'manager_closed' });
+      }
+    );
+
+    test('gives a plain chat no subagent tools', async () => {
+      await handleChatCommand('hello', { executor: 'codex', projectChatId }, {});
+
+      const shared = vi.mocked(buildExecutorAndLog).mock.calls[0]![1];
+      expect(shared.claudeAgentToolContext).toBeUndefined();
+      expect(shared.codexDynamicToolProvider).toBeUndefined();
+      expect(shared.orchestratorInputAdapter).toBeUndefined();
+      expect(shared.persistentThread).toBeUndefined();
+    });
 
     test.each(['codex', 'claude'])(
       'gives a fresh %s thread the current memory index',

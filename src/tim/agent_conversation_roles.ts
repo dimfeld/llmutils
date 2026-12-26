@@ -1,3 +1,4 @@
+import { MAX_RESEARCH_SUBAGENTS } from './agent_messaging/contracts.js';
 /**
  * The roles of the agents whose conversations the server owns. `tim chat --agent-conversation`
  * gets the role, and the role decides the developer instructions of the provider thread.
@@ -39,3 +40,11 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
 };
+
+/** For both roles. The tools and limits are in `CollaborativeAgentSession`. */
+export const RESEARCH_SUBAGENT_INSTRUCTIONS = [
+  'You can start research subagents with StartTimAgent and the type `researcher`, to read code, documents, or the web without filling your own context.',
+  `A research subagent is read-only and belongs to this conversation. At most ${MAX_RESEARCH_SUBAGENTS} can run at a time.`,
+  'Its result or failure arrives later as a message in this conversation. Do not wait or poll for it: end your turn, and report to the user when the message arrives.',
+  'For project work that changes something, use StartTimSession instead.',
+].join('\n');

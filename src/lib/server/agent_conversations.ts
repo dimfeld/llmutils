@@ -136,6 +136,8 @@ const ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   'agent_session_end',
   'prompt_request',
   'prompt_answered',
+  // The idle time starts again when research ends.
+  'research_agents',
 ]);
 
 /** The agent that a conversation belongs to. */
@@ -1239,6 +1241,7 @@ export class AgentConversationService {
     const history = readTurnHistory(session.messages);
     if (!history.agentStarted || history.current) return true;
     if (this.approvals.isOpen(conversation.id)) return true;
+    if (hasActiveResearch(session.messages)) return true;
     const { db, hub } = this.deps;
     if (listWaitingManagedLaunchesOfParent(db, conversation.chat_id!).length > 0) return true;
     return listChildLaunchedChats(db, conversation.chat_id!).some((row) =>
@@ -1332,6 +1335,17 @@ function taskTitle(content: string): string {
 function isMainAgent({ agentName, fromTunnel }: DisplayMessage): boolean {
   // A root session gives its own output the name of the orchestrator.
   return !fromTunnel && (agentName === undefined || agentName === ORCHESTRATOR_AGENT_NAME);
+}
+
+/** The latest report of the process about its research subagents. */
+function hasActiveResearch(messages: readonly DisplayMessage[]): boolean {
+  const report = messages.findLast((message) => message.rawType === 'research_agents');
+  const body = report?.body;
+  return (
+    body?.type === 'structured' &&
+    body.message.type === 'research_agents' &&
+    body.message.active > 0
+  );
 }
 
 function findLastError(messages: readonly DisplayMessage[]): string | null {

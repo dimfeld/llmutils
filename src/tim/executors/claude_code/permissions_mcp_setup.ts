@@ -774,6 +774,7 @@ export async function setupPermissionsMcp(
           caller: Object.freeze({ ...options.agentToolContext.caller }),
           allowedTools: new Set(options.agentToolContext.allowedTools),
           dispatcher: options.agentToolContext.dispatcher,
+          researchOnly: options.agentToolContext.researchOnly,
         };
   const allowedToolsMap = parseAllowedToolsList(options.allowedTools);
 

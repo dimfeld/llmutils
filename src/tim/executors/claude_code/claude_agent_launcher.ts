@@ -41,6 +41,23 @@ export function createClaudeAgentLauncher(options: ClaudeAgentLauncherOptions): 
         dispatcher: options.dispatcher,
       };
 
+      // A researcher is read-only. Claude has no sandbox, so it gets no tools that edit files.
+      const readOnlyOptions: ClaudeCodeSubprocessOptions =
+        request.identity.type === 'researcher'
+          ? {
+              allowAllTools: false,
+              disallowedTools: [
+                ...(configuredOptions.disallowedTools ?? []),
+                'Edit',
+                'MultiEdit',
+                'Write',
+                'NotebookEdit',
+              ],
+              // Without this, no one can answer a permission request of a web search.
+              permissionsMcp: { ...configuredOptions.permissionsMcp, enabled: true },
+            }
+          : {};
+
       return await runClaudeSubprocess({
         mode: CLAUDE_PERSISTENT_AGENT_MODE,
         prompt: request.preparedExecution.prompt,
@@ -53,6 +70,7 @@ export function createClaudeAgentLauncher(options: ClaudeAgentLauncherOptions): 
         ),
         claudeCodeOptions: {
           ...configuredOptions,
+          ...readOnlyOptions,
           agentToolContext,
           permissionPromptCoordinator: options.permissionPromptCoordinator,
         },

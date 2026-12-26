@@ -86,6 +86,9 @@ mailbox is ready.
 | `agentLauncher`                  | Provider-neutral launch boundary                                           |
 | `orchestratorInputAdapter`       | Input boundary for messages addressed to `orchestrator`                    |
 | `scheduler`                      | Clock and timers for stop inactivity; defaults to the production scheduler |
+| `allowedAgentTypes`              | Types that `startAgent()` accepts; defaults to the four plan types         |
+| `maxSubagents`                   | Limit of active subagents; defaults to `MAX_SUBAGENTS_PER_SESSION` (8)     |
+| `onSubagentCountChange`          | Receives the new number of active subagents after each change              |
 
 Injected generators are what make concurrency, collision, and exhaustion tests
 deterministic. The manager reads no global mutable state and never mutates
@@ -143,7 +146,7 @@ boundaries. `orchestrator` is reserved for every subagent request.
   the complete name, so a slug such as `-worker` cannot form `tester--worker`.
 
 `AgentDirectory.reserve()` is one synchronous critical section. It counts
-nonterminal subagents, enforces `MAX_SUBAGENTS_PER_SESSION` (8), selects the
+nonterminal subagents, enforces `maxSubagents`, selects the
 name, allocates the opaque ID, and inserts the `starting` record into both the
 ID and name maps **before any `await`**. Two concurrent starts competing for the
 last slot therefore cannot both succeed. If future work needs an asynchronous
@@ -165,7 +168,8 @@ Order, which is behavior rather than style:
 2. Resolve the caller against the directory and require role `orchestrator`.
    Anything else fails with `not_authorized` **before** any allocation. Matching
    the name `orchestrator` is not sufficient — the stable ID must resolve.
-3. Validate type, executor, initial message, and custom name.
+3. Validate type, executor, initial message, and custom name. A type that is
+   not in `allowedAgentTypes` fails with `agent_type_not_allowed`.
 4. Reserve name, ID, and slot synchronously in state `starting`.
 5. Prepare through `AgentPreparation`, then confirm the prepared type and
    executor match the reservation.
@@ -187,6 +191,19 @@ await the original registration or launch promise. Late cleanup has a bounded
 timeout, and the reservation is released without waiting for an unresolved
 provider launch. Failures surface as `launch_failed`, except a manager close
 during startup, which surfaces as `manager_closed`.
+
+## Research subagents
+
+The `researcher` type answers one question and does not change files. It needs no
+plan: `createResearchAgentPreparation()` builds it from the question and the
+working directory. An [agent conversation](agent-conversations.md#research) uses
+`allowedAgentTypes: ['researcher']` and `maxSubagents: 3`. `tim agent` does not
+allow this type.
+
+A provider agent stays idle after a turn. A researcher does not: at the end of
+its turn, the lifecycle controller finishes it, and the root gets one terminal
+notification with the final message. A failed turn gives a `provider-failure`
+notification.
 
 ## ListTimAgents
 
@@ -529,7 +546,8 @@ Implementer, tester, and TDD-test agents delegate to
 `prepareSubagentExecution()` from the subagent launch service. Reviewers require
 an injected `prepareReviewer` hook for collaborative, read-only review context;
 this path never calls the formal review handler. `PreparedAgentExecution` is the
-prepared subagent execution widened to allow the shared `reviewer` type.
+prepared subagent execution widened to allow the shared `reviewer` type, with
+optional plan fields. This preparer refuses `researcher`.
 
 ## Lifecycle ownership
 

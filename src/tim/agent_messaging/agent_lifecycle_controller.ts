@@ -164,6 +164,7 @@ export class AgentLifecycleController {
   private disposed = false;
   private finishResultDelivery: Promise<void> | undefined;
   private finishResultDelivered = false;
+  private turnFailed = false;
   private idleHeartbeat: IdleHeartbeatState | undefined;
 
   public constructor(private readonly options: AgentLifecycleControllerOptions) {}
@@ -212,7 +213,7 @@ export class AgentLifecycleController {
       outputActivity: (): void => this.handleOutputActivity(),
       completedAssistantMessage: (message: string): void =>
         this.handleCompletedAssistantMessage(message),
-      turnComplete: (): void => this.handleTurnComplete(),
+      turnComplete: (successful?: boolean): void => this.handleTurnComplete(successful),
       shutdownRequested: (): void => this.handleProviderShutdownRequest(),
       exit: (classification, error): void => this.handleProviderExit(classification, error),
     };
@@ -497,10 +498,11 @@ export class AgentLifecycleController {
     this.handleOutputActivity();
   }
 
-  private handleTurnComplete(): void {
+  private handleTurnComplete(successful = true): void {
     if (!this.isCurrent() || this.providerExit !== undefined || this.terminal.terminalClaimed)
       return;
     this.noteIdleHeartbeatActivity();
+    this.finishResearchTurn(successful);
     if (this.options.record.state !== 'finishing' || !this.terminal.finishRequested) return;
     if (this.terminal.closeAfterTurnRequested || this.providerLifecycle === undefined) return;
 
@@ -522,6 +524,20 @@ export class AgentLifecycleController {
     } catch (error) {
       this.logDiagnostic('close-after-turn request', error);
     }
+  }
+
+  /**
+   * A researcher has one assignment, so the end of its turn is the end of its run, also without
+   * FinishTimAgent. An idle researcher would never report, and would keep its conversation awake.
+   */
+  private finishResearchTurn(successful: boolean): void {
+    if (this.options.record.type !== 'researcher') return;
+    this.turnFailed ||= !successful;
+    if (this.phase.kind !== 'none') return;
+    this.options.record.state = 'finishing';
+    this.stopIdleHeartbeat();
+    this.terminal.finishRequested = true;
+    this.startShutdownDeadline();
   }
 
   private handleProviderExit(
@@ -546,7 +562,7 @@ export class AgentLifecycleController {
   }
 
   private selectTerminalCause(event: AgentProviderExit): TerminalNotificationCause {
-    if (event.classification === 'failed') return 'provider-failure';
+    if (event.classification === 'failed' || this.turnFailed) return 'provider-failure';
     if (event.classification === 'natural') {
       if (
         this.terminal.finishRequested &&

@@ -41,7 +41,7 @@ import {
 
 describe('agent messaging enum contracts', () => {
   test('defines the exact agent types, executors, roles, states, and acknowledgements', () => {
-    expect(AGENT_TYPES).toEqual(['implementer', 'tester', 'tdd-tests', 'reviewer']);
+    expect(AGENT_TYPES).toEqual(['implementer', 'tester', 'tdd-tests', 'reviewer', 'researcher']);
     expect(AGENT_EXECUTORS).toEqual(['claude-code', 'codex-cli']);
     expect(AGENT_RUNTIME_ROLES).toEqual(['orchestrator', 'subagent']);
     expect(AGENT_LIFECYCLE_STATES).toEqual([

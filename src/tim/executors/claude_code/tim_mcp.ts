@@ -42,7 +42,8 @@ import {
   finishAgentArgumentsSchema,
   listAgentsArgumentsSchema,
   sendAgentMessageArgumentsSchema,
-  startAgentArgumentsSchema,
+  getAgentToolDescription,
+  getStartAgentInputSchema,
   stopAgentArgumentsSchema,
 } from '../../agent_messaging/contracts.js';
 import { formatLogData } from '../../../logging/common.js';
@@ -62,6 +63,8 @@ export interface ClaudeMcpServerOptions {
   readonly interactiveApprovalEnabled?: boolean;
   /** Untrusted child-side discoverability list supplied by the parent. */
   readonly agentToolNames?: readonly string[];
+  /** StartTimAgent can start researchers only. */
+  readonly researchOnly?: boolean;
   /** Whether the `EndTimSession` session-control tool should be advertised. */
   readonly endSessionToolEnabled?: boolean;
   /** Whether the `ShowImage` tool should be advertised. */
@@ -467,8 +470,8 @@ export function createClaudeMcpServer(options: ClaudeMcpServerOptions = {}): Cla
   if (requestedToolNames.has('StartTimAgent')) {
     addAgentTool(server, toolNames, toolDescriptions, toolExecutors, 'StartTimAgent', {
       name: 'StartTimAgent',
-      description: AGENT_TOOL_DESCRIPTIONS.StartTimAgent,
-      parameters: startAgentArgumentsSchema,
+      description: getAgentToolDescription('StartTimAgent', options.researchOnly),
+      parameters: getStartAgentInputSchema(options.researchOnly),
       execute: async (input) =>
         modelVisibleAgentResult(await requestAgentToolFromParent('StartTimAgent', input)),
     });
@@ -623,6 +626,7 @@ function parseServerOptions(value: string | undefined): ClaudeMcpServerOptions {
           ? undefined
           : record.interactiveApprovalEnabled === true,
       agentToolNames,
+      researchOnly: record.researchOnly === true,
       endSessionToolEnabled: record.endSessionToolEnabled === true,
       showImageToolEnabled: record.showImageToolEnabled === true,
       sessionToolSet: SESSION_TOOL_SETS.find((toolSet) => toolSet === record.sessionToolSet),

@@ -17,8 +17,13 @@ import { startSessionTitleGeneration } from '../session_title.js';
 import * as z from 'zod';
 import {
   AGENT_CONVERSATION_INSTRUCTIONS,
+  RESEARCH_SUBAGENT_INSTRUCTIONS,
   type AgentConversationRole,
 } from '../agent_conversation_roles.js';
+import {
+  CollaborativeAgentSession,
+  isCollaborativeAgentExecutor,
+} from './agent/collaborative_session.js';
 import { buildAgentInstructionsSection } from '../agent_instructions.js';
 import { buildAgentMemoryInstructions, buildProjectNotesInstructions } from '../agent_memory.js';
 import { buildLinkedIssuesSection, buildReferenceArtifactsSection } from '../prompt_builder.js';
@@ -340,6 +345,7 @@ export async function handleChatCommand(
   let executionError: unknown;
   let executorStarted = false;
   let planWatcher: ReturnType<typeof watchPlanFile> | undefined;
+  let researchSession: CollaborativeAgentSession | undefined;
   let referenceArtifactPaths: string[] = [];
 
   if (options.plan) {
@@ -494,7 +500,10 @@ export async function handleChatCommand(
         let persistentThread: PersistentThreadOptions | undefined;
         if (options.agentConversation) {
           const memoryDirectory = options.agentMemoryDirectory;
-          const instructions = [AGENT_CONVERSATION_INSTRUCTIONS[options.agentConversation]];
+          const instructions = [
+            AGENT_CONVERSATION_INSTRUCTIONS[options.agentConversation],
+            RESEARCH_SUBAGENT_INSTRUCTIONS,
+          ];
           if (options.agentInstructionsFile) {
             const section = await buildAgentInstructionsSection(options.agentInstructionsFile);
             if (section) instructions.push(section);
@@ -516,6 +525,32 @@ export async function handleChatCommand(
           };
         }
 
+        const timEnvironment = buildTimWorkspaceCommandEnvironmentOptionsForPath(
+          workspaceConfig,
+          currentBaseDir,
+          currentPlanData
+            ? {
+                planId: currentPlanData.id,
+                planUuid: currentPlanData.uuid,
+                planFilePath: currentPlanFile,
+                branch: currentPlanData.branch,
+              }
+            : null,
+          configRepoRoot
+        );
+        // The research subagents of an agent conversation, which live as long as this process.
+        if (options.agentConversation && isCollaborativeAgentExecutor(executorName)) {
+          researchSession = await CollaborativeAgentSession.create({
+            orchestratorExecutor: executorName,
+            noninteractive,
+            research: {
+              config: workspaceConfig,
+              workingDirectory: currentBaseDir,
+              timEnvironment,
+            },
+          });
+        }
+
         const executor = buildExecutorAndLog(
           executorName,
           {
@@ -524,19 +559,17 @@ export async function handleChatCommand(
             showImageTool: true,
             sessionManagementTools: options.sessionTools,
             ...(persistentThread ? { persistentThread } : {}),
-            timEnvironment: buildTimWorkspaceCommandEnvironmentOptionsForPath(
-              workspaceConfig,
-              currentBaseDir,
-              currentPlanData
-                ? {
-                    planId: currentPlanData.id,
-                    planUuid: currentPlanData.uuid,
-                    planFilePath: currentPlanFile,
-                    branch: currentPlanData.branch,
-                  }
-                : null,
-              configRepoRoot
-            ),
+            ...(researchSession
+              ? {
+                  claudeAgentToolContext: researchSession.claudeAgentToolContext,
+                  claudePermissionPromptCoordinator:
+                    researchSession.claudePermissionPromptCoordinator,
+                  codexDynamicToolProvider: researchSession.codexDynamicToolProvider,
+                  orchestratorInputAdapter: researchSession.orchestratorInputAdapter,
+                  hasActiveCollaborativeSubagents: researchSession.hasActiveSubagents,
+                }
+              : {}),
+            timEnvironment,
           },
           workspaceConfig
         );
@@ -586,6 +619,11 @@ export async function handleChatCommand(
         executionError = err;
       } finally {
         stopTitleGeneration?.();
+        try {
+          await researchSession?.close();
+        } catch (err) {
+          warn(`Failed to stop the research subagents: ${err as Error}`);
+        }
         await planWatcher?.closeAndFlush();
         planWatcher = undefined;
 

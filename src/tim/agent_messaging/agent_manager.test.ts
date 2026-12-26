@@ -15,6 +15,9 @@ import {
   ORCHESTRATOR_AGENT_NAME,
   AGENT_IDLE_HEARTBEAT_INTERVAL_MS,
   STOP_AGENT_INACTIVITY_TIMEOUT_MS,
+  MAX_RESEARCH_SUBAGENTS,
+  RESEARCH_AGENT_TYPES,
+  type AgentType,
 } from './contracts.js';
 import { IDLE_HEARTBEAT_MESSAGE } from './agent_lifecycle_controller.js';
 import {
@@ -30,6 +33,7 @@ import {
   FakeAgentPreparer,
   FakeAgentManagerScheduler,
   FakeAgentProviderLifecycleControls,
+  type FakeAgentLaunch,
 } from './fake_provider.js';
 import { formatAgentProcessLabel } from './agent_process_labels.js';
 import { reserveSubagentForTest } from './agent_manager.test-support.js';
@@ -170,7 +174,7 @@ async function startFakeAgent(
   manager: AgentManager,
   launcher: FakeAgentLauncher,
   name: string,
-  type: 'implementer' | 'tester' | 'tdd-tests' | 'reviewer' = 'tester'
+  type: AgentType = 'tester'
 ): Promise<Awaited<ReturnType<FakeAgentLauncher['waitForNextLaunch']>>> {
   const launchPromise = launcher.waitForNextLaunch();
   const startPromise = manager.startAgent(manager.orchestratorIdentity, {
@@ -5528,5 +5532,157 @@ describe('AgentManager terminal convergence', () => {
       await manager?.close().catch(() => undefined);
       await session.close().catch(() => undefined);
     }
+  });
+});
+
+describe('AgentManager research sessions', () => {
+  async function createResearchManager(): Promise<{
+    manager: AgentManager;
+    launcher: FakeAgentLauncher;
+    preparer: FakeAgentPreparer;
+    rootInput: FakeAgentInputAdapter;
+    counts: number[];
+  }> {
+    const launcher = new FakeAgentLauncher();
+    const preparer = createPreparer();
+    const rootInput = new FakeAgentInputAdapter();
+    rootInput.markReady();
+    const counts: number[] = [];
+    const manager = await createManager({
+      agentLauncher: launcher,
+      agentPreparer: preparer,
+      orchestratorInputAdapter: rootInput,
+      allowedAgentTypes: RESEARCH_AGENT_TYPES,
+      maxSubagents: MAX_RESEARCH_SUBAGENTS,
+      onSubagentCountChange: (count) => counts.push(count),
+    });
+    return { manager, launcher, preparer, rootInput, counts };
+  }
+
+  async function startResearcher(
+    manager: AgentManager,
+    launcher: FakeAgentLauncher,
+    name: string
+  ): Promise<FakeAgentLaunch> {
+    const launch = await startFakeAgent(manager, launcher, name, 'researcher');
+    launch.handle.input.markReady();
+    launch.handle.input.setActiveAccepting();
+    await waitFor(
+      () => manager.getAgentSnapshot(launch.request.identity.id)?.state === 'running-active'
+    );
+    return launch;
+  }
+
+  const request = (type: string, name: string) => ({
+    type,
+    name,
+    executor: 'codex-cli',
+    initialMessage: 'Find out',
+  });
+
+  test.each(['implementer', 'reviewer', 'tester', 'tdd-tests'])(
+    'refuses a %s before anything launches',
+    async (type) => {
+      const { manager, launcher, preparer, counts } = await createResearchManager();
+
+      await expect(
+        manager.startAgent(manager.orchestratorIdentity, request(type, 'worker'))
+      ).rejects.toMatchObject({
+        code: 'agent_type_not_allowed',
+        message: expect.stringContaining('researcher'),
+      });
+      expect(launcher.launches).toHaveLength(0);
+      expect(preparer.requests).toHaveLength(0);
+      expect(counts).toEqual([]);
+    }
+  );
+
+  test('a plan session does not start researchers', async () => {
+    const launcher = new FakeAgentLauncher();
+    const manager = await createManager({
+      agentLauncher: launcher,
+      agentPreparer: createPreparer(),
+    });
+
+    await expect(
+      manager.startAgent(manager.orchestratorIdentity, request('researcher', 'research'))
+    ).rejects.toMatchObject({ code: 'agent_type_not_allowed' });
+    expect(launcher.launches).toHaveLength(0);
+  });
+
+  test('keeps the research limit and frees the slot of a finished researcher', async () => {
+    const { manager, launcher, counts } = await createResearchManager();
+    const first = await startResearcher(manager, launcher, 'one');
+    await startResearcher(manager, launcher, 'two');
+    await startResearcher(manager, launcher, 'three');
+
+    await expect(
+      manager.startAgent(manager.orchestratorIdentity, request('researcher', 'four'))
+    ).rejects.toMatchObject({
+      code: 'agent_limit_reached',
+      message: expect.stringContaining('3'),
+    });
+    expect(launcher.launches).toHaveLength(3);
+    expect(manager.subagentCount).toBe(3);
+
+    first.handle.lifecycle.emitExit('natural');
+    await manager.waitForAgentTerminal(first.request.identity.id);
+    await startResearcher(manager, launcher, 'four');
+
+    expect(manager.subagentCount).toBe(3);
+    expect(counts).toEqual([1, 2, 3, 2, 3]);
+  });
+
+  test('the end of a turn finishes a researcher and delivers its result', async () => {
+    const { manager, launcher, rootInput, counts } = await createResearchManager();
+    const launch = await startResearcher(manager, launcher, 'research');
+
+    launch.handle.lifecycle.emitCompletedAssistantMessage('The answer is 42.');
+    launch.handle.lifecycle.emitTurnComplete();
+    expect(manager.getAgentSnapshot(launch.request.identity.id)?.state).toBe('finishing');
+    launch.handle.lifecycle.emitExit('graceful');
+    await manager.waitForAgentTerminal(launch.request.identity.id);
+    await waitFor(() => rootInput.receivedMessages.length === 1);
+
+    expect(rootInput.receivedMessages[0]).toMatchObject({
+      source: { name: 'research' },
+      content: expect.stringContaining('The answer is 42.'),
+    });
+    expect(counts).toEqual([1, 0]);
+  });
+
+  test.each(['failed turn', 'provider exit'])(
+    'reports a failed research (%s) to the root',
+    async (failure) => {
+      const { manager, launcher, rootInput } = await createResearchManager();
+      const launch = await startResearcher(manager, launcher, 'research');
+
+      if (failure === 'failed turn') {
+        launch.handle.lifecycle.emitTurnComplete(false);
+        launch.handle.lifecycle.emitExit('graceful');
+      } else {
+        launch.handle.lifecycle.emitExit('failed', new Error('boom'));
+      }
+      await manager.waitForAgentTerminal(launch.request.identity.id);
+      await waitFor(() => rootInput.receivedMessages.length === 1);
+
+      expect(rootInput.receivedMessages[0]?.content).toBe(
+        'Agent research failed before completing.'
+      );
+    }
+  );
+
+  test('a launch failure gives the cause and frees the slot', async () => {
+    const { manager, launcher, counts } = await createResearchManager();
+    launcher.setNextLaunchFailure(new Error('no provider'));
+
+    await expect(
+      manager.startAgent(manager.orchestratorIdentity, request('researcher', 'research'))
+    ).rejects.toMatchObject({
+      code: 'launch_failed',
+      message: expect.stringContaining('no provider'),
+    });
+    expect(manager.subagentCount).toBe(0);
+    expect(counts).toEqual([1, 0]);
   });
 });
