@@ -101,7 +101,7 @@ Subagents do **not** receive or learn about `StartTimAgent` or `StopTimAgent`.
 
 ### Agent types and executors
 
-StartTimAgent supports four agent types and two executors:
+In a `tim agent` session, StartTimAgent supports four agent types and two executors:
 
 | Type          | Description                                                          |
 | ------------- | -------------------------------------------------------------------- |
@@ -114,6 +114,9 @@ StartTimAgent supports four agent types and two executors:
 | ------------- | ---------------------- |
 | `claude-code` | Claude Code subprocess |
 | `codex-cli`   | Codex CLI app-server   |
+
+A fifth type, `researcher`, is only for [agent conversations](#agent-conversations),
+which can start no other type.
 
 `orchestrator` is a runtime role, not an agent type. The reserved
 `orchestrator` name appears in a subagent's `ListTimAgents` result and is
@@ -136,7 +139,8 @@ A session allows at most **eight nonterminal subagents**. The reserved
 `orchestrator` identity does not count. Agents in `starting`, `running-active`,
 `running-idle`, `finishing`, and `stopping` states all hold capacity until
 terminal cleanup releases their slots. A ninth concurrent start returns a clear
-limit error without allocating a process, mailbox, or name reservation.
+limit error without allocating a process, mailbox, or name reservation. An
+[agent conversation](#agent-conversations) has a limit of three.
 
 ### Delivery acknowledgements
 
@@ -293,17 +297,25 @@ When the flag is absent or `false`:
 - No `StartTimAgent`, `ListTimAgents`, `SendTimAgentMessage`, `StopTimAgent`, or
   `FinishTimAgent` tool names appear in prompts or tool sets.
 - No session directory, registry, mailbox, or persistent-agent label is created.
-- Formal review, planning, proof, chat, direct `tim subagent`, and all
+- Formal review, planning, proof, ordinary chat, direct `tim subagent`, and all
   non-orchestration executor paths remain one-shot with no messaging tools.
 
 ### Non-orchestration entry points
 
-Formal `tim review`, planning, proof, chat, direct `tim subagent`, and bare
-executor modes never receive messaging tools or persistent-agent behavior,
+Formal `tim review`, planning, proof, ordinary chat, and direct `tim subagent`
+runs never receive messaging tools or persistent-agent behavior,
 regardless of the flag value. They receive no `agentToolContext` and therefore
 the Claude bridge installs no agent tools, and the Codex runner installs no
 dynamic-tool provider. `tim run` is an alias of `tim agent`, so it uses the
 same flag-controlled orchestration behavior.
+
+### Agent conversations
+
+The conversations of the overseer and the project agents
+(`tim chat --agent-conversation`) use the same manager and tools to start
+read-only research subagents. They **ignore** `experimental.agentMessaging`: the
+tools are always available. See
+[research](agent-conversations.md#research) for the behavior and the limits.
 
 ---
 
@@ -363,8 +375,8 @@ Keep these words distinct; they are not interchangeable.
 | `role`  | Authorization class: `orchestrator` or `subagent` |
 | `state` | Lifecycle state                                   |
 
-- Agent types: `implementer`, `tester`, `tdd-tests`, `reviewer`. The
-  orchestrator is **not** a fifth type — it is a role.
+- Agent types: `implementer`, `tester`, `tdd-tests`, `reviewer`, `researcher`.
+  The orchestrator is **not** a type — it is a role.
 - Executors: `claude-code`, `codex-cli`.
 - Lifecycle states: nonterminal `starting`, `running-active`, `running-idle`,
   `finishing`, `stopping`; terminal `exited`, `failed`. Use
@@ -397,6 +409,7 @@ use opaque IDs, not these names.
 | ------------------------------------ | ------ | -------------------------------------- |
 | `MAX_AGENT_NAME_LENGTH`              | 48     | Name characters                        |
 | `MAX_SUBAGENTS_PER_SESSION`          | 8      | Nonterminal subagents per root session |
+| `MAX_RESEARCH_SUBAGENTS`             | 3      | The same, for an agent conversation    |
 | `MAX_AGENT_MESSAGE_BYTES`            | 65,536 | Message content, in UTF-8 **bytes**    |
 | `MAX_PENDING_MESSAGES_PER_RECIPIENT` | 100    | Queued messages for one recipient      |
 
@@ -432,11 +445,13 @@ The Claude MCP bridge and the Codex dynamic-tool adapter both read these values,
 so a model sees the same names, descriptions, role sets, and argument shapes on
 either transport. Adapter-local names such as `CLAUDE_ORCHESTRATOR_TOOL_NAMES`
 and `CODEX_AGENT_ARGUMENT_SCHEMAS` are re-exports, not separate definitions.
-Add a tool or change a description here, not in an adapter.
+Add a tool or change a description here, not in an adapter. The visible schema and
+description of `StartTimAgent` list only the types that the session can start. The
+manager enforces this, so a call with another type gets a clear error.
 
 `ListTimAgents` returns a union discriminated on `role`: an orchestrator row has
 the literal name `orchestrator` and no `type`; a subagent row has
-`role: 'subagent'` and one of the four types.
+`role: 'subagent'` and its agent type.
 
 **Identity is never a model argument.** `SendTimAgentMessage` has no `source`,
 `sourceName`, or `caller` field, `StopTimAgent` has no caller-role field, and
@@ -450,7 +465,7 @@ such a field fails validation.
 Five internal variables carry per-process identity:
 `TIM_AGENT_MESSAGING_DIR`, `TIM_AGENT_ID`, `TIM_AGENT_NAME`, `TIM_AGENT_TYPE`,
 and `TIM_AGENT_ROLE`. The orchestrator uses name `orchestrator`, role
-`orchestrator`, and no type; a subagent adds one of the four types.
+`orchestrator`, and no type; a subagent adds its agent type.
 
 - `withAgentEnvironmentIdentity(inheritedEnv, identity)` returns a **copy** with
   the identity applied. It drops a stale `TIM_AGENT_TYPE` when writing an

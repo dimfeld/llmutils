@@ -86,8 +86,10 @@ unregistered approval tool. Agent tools therefore stay available in
 noninteractive and allow-all runs, which is where the collaborative runtime
 needs them most.
 
-Review, planning, proof, bare, and legacy one-shot subagent runs get no agent
-tools, because they pass no `agentToolContext`.
+Review, planning, proof, ordinary chat, and legacy one-shot subagent runs get no
+agent tools, because they pass no `agentToolContext`. An
+[agent conversation](agent-conversations.md#research) passes one to start research
+subagents.
 
 The child learns about session control from the manifest field
 `endSessionToolEnabled: true`. The manifest is pushed when agent tools exist,

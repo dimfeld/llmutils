@@ -11,8 +11,9 @@ manager, mailbox, and lifecycle policy are in
 [agent-messaging.md](agent-messaging.md). The stdin rules that both modes share
 are in [executor-stdin-conventions.md](executor-stdin-conventions.md).
 
-The persistent provider exists but no command activates it yet, exactly like the
-rest of the `experimental.agentMessaging` stack.
+Two features use the provider: `tim agent` with `experimental.agentMessaging`, and
+the [research subagents](agent-conversations.md#research) of agent conversations,
+which do not need that flag.
 
 ## Module layout
 

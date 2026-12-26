@@ -16,8 +16,10 @@ dynamic agent-tool protocol are in
 [codex-cli-integration.md](codex-cli-integration.md). The Claude equivalent of
 this document is [persistent-claude-agent.md](persistent-claude-agent.md).
 
-Like the rest of the `experimental.agentMessaging` stack, the provider exists but
-no command activates it yet.
+Two features use the provider: `tim agent` with `experimental.agentMessaging`, and
+the [research subagents](agent-conversations.md#research) of agent conversations,
+which do not need that flag. A `researcher` always runs in the `read-only` sandbox,
+also when `ALLOW_ALL_TOOLS` is set.
 
 ## Module layout
 

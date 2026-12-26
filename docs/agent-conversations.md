@@ -135,7 +135,7 @@ An agent in a conversation, the overseer or a project agent, can start a researc
 - The run of a researcher ends when its turn ends. The agent gets the result, or a failure explanation, as a message. This message starts a turn when the agent is idle. The conversation stores it with the source `event`.
 - The end of the conversation process stops its research subagents, for example after a disable or a stop of the session. Their results are lost.
 
-`tim chat` adds this only with `--agent-conversation` (`CollaborativeAgentSession` in research mode). A Codex thread keeps the tools that it got at its start, so a conversation from an earlier version of tim has no research tools. Create a new conversation to get them.
+`tim chat` adds this only with `--agent-conversation` (`CollaborativeAgentSession` in research mode). It does not depend on `experimental.agentMessaging`. A Codex thread keeps the tools that it got at its start, so a conversation from an earlier version of tim has no research tools. Create a new conversation to get them.
 
 ## Providers and models
 
