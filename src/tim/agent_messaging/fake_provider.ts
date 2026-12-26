@@ -288,8 +288,8 @@ export class FakeAgentProviderLifecycleControls implements AgentProviderLifecycl
     for (const observer of this.observers) observer.completedAssistantMessage(message);
   }
 
-  public emitTurnComplete(): void {
-    for (const observer of this.observers) observer.turnComplete();
+  public emitTurnComplete(successful?: boolean): void {
+    for (const observer of this.observers) observer.turnComplete(successful);
   }
 
   public emitShutdownRequested(): void {

@@ -307,6 +307,8 @@ export function formatStructuredMessage(message: StructuredMessage): string {
         // For now, intentionally silent without a prompt for local console output, since inquirer already prompts.
         // Transport adapters still forward the structured event for UI state tracking.
         return message.prompt ? chalk.yellow(`Input required: ${message.prompt}`) : '';
+      case 'research_agents':
+        return chalk.gray(`Research subagents active: ${message.active}`);
       case 'user_terminal_input':
         return chalk.cyan(
           `→ ${message.source === 'session' ? `Session ${message.sourceName ?? ''}`.trim() : 'You'}: ${message.content}`

@@ -9,6 +9,7 @@ import {
 import {
   AGENT_ARGUMENT_SCHEMAS,
   AGENT_TOOL_DESCRIPTIONS,
+  getStartAgentInputSchema,
 } from '../../agent_messaging/contracts.js';
 import {
   CODEX_ORCHESTRATOR_TOOL_NAMES,
@@ -117,7 +118,10 @@ describe('Codex role-bound agent tool provider', () => {
     expect(() => validateCodexAgentToolProvider(provider)).not.toThrow();
 
     for (const definition of provider.definitions) {
-      const schema = CODEX_AGENT_ARGUMENT_SCHEMAS[definition.name];
+      const schema =
+        definition.name === 'StartTimAgent'
+          ? getStartAgentInputSchema()
+          : CODEX_AGENT_ARGUMENT_SCHEMAS[definition.name];
       expect(definition.description).toBe(AGENT_TOOL_DESCRIPTIONS[definition.name]);
       expect(definition.inputSchema).toEqual(
         z.toJSONSchema(schema, { target: 'draft-7', io: 'input' })

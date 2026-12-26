@@ -197,6 +197,8 @@ export interface ClaudeAgentToolDispatcher {
 export interface ClaudeAgentToolContext {
   readonly caller: AgentIdentity;
   readonly allowedTools: ReadonlySet<ClaudeAgentToolName>;
+  /** The root of an agent conversation, which can start researchers only. */
+  readonly researchOnly?: boolean;
   readonly dispatcher: ClaudeAgentToolDispatcher;
 }
 

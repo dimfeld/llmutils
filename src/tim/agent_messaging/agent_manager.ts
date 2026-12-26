@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { CleanupRegistry } from '../../common/cleanup_registry.js';
 import {
   MAX_AGENT_MESSAGE_BYTES,
+  MAX_SUBAGENTS_PER_SESSION,
+  PLAN_AGENT_TYPES,
+  type AgentType,
   ORCHESTRATOR_AGENT_NAME,
   finishAgentArgumentsSchema,
   isNonterminalAgentLifecycleState,
@@ -62,6 +65,8 @@ interface NormalizedManagerOptions extends AgentDirectoryOptions {
   readonly agentLauncher: AgentManagerOptions['agentLauncher'];
   readonly orchestratorInputAdapter: AgentInputAdapter | undefined;
   readonly scheduler: AgentManagerScheduler;
+  readonly allowedAgentTypes: readonly AgentType[];
+  readonly onSubagentCountChange: ((count: number) => void) | undefined;
 }
 
 function validateInputAdapter(value: unknown, label: string): asserts value is AgentInputAdapter {
@@ -102,6 +107,7 @@ function normalizeOptions(options: AgentManagerOptions): NormalizedManagerOption
       'maxAgentNameGenerationAttempts',
       32
     ),
+    maxSubagents: validateAttempts(options.maxSubagents, 'maxSubagents', MAX_SUBAGENTS_PER_SESSION),
   });
   if (options.agentIdGenerator !== undefined && typeof options.agentIdGenerator !== 'function') {
     throw new AgentManagerError('invalid_options', 'agentIdGenerator must be a function');
@@ -135,6 +141,8 @@ function normalizeOptions(options: AgentManagerOptions): NormalizedManagerOption
   }
   return {
     ...directoryDefaults,
+    allowedAgentTypes: options.allowedAgentTypes ?? PLAN_AGENT_TYPES,
+    onSubagentCountChange: options.onSubagentCountChange,
     agentPreparer: options.agentPreparer,
     agentLauncher: options.agentLauncher,
     orchestratorInputAdapter: options.orchestratorInputAdapter,
@@ -156,6 +164,7 @@ export class AgentManager {
   /** One lifecycle owner and shared terminal promise for each subagent. */
   private readonly lifecycleControllers = new Map<string, AgentLifecycleController>();
   private nextOutboundSequence = 0;
+  private reportedSubagentCount = 0;
   private closed = false;
   private closePromise: Promise<void> | undefined;
   private unregisterCleanupHandler: (() => void) | undefined;
@@ -284,6 +293,12 @@ export class AgentManager {
     this.ensureOpen();
     this.directory.assertOrchestrator(caller);
     const validated = validateAgentReservationRequest(request);
+    if (!this.options.allowedAgentTypes.includes(validated.type)) {
+      throw new AgentManagerError(
+        'agent_type_not_allowed',
+        `This session cannot start a ${validated.type} agent. Allowed types: ${this.options.allowedAgentTypes.join(', ')}`
+      );
+    }
     if (this.options.agentPreparer === undefined || this.options.agentLauncher === undefined) {
       throw new AgentManagerError(
         'launch_failed',
@@ -298,6 +313,7 @@ export class AgentManager {
     const controller = this.createLifecycleController(record, binding);
     this.lifecycleControllers.set(record.id, controller);
     const operation = this.startupTracker.create(record, reservation);
+    this.reportSubagentCount();
     try {
       const prepared = await operation.awaitBoundary(
         this.options.agentPreparer.prepare({
@@ -386,6 +402,7 @@ export class AgentManager {
       );
     } finally {
       this.startupTracker.finish(operation);
+      this.reportSubagentCount();
     }
   }
 
@@ -686,6 +703,7 @@ export class AgentManager {
         },
         onRemoved: (): void => {
           this.lifecycleControllers.delete(record.id);
+          this.reportSubagentCount();
         },
       },
       nextOutboundSequence: (): number => ++this.nextOutboundSequence,
@@ -703,6 +721,13 @@ export class AgentManager {
       },
     };
     return new AgentLifecycleController(controllerOptions);
+  }
+
+  private reportSubagentCount(): void {
+    const count = this.directory.subagentCount;
+    if (count === this.reportedSubagentCount) return;
+    this.reportedSubagentCount = count;
+    this.options.onSubagentCountChange?.(count);
   }
 
   private isTerminalClaimed(agentId: string): boolean {

@@ -2264,6 +2264,46 @@ describe('executeCodexStepViaAppServer', () => {
       return params?.dynamicTools?.map((definition) => definition.name) ?? [];
     }
 
+    test('gives a chat session the agent tools and the messages of subagents', async () => {
+      const harness = await createHarness({ loggerAdapterKind: 'headless' });
+      const { DeferredAgentInputAdapter } =
+        await import('../../agent_messaging/agent_input_adapter.js');
+      const rootInput = new DeferredAgentInputAdapter();
+      const handler = vi.fn(async () => ({
+        contentItems: [{ type: 'inputText' as const, text: 'started' }],
+        success: true,
+      }));
+      const { result } = await startHeadlessChat(harness, {
+        endSessionTool: false,
+        dynamicToolProvider: createDynamicToolProvider(handler),
+        orchestratorInputAdapter: rootInput,
+      });
+      harness.connectionHandlers.onNotification?.('turn/completed', {
+        turn: { id: 'turn-1', status: 'completed' },
+      });
+
+      expect(endSessionDefinitionNames(harness)).toEqual(['ListTimAgents']);
+      await harness.connectionHandlers.onServerRequest?.('item/tool/call', 1, { tool: 'x' });
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      await rootInput.ready;
+      // The root is idle, so the message starts a turn.
+      await rootInput.deliver(rootInputMessage('message-1', 'The result'));
+      await waitFor(() => harness.connection.turnStart.mock.calls.length === 2);
+      expect(harness.connection.turnStart.mock.calls[1]).toEqual([
+        expect.objectContaining({
+          input: [{ type: 'text', text: expect.stringContaining('The result') }],
+        }),
+      ]);
+
+      const end = harness.loggerAdapter!.setEndSessionHandler.mock.calls[0]![0] as () => void;
+      end();
+      await result;
+      expect(await rootInput.deliver(rootInputMessage('message-2', 'late'))).toBe(
+        'temporarily-unavailable'
+      );
+    });
+
     test('installs the tool and ends the session after turn/completed without an interrupt', async () => {
       const harness = await createHarness({ loggerAdapterKind: 'headless' });
       const { END_SESSION_TOOL_RESULT_TEXT } = await import('../shared/end_session_tool.js');

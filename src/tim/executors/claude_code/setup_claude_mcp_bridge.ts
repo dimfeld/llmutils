@@ -148,6 +148,7 @@ export async function setupClaudeMcpBridge(
           agentToolNames: options.agentToolContext
             ? [...options.agentToolContext.allowedTools]
             : [],
+          ...(options.agentToolContext?.researchOnly ? { researchOnly: true } : {}),
           ...(endSessionToolEnabled ? { endSessionToolEnabled: true } : {}),
           ...(showImageToolEnabled ? { showImageToolEnabled: true } : {}),
           ...(sessionToolSet !== undefined ? { sessionToolSet } : {}),

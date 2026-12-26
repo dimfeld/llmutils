@@ -215,6 +215,7 @@ export function getDisplayCategory(message: StructuredMessagePayload): DisplayCa
     case 'agent_step_end':
     case 'review_start':
     case 'input_required':
+    case 'research_agents':
     case 'prompt_request':
     case 'prompt_answered':
     case 'prompt_cancelled':
@@ -517,6 +518,8 @@ export function formatStructuredMessage(
         type: 'text',
         text: message.prompt ?? 'Input required',
       };
+    case 'research_agents':
+      return { type: 'text', text: `Research subagents active: ${message.active}` };
     case 'user_terminal_input':
       return {
         type: 'text',

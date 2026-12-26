@@ -1161,6 +1161,25 @@ describe('AgentConversationService', () => {
     expect(endRequests(launches[0].agent)).toBe(0);
   });
 
+  test('does not stop a process while a research subagent is active', async () => {
+    changeDeps({ idleTimeoutMs: 60 });
+    await startedOverseer();
+    const { agent } = launches[0];
+    agent.structured({ type: 'research_agents', active: 2 });
+
+    await Bun.sleep(150);
+    expect(endRequests(agent)).toBe(0);
+    agent.structured({ type: 'research_agents', active: 1 });
+    await Bun.sleep(150);
+    expect(endRequests(agent)).toBe(0);
+    const ended = Date.now();
+    agent.structured({ type: 'research_agents', active: 0 });
+
+    await waitUntil(() => endRequests(agent) === 1);
+    // The end of the research is activity, so the idle time starts again.
+    expect(Date.now() - ended).toBeGreaterThanOrEqual(50);
+  });
+
   describe('task conversations', () => {
     const launchOf = (prompt: string): Launch => launches.find((each) => each.prompt === prompt)!;
     const parentOf = (chatId: string) => getLaunchedChat(db, chatId)?.parent_chat_id;
@@ -1221,6 +1240,32 @@ describe('AgentConversationService', () => {
       expect(threadId).not.toBeNull();
       expect(launchOf('again').resumeThread).toBe(threadId);
       expect(messages(first).slice(-1)).toEqual([['user', 'again']]);
+    });
+
+    test('records a research result in the conversation that asked for it', async () => {
+      changeDeps({ idleTimeoutMs: 60 });
+      const main = await startedOverseer();
+      const task = await startedTask('look it up');
+      const { agent } = launchOf('look it up');
+      agent.structured({ type: 'research_agents', active: 1 });
+      // The user looks at the main conversation while the research of the task runs.
+      await service.sendMessage(main.id, 'something else');
+
+      agent.structured({
+        type: 'user_terminal_input',
+        content: 'Final result: in parser.ts',
+        source: 'session',
+        sourceName: 'finder',
+      });
+      agent.structured({ type: 'research_agents', active: 0 });
+      agent.endTurn('The parser is in parser.ts.');
+
+      await waitUntil(() => messages(task).at(-1)?.[1] === 'The parser is in parser.ts.');
+      expect(messages(task).slice(-2)).toEqual([
+        ['event', 'Final result: in parser.ts'],
+        ['agent', 'The parser is in parser.ts.'],
+      ]);
+      expect(JSON.stringify(messages(main))).not.toContain('parser');
     });
 
     test('stops an idle task and leaves a working one', async () => {
@@ -1669,6 +1714,18 @@ describe('AgentConversationService', () => {
       enable(app);
       await service.sendMessage(main.id, 'again');
       expect(events(main)).toEqual([DISABLED_EVENT]);
+    });
+
+    test('stops a process with active research', async () => {
+      const main = await startedProjectAgent();
+      const { agent } = launches[0];
+      agent.structured({ type: 'research_agents', active: 1 });
+
+      disable();
+
+      await waitUntil(() => state(main) === 'asleep');
+      expect(endRequests(agent)).toBe(1);
+      expect(events(main)).toEqual([]);
     });
 
     test('stops a process that connects after the disable', async () => {

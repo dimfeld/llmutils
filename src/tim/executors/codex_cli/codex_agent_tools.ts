@@ -2,7 +2,8 @@ import * as z from 'zod/v4';
 
 import {
   AGENT_ARGUMENT_SCHEMAS,
-  AGENT_TOOL_DESCRIPTIONS,
+  getAgentToolDescription,
+  getStartAgentInputSchema,
   AGENT_TOOL_NAMES,
   ORCHESTRATOR_AGENT_TOOL_NAMES,
   SUBAGENT_AGENT_TOOL_NAMES,
@@ -72,6 +73,8 @@ export function createCodexAgentToolDispatcher(
 /** Trusted parent-bound context used to create one Codex dynamic-tool provider. */
 export interface CodexAgentToolContext {
   readonly caller: AgentIdentity;
+  /** The root of an agent conversation, which can start researchers only. */
+  readonly researchOnly?: boolean;
   readonly dispatcher: CodexAgentToolDispatcher;
 }
 
@@ -142,8 +145,15 @@ function freezeJsonValue(value: unknown): unknown {
   return Object.freeze(value);
 }
 
-function createDefinition(toolName: CodexAgentToolName): CodexDynamicToolDefinition {
-  const inputSchema = z.toJSONSchema(getCodexAgentArgumentSchema(toolName), {
+function createDefinition(
+  toolName: CodexAgentToolName,
+  researchOnly: boolean | undefined
+): CodexDynamicToolDefinition {
+  const argumentSchema =
+    toolName === 'StartTimAgent'
+      ? getStartAgentInputSchema(researchOnly)
+      : getCodexAgentArgumentSchema(toolName);
+  const inputSchema = z.toJSONSchema(argumentSchema, {
     target: 'draft-7',
     io: 'input',
   });
@@ -154,13 +164,19 @@ function createDefinition(toolName: CodexAgentToolName): CodexDynamicToolDefinit
   return Object.freeze({
     type: 'function' as const,
     name: toolName,
-    description: AGENT_TOOL_DESCRIPTIONS[toolName],
+    description: getAgentToolDescription(toolName, researchOnly),
     inputSchema,
   });
 }
 
-function createDefinitions(role: AgentIdentity['role']): readonly CodexDynamicToolDefinition[] {
-  return Object.freeze(getCodexAgentToolNames(role).map(createDefinition));
+function createDefinitions(
+  context: Pick<CodexAgentToolContext, 'caller' | 'researchOnly'>
+): readonly CodexDynamicToolDefinition[] {
+  return Object.freeze(
+    getCodexAgentToolNames(context.caller.role).map((toolName) =>
+      createDefinition(toolName, context.researchOnly)
+    )
+  );
 }
 
 function callerIdentityFromAgent(identity: AgentIdentity): AgentCallerIdentity {
@@ -226,7 +242,18 @@ function formatArgumentFailure(
   return `Arguments for ${toolName} are invalid.`;
 }
 
-function formatManagerFailure(toolName: string, error: AgentManagerError): string {
+/**
+ * The text of a manager error for the model. It does not include internal details, except in an
+ * agent conversation, where the agent must be able to tell the user why research failed.
+ */
+function formatManagerFailure(
+  toolName: string,
+  error: AgentManagerError,
+  researchOnly: boolean | undefined
+): string {
+  if (researchOnly && (error.code === 'launch_failed' || error.code === 'agent_limit_reached')) {
+    return `Agent tool ${toolName} could not complete the request. ${error.message}`;
+  }
   switch (error.code) {
     case 'invalid_request':
       return `Agent tool ${toolName} request was rejected.`;
@@ -246,6 +273,8 @@ function formatManagerFailure(toolName: string, error: AgentManagerError): strin
       return `Agent tool ${toolName} could not allocate an agent identity.`;
     case 'agent_limit_reached':
       return `Agent tool ${toolName} could not start an agent because the session limit was reached.`;
+    case 'agent_type_not_allowed':
+      return `Agent tool ${toolName} was refused. ${error.message}.`;
     case 'unknown_sender':
       return `Agent tool ${toolName} rejected the request because the caller is not active.`;
     case 'unknown_target':
@@ -362,7 +391,9 @@ function createBoundHandler(context: CodexAgentToolContext): CodexDynamicToolCal
       return createCodexDynamicToolSuccessResult(result);
     } catch (error) {
       if (error instanceof AgentManagerError) {
-        return createCodexDynamicToolFailureResult(formatManagerFailure(toolName, error));
+        return createCodexDynamicToolFailureResult(
+          formatManagerFailure(toolName, error, context.researchOnly)
+        );
       }
       warn(`Unexpected Codex agent tool failure in ${toolName}:`, error);
       return createCodexDynamicToolFailureResult(
@@ -399,7 +430,7 @@ export function validateCodexAgentToolProvider(
   }
 
   const expectedDefinitions = new Map(
-    createDefinitions(context.caller.role).map((definition) => [definition.name, definition])
+    createDefinitions(context).map((definition) => [definition.name, definition])
   );
   for (const definition of provider.definitions) {
     const expectedDefinition = expectedDefinitions.get(definition.name);
@@ -421,10 +452,11 @@ export function createCodexAgentToolProvider(
   const boundContext: CodexAgentToolContext = {
     caller: Object.freeze({ ...context.caller }),
     dispatcher: context.dispatcher,
+    ...(context.researchOnly ? { researchOnly: true } : {}),
   };
   const provider: CodexDynamicToolProvider<CodexAgentToolContext> = {
     context: boundContext,
-    definitions: createDefinitions(context.caller.role),
+    definitions: createDefinitions(boundContext),
     handler: createBoundHandler(boundContext),
   };
   validateCodexAgentToolProvider(provider);

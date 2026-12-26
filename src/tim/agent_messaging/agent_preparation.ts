@@ -1,3 +1,7 @@
+import { getUsingJj } from '../../common/git.js';
+import type { TimWorkspaceCommandEnvironmentOptions } from '../../common/env.js';
+import type { TimConfig } from '../configSchema.js';
+import { getResearcherPrompt } from '../executors/claude_code/agent_prompts.js';
 import { prepareSubagentExecution } from '../subagents/service.js';
 import type { SubagentPreparationRequest } from '../subagents/types.js';
 import type {
@@ -24,6 +28,9 @@ export interface AgentPreparationOptions {
 export function createAgentPreparation(options: AgentPreparationOptions): AgentPreparation {
   return {
     prepare: async (request: AgentPreparationRequest): Promise<PreparedAgentExecution> => {
+      if (request.identity.type === 'researcher') {
+        throw new Error('A researcher has no plan preparation');
+      }
       const preparationRequest: SubagentPreparationRequest = {
         agentType: request.identity.type,
         planId: options.planId,
@@ -43,5 +50,31 @@ export function createAgentPreparation(options: AgentPreparationOptions): AgentP
       // AgentType. The prepared role is exactly the requested identity's type.
       return { ...prepared, agentType: request.identity.type };
     },
+  };
+}
+
+export interface ResearchPreparationOptions {
+  readonly config: TimConfig;
+  /** The directory of the conversation. It is used as it is, also inside another repository. */
+  readonly workingDirectory: string;
+  readonly timEnvironment: TimWorkspaceCommandEnvironmentOptions;
+}
+
+/** Preparation for the researchers of an agent conversation, which has no plan. */
+export function createResearchAgentPreparation(
+  options: ResearchPreparationOptions
+): AgentPreparation {
+  return {
+    prepare: async (request: AgentPreparationRequest): Promise<PreparedAgentExecution> => ({
+      agentType: request.identity.type,
+      executor: request.identity.executor,
+      // The provider default. The roles of `subagents` in the config are roles of plan work.
+      model: undefined,
+      gitRoot: options.workingDirectory,
+      useJj: await getUsingJj(options.workingDirectory),
+      prompt: getResearcherPrompt(request.initialMessage, request.identity.name),
+      config: options.config,
+      timEnvironment: options.timEnvironment,
+    }),
   };
 }

@@ -242,6 +242,8 @@ function isValidStructuredMessagePayload(message: unknown): message is Structure
     case 'review_start':
     case 'input_required':
       return true;
+    case 'research_agents':
+      return typeof structured.active === 'number';
     case 'user_terminal_input':
       return (
         typeof structured.content === 'string' &&

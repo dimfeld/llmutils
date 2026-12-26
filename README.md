@@ -793,6 +793,8 @@ overseer:
 
 See [memory](docs/agent-conversations.md#memory).
 
+The overseer and project agents can also start up to three read-only research subagents. Each one sends its result to the conversation that asked, without a new session. See [research](docs/agent-conversations.md#research).
+
 You can give the overseer your own instructions, for example about how to report or what to delegate. Open the button next to **New conversation** on the Overseer page, edit **Instructions for the agent**, and save. tim stores them in `INSTRUCTIONS.md` in the agent directory, beside `memory`. A change applies when the next agent process starts, for example with a new conversation. The instructions give no tool permissions. See [instructions](docs/agent-conversations.md#instructions).
 
 Select **New conversation** to start a task conversation beside the main one. Each conversation has its own history, provider thread, and process, and you can switch between them while the agent works.

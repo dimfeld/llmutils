@@ -31,6 +31,7 @@ describe('structured_messages', () => {
       { type: 'llm_tool_use', timestamp, toolName: 'Write' },
       { type: 'llm_tool_result', timestamp, toolName: 'Write' },
       { type: 'llm_status', timestamp, status: 'compacting' },
+      { type: 'research_agents', timestamp, active: 1 },
       { type: 'todo_update', timestamp, items: [{ label: 'Ship it', status: 'in_progress' }] },
       { type: 'file_write', timestamp, path: 'src/a.ts', lineCount: 3 },
       { type: 'file_edit', timestamp, path: 'src/a.ts', diff: '@@' },

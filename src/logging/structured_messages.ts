@@ -301,6 +301,12 @@ export interface ShowImageMessage extends StructuredMessageBase {
   caption?: string;
 }
 
+/** The number of research subagents of an agent conversation changed. */
+export interface ResearchAgentsMessage extends StructuredMessageBase {
+  type: 'research_agents';
+  active: number;
+}
+
 export type StructuredMessage =
   | AgentSessionStartMessage
   | AgentSessionEndMessage
@@ -326,6 +332,7 @@ export type StructuredMessage =
   | ExecutionSummaryMessage
   | TokenUsageMessage
   | InputRequiredMessage
+  | ResearchAgentsMessage
   | UserTerminalInputMessage
   | PromptRequestMessage
   | PromptAnsweredMessage
@@ -359,6 +366,7 @@ export const structuredMessageTypeList = [
   'execution_summary',
   'token_usage',
   'input_required',
+  'research_agents',
   'user_terminal_input',
   'prompt_request',
   'prompt_answered',

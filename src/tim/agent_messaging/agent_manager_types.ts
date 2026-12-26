@@ -52,7 +52,8 @@ export interface AgentProviderLifecycleObserver {
   outputActivity(): void;
   /** The exact complete assistant message, including boundary whitespace. */
   completedAssistantMessage(message: string): void;
-  turnComplete(): void;
+  /** `successful` is false when the provider reported a failed turn and stays alive. */
+  turnComplete(successful?: boolean): void;
   /** A provider-owned End control has requested shutdown. */
   shutdownRequested?(): void;
   exit(classification: AgentProviderExitClassification, error?: Error): void;
@@ -205,9 +206,14 @@ export interface AgentLaunchHandle {
  * including the read-only collaborative reviewer, while preserving every
  * other prepared execution field.
  */
-export type PreparedAgentExecution = Omit<PreparedSubagentExecution, 'agentType'> & {
-  readonly agentType: AgentType;
-};
+export type PreparedAgentExecution = Omit<
+  PreparedSubagentExecution,
+  'agentType' | 'plan' | 'planId' | 'planPath'
+> &
+  // A researcher of an agent conversation has no plan.
+  Partial<Pick<PreparedSubagentExecution, 'plan' | 'planId' | 'planPath'>> & {
+    readonly agentType: AgentType;
+  };
 
 export interface AgentLaunchRequest {
   readonly identity: SubagentIdentity;
@@ -284,6 +290,7 @@ export type AgentManagerErrorCode =
   | 'name_generation_exhausted'
   | 'identity_generation_exhausted'
   | 'agent_limit_reached'
+  | 'agent_type_not_allowed'
   | 'launch_failed'
   | 'unknown_sender'
   | 'unknown_target'
@@ -319,6 +326,12 @@ export interface AgentManagerOptions {
   readonly maxAgentIdGenerationAttempts?: number;
   readonly maxAgentNameGenerationAttempts?: number;
   readonly agentPreparer?: AgentPreparation;
+  /** The types that StartTimAgent accepts. Default `PLAN_AGENT_TYPES`. */
+  readonly allowedAgentTypes?: readonly AgentType[];
+  /** The number of nonterminal subagents. Default `MAX_SUBAGENTS_PER_SESSION`. */
+  readonly maxSubagents?: number;
+  /** Runs when `subagentCount` changes. */
+  readonly onSubagentCountChange?: (count: number) => void;
   readonly agentLauncher?: AgentLauncher;
   /** Clock and timer functions used by graceful StopTimAgent inactivity control. */
   readonly scheduler?: AgentManagerScheduler;

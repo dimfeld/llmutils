@@ -123,6 +123,20 @@ The overseer can read the [memory](#memory) of each project agent. The service s
 
 Claude gets an allow rule `Read(//<directory>/**)`, not `--add-dir`, which would also permit edits. Codex can read the directory in its `workspace-write` sandbox already, so it gets no writable root. tim creates no directory or file for this.
 
+## Research
+
+An agent in a conversation, the overseer or a project agent, can start a research subagent with `StartTimAgent` and the type `researcher`. The subagent looks up one question and sends the answer to the same conversation. It is a part of the conversation process. It is not a session: it has no chat, no plan, and no transcript of its own. For real project work, the agent starts a session with `StartTimSession`.
+
+- `researcher` is the only type that a conversation can start. The [agent manager](agent-manager.md) refuses other types before a launch.
+- A conversation process has at most three active research subagents (`MAX_RESEARCH_SUBAGENTS`). One more start fails with the capacity error. A slot is free again after a subagent ends.
+- The agent selects the executor of each subagent. The subagent uses the default model of that executor, and runs in the working directory of the conversation.
+- A researcher must not change files. Codex runs it in the `read-only` sandbox and declines each approval request. Claude gets no file edit tools, and asks for the permission of the user for other tools that need it. Claude has no OS sandbox.
+- A researcher has no session tools and cannot start subagents.
+- The run of a researcher ends when its turn ends. The agent gets the result, or a failure explanation, as a message. This message starts a turn when the agent is idle. The conversation stores it with the source `event`.
+- The end of the conversation process stops its research subagents, for example after a disable or a stop of the session. Their results are lost.
+
+`tim chat` adds this only with `--agent-conversation` (`CollaborativeAgentSession` in research mode). A Codex thread keeps the tools that it got at its start, so a conversation from an earlier version of tim has no research tools. Create a new conversation to get them.
+
 ## Providers and models
 
 A conversation runs with Codex or Claude (`provider`) and, optionally, a model. A null model means the default model of the provider: the one of the Codex configuration, or `opus` for Claude, which the executor always passes. A conversation keeps its provider on each resume. tim never changes the provider or the model after a failure.
@@ -230,8 +244,9 @@ The service ends a process 30 minutes after its last activity. The activity time
 
 - a turn runs,
 - a prompt is open,
-- an [approval](#approvals) waits for the decision, runs, or has an outcome that the agent did not get yet, or
-- a session that the agent started is `starting`, `working`, or `needs_input`, or still waits for a managed machine.
+- an [approval](#approvals) waits for the decision, runs, or has an outcome that the agent did not get yet,
+- a session that the agent started is `starting`, `working`, or `needs_input`, or still waits for a managed machine, or
+- a [research subagent](#research) is active. The process sends the count in a `research_agents` message.
 
 If the process does not end, the service sends a forced end. If it still runs, the service sends no more input to it and starts no second process. Each message then fails after the two-minute wait, until the process ends. A server restart clears this mark.
 
@@ -330,4 +345,4 @@ deleted (30 days).
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. `src/tim/commands/agent/research_session.test.ts` tests the [research](#research) tools of both providers with fake provider processes. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

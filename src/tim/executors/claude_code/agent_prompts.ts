@@ -319,6 +319,22 @@ ${roleGuidance[role]}
 `;
 }
 
+/** The prompt of a research subagent of an agent conversation. */
+export function getResearcherPrompt(question: string, agentName: string): string {
+  return `You are a tim research subagent with the name \`${agentName}\`. The tim agent that talks to the user asked you to research one question.
+
+## Rules
+- Answer the question. Read files, search, and use the web as far as your tools permit.
+- You are read-only. Do not edit, create, or delete files, do not make commits, and do not start sessions or other work that changes something.
+- Say what you verified, what you inferred, and what you could not find out.
+
+## Result
+Your final message is your result, and your run ends when your turn ends. Write a concise report of your findings, with the relevant file paths or links. You can give the report with the FinishTimAgent tool instead. If you cannot do the research, say why.
+
+## Question
+${question}`;
+}
+
 export const FAILED_PROTOCOL_INSTRUCTIONS = `
 ## Failure Protocol (Conflicting/Impossible Requirements)
 

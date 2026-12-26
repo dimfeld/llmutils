@@ -42,6 +42,8 @@ import {
 } from '../../../common/session_process_control.js';
 import type { ProcessExitSignal } from '../../../common/process.js';
 import { CodexRootSteeringBridge } from './codex_root_steering_bridge.js';
+import { CallbackAgentInputAdapter } from '../../agent_messaging/agent_input_adapter.js';
+import { formatAgentInputForProvider } from '../../agent_messaging/provider_input.js';
 import {
   createEndSessionToolProvider,
   mergeCodexDynamicToolProviders,
@@ -192,6 +194,10 @@ class UserInputQueue {
       waiter(undefined);
     }
     this.waiters = [];
+  }
+
+  get isClosed(): boolean {
+    return this.closed;
   }
 
   async next(): Promise<string | undefined> {
@@ -953,6 +959,10 @@ async function executeCodexStepViaAppServerInternal(
       let clearTunnelUserInputHandler: () => void = () => {};
       let clearHeadlessUserInputHandler: () => void = () => {};
 
+      // Messages of subagents go through the same queue as input of the user, so that they do not
+      // start a second turn at the same time.
+      let rootInputAdapter: CallbackAgentInputAdapter | undefined;
+
       // Called when a chat turn completes. If EndTimSession was called during the turn, close
       // the input without an interrupt, so the loop below exits with the final agent message.
       closeInputAfterTurn = () => {
@@ -1022,6 +1032,19 @@ async function executeCodexStepViaAppServerInternal(
         };
       }
 
+      if (options?.orchestratorInputAdapter !== undefined) {
+        rootInputAdapter = new CallbackAgentInputAdapter({
+          initialActivity: 'idle',
+          onDeliver: (message) => {
+            if (inputQueue.isClosed) return 'temporarily-unavailable';
+            inputQueue.push(formatAgentInputForProvider(message));
+            return 'steered';
+          },
+        });
+        rootInputAdapter.start();
+        options.orchestratorInputAdapter.bind(rootInputAdapter);
+      }
+
       try {
         const sendChatInput = async (inputText: string): Promise<void> => {
           const trimmed = inputText.trim();
@@ -1074,6 +1097,10 @@ async function executeCodexStepViaAppServerInternal(
         throwIfSessionEndRequested();
       } finally {
         closeInputAfterTurn = () => {};
+        if (rootInputAdapter !== undefined) {
+          options?.orchestratorInputAdapter?.unbind(rootInputAdapter);
+          await rootInputAdapter.release();
+        }
         terminalInputReader?.stop();
         clearTunnelUserInputHandler();
         clearHeadlessUserInputHandler();

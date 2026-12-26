@@ -1,5 +1,5 @@
 export { AgentManager, createAgentManager } from './agent_manager.js';
-export { createAgentPreparation } from './agent_preparation.js';
+export { createAgentPreparation, createResearchAgentPreparation } from './agent_preparation.js';
 export {
   buildGeneratedAgentName,
   createDefaultAgentId,
@@ -16,7 +16,7 @@ export { DEFAULT_AGENT_MANAGER_SCHEDULER } from './lifecycle_scheduler.js';
 export { AGENT_IDLE_HEARTBEAT_INTERVAL_MS, STOP_AGENT_INACTIVITY_TIMEOUT_MS } from './contracts.js';
 export type { AgentId, AgentIdGenerator, AgentName, AgentSlugGenerator } from './agent_names.js';
 export type { AgentProcessLabel } from './agent_process_labels.js';
-export type { AgentPreparationOptions } from './agent_preparation.js';
+export type { AgentPreparationOptions, ResearchPreparationOptions } from './agent_preparation.js';
 export type {
   AgentCallerIdentity,
   AgentPreparation,

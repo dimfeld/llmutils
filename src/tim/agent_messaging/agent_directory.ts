@@ -46,6 +46,7 @@ export interface AgentDirectoryOptions {
   readonly slugGenerator: AgentSlugGenerator;
   readonly maxAgentIdGenerationAttempts: number;
   readonly maxAgentNameGenerationAttempts: number;
+  readonly maxSubagents: number;
 }
 
 export interface OrchestratorDirectoryRecord extends OrchestratorIdentity {
@@ -323,10 +324,11 @@ export class AgentDirectory {
 
   /** Internal synchronous reservation. No async operation may enter this method. */
   public reserve(request: AgentReservationRequest): AgentReservation {
-    if (this.subagentCount >= MAX_SUBAGENTS_PER_SESSION) {
+    const { maxSubagents } = this.options;
+    if (this.subagentCount >= maxSubagents) {
       throw new AgentManagerError(
         'agent_limit_reached',
-        `The session already has ${MAX_SUBAGENTS_PER_SESSION} nonterminal subagents`
+        `The session already has ${maxSubagents} nonterminal subagents`
       );
     }
 
@@ -505,5 +507,6 @@ export function createDefaultAgentDirectoryOptions(
       options.maxAgentIdGenerationAttempts ?? DEFAULT_MAX_AGENT_ID_GENERATION_ATTEMPTS,
     maxAgentNameGenerationAttempts:
       options.maxAgentNameGenerationAttempts ?? DEFAULT_MAX_AGENT_NAME_GENERATION_ATTEMPTS,
+    maxSubagents: options.maxSubagents ?? MAX_SUBAGENTS_PER_SESSION,
   };
 }
