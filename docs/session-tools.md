@@ -36,6 +36,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `StartTimPlanAction`    | Only for agents: start generate, agent, proof, or review for one or more plans                                       |
 | `ReadTimPrStatus`       | Only for agents: read the stored status of one pull request                                                          |
 | `StartTimPrAction`      | Only for agents: start a review fix or CI fix for one pull request                                                   |
+| `MergeTimPr`            | Only for agents: propose to merge one pull request, or to turn on its auto-merge                                     |
 | `ListTimActions`        | Only for agents: list the plan and PR action launches of the conversation                                            |
 | `ReadTimAction`         | Only for agents: read the state and result of one launch                                                             |
 | `CancelTimAction`       | Only for agents: cancel a launch that waits in the queue of managed machines                                         |
@@ -160,6 +161,26 @@ The web commands and this tool use the same functions (`src/lib/server/pr_fix_la
 - tim must have stored data for the PR. The checks use that data, so old data can give a wrong refusal until the user refreshes the pull requests.
 
 More than [three starts in one turn](#start-a-batch) need a card (`start_pr_actions`). The launch is [tracked](#tracking) as a plan action is.
+
+### PR merges and auto-merge
+
+`MergeTimPr` has `mode` (`merge` or `auto-merge`), the PR arguments of `ReadTimPrStatus`, and an optional `method` (`merge`, `squash`, or `rebase`). Without `method`, tim uses the default method of the repository. It never merges directly. It asks GitHub for the live state and creates an [approval card](agent-conversations.md#approvals) (`merge_pr` or `enable_auto_merge`). The web merge commands and this tool use the same functions (`src/lib/server/pr_merge_operations.ts`). `src/lib/server/agent_pr_merge.ts` has the approval actions.
+
+**Affected PRs.** In a native GitHub stack, GitHub merges the requested PR together with each open PR below it, so the card lists all of them, from the bottom up. PRs above the requested PR are not affected. A PR that is not stacked affects only itself. tim refuses a PR whose base is the branch of another open PR when it is not in a native stack. The card shows for each PR the project, operation, method, full head SHA, role, and URL.
+
+tim gives no card when the PR is not open, the stack is not supported, or the repository does not allow the method. For `auto-merge`, it also gives no card when GitHub does not permit auto-merge, or when auto-merge is already on.
+
+**Stale approvals.** After the approval, tim loads the state again. The approval is `stale`, and nothing is done, when the head of the requested PR changed, the set of affected PRs or the head or title of one of them changed, or one of the refusals above applies. A change above the requested PR has no effect. GitHub also gets the approved head with the request.
+
+**Outcomes.** When GitHub still processes a merge, tim polls it a few times.
+
+| Outcome       | Meaning                                                              |
+| ------------- | -------------------------------------------------------------------- |
+| Completed     | GitHub merged the listed PRs                                         |
+| Merge queue   | The PRs are in the merge queue. The merge is pending                 |
+| Merge pending | GitHub did not finish in time. The agent can use `ReadTimPrStatus`   |
+| Auto-merge on | GitHub merges when the requirements are met. The merge is pending    |
+| Failed        | GitHub refused the request or the merge. The message of GitHub shows |
 
 ### Project and host tools
 

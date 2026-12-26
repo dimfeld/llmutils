@@ -90,6 +90,7 @@ import { createAdminApprovalActions } from '#lib/server/agent_admin_tools.js';
 import { createPlanDeleteAction } from '#lib/server/agent_plan_tools.js';
 import { createPlanActionBatchAction } from '#lib/server/agent_plan_actions.js';
 import { createPrActionApprovalAction } from '#lib/server/agent_pr_actions.js';
+import { createPrMergeApprovalActions } from '#lib/server/agent_pr_merge.js';
 import { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
 import { createManagedLaunchService } from '#lib/server/ephemeral/managed_launch_service.js';
 import {
@@ -433,6 +434,7 @@ function ensureAgentConversationService(db: Database, config: TimConfig): boolea
     overseerDirectory: config.overseer?.directory,
     approvalActions: {
       delete_plan: createPlanDeleteAction(db, config),
+      ...createPrMergeApprovalActions(db),
       ...createAdminApprovalActions(db, config, getRunnerHub(), (hostId) =>
         getSessionManager().emitHostUpdated(hostId)
       ),
