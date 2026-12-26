@@ -299,12 +299,22 @@ Sources and links:
   new process of a conversation, and to the replacement of a failed one. The conversation ID does not
   change, so each conversation keeps the list of the work that it started.
 - Chats that wait for a managed machine: the `managed_launch` rows of the present chat. The launch
-  ID is also the chat ID, so the entry is the same after the start.
+  ID is also the chat ID, so the entry is the same after the start. A waiting chat has no
+  conversation ID yet. If a new conversation replaces a failed one before the chat starts, the chat
+  shows in the list of the new conversation.
 
-A chat or action on a host whose runner is offline shows `Host offline`, never as finished. A chat
-with no session that did not end yet shows `Unconfirmed`. The list shows the newest 50 entries, the
-start of each prompt, and the end of each result. It refreshes on session and managed launch events.
-Ended chats go away when their records are deleted (30 days).
+An action has the states of its [launch](session-tools.md#tracking), and a chat has the states of its
+[session](session-tools.md#states), with these differences:
+
+- Work that did not end shows `Host offline` while the runner of its host is offline. After a
+  reconnect, the same entry shows the present state.
+- An action whose session waits for a prompt shows `Needs input`. Its launch state stays `running`.
+- A chat with no session shows `Unconfirmed` for two minutes after its launch, and then `Finished`,
+  also if it never started. When its managed launch failed or was cancelled, it shows that state.
+
+The list shows the newest 50 entries, the start of each prompt, and the end of each result. It
+refreshes on session, host, and managed launch events. Ended chats go away when their records are
+deleted (30 days).
 
 ## Limits
 
@@ -320,4 +330,4 @@ Ended chats go away when their records are deleted (30 days).
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), and `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools). `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
