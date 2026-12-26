@@ -168,11 +168,11 @@ More than [three starts in one turn](#start-a-batch) need a card (`start_pr_acti
 
 **Affected PRs.** In a native GitHub stack, GitHub merges the requested PR together with each open PR below it, so the card lists all of them, from the bottom up. PRs above the requested PR are not affected. A PR that is not stacked affects only itself. tim refuses a PR whose base is the branch of another open PR when it is not in a native stack. The card shows for each PR the project, operation, method, full head SHA, role, and URL.
 
-tim gives no card when the PR is not open, the stack is not supported, or the repository does not allow the method. For `auto-merge`, it also gives no card when GitHub does not permit auto-merge, or when auto-merge is already on.
+tim gives no card when the PR is not open, the stack is not supported, or the repository does not allow the method. For `auto-merge`, it also gives no card when GitHub does not permit auto-merge, or when auto-merge is already on. Unlike `StartTimPrAction`, this tool does not need stored data for the PR. No tool turns auto-merge off. The user does this in the web interface or on GitHub.
 
-**Stale approvals.** After the approval, tim loads the state again. The approval is `stale`, and nothing is done, when the head of the requested PR changed, the set of affected PRs or the head or title of one of them changed, or one of the refusals above applies. A change above the requested PR has no effect. GitHub also gets the approved head with the request.
+**Stale approvals.** After the approval, tim loads the state again. The approval is `stale`, and nothing is done, when the head of the requested PR changed, the set of affected PRs or the head or title of one of them changed, or one of the refusals above applies. This also occurs when tim cannot load the state from GitHub. A change above the requested PR has no effect. GitHub also gets the approved head with the request.
 
-**Outcomes.** When GitHub still processes a merge, tim polls it a few times.
+**Outcomes.** When GitHub still processes a merge, tim polls it a few times. A read error during the polling gives "Merge pending", not "Failed", because GitHub accepted the merge.
 
 | Outcome       | Meaning                                                              |
 | ------------- | -------------------------------------------------------------------- |
@@ -181,6 +181,8 @@ tim gives no card when the PR is not open, the stack is not supported, or the re
 | Merge pending | GitHub did not finish in time. The agent can use `ReadTimPrStatus`   |
 | Auto-merge on | GitHub merges when the requirements are met. The merge is pending    |
 | Failed        | GitHub refused the request or the merge. The message of GitHub shows |
+
+The agent gets only this one message. It gets no message when a pending merge completes later. `ReadTimPrStatus` reads stored data, so it shows the merge only after a webhook or a refresh updates the PR.
 
 ### Project and host tools
 
