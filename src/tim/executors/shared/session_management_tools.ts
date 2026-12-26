@@ -57,6 +57,7 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'StartTimPlanAction',
   'ReadTimPrStatus',
   'StartTimPrAction',
+  'MergeTimPr',
   'ListTimActions',
   'ReadTimAction',
   'CancelTimAction',
@@ -322,6 +323,19 @@ export const startPrActionArgumentsSchema = z
   })
   .strict();
 
+export const mergePrArgumentsSchema = z
+  .object({
+    mode: z
+      .enum(['merge', 'auto-merge'])
+      .describe('merge: merge now. auto-merge: GitHub merges when the requirements are met'),
+    ...prReferenceFields,
+    method: z
+      .enum(['merge', 'squash', 'rebase'])
+      .optional()
+      .describe('Without it, the default method of the repository'),
+  })
+  .strict();
+
 export const listActionsArgumentsSchema = z.object({}).strict();
 
 const launchIdSchema = shortText.describe(
@@ -502,6 +516,12 @@ const ACTION_TOOLS: readonly SessionManagementToolDefinition[] = [
     description:
       'Start a review fix (pr-fix) or CI fix (ci-fix) for one pull request that the user asked for, as the buttons of the PR page do. The host policy, the eligibility of the PR, and busy work apply. A PR that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimAction.',
     schema: startPrActionArgumentsSchema,
+  },
+  {
+    name: 'MergeTimPr',
+    description:
+      'Propose to merge one pull request, or to turn on its GitHub auto-merge, when the user asks for it. In a GitHub stack, this includes each open PR below it. Nothing changes until the user approves it on a card in this conversation, also when the user asked for it in a message. The card shows each affected PR with its head, and a change before the decision makes the approval invalid. The decision and the outcome arrive automatically.',
+    schema: mergePrArgumentsSchema,
   },
   {
     name: 'ListTimActions',

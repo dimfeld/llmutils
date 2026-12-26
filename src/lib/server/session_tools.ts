@@ -39,6 +39,7 @@ import {
   type cancelActionArgumentsSchema,
   type readPrStatusArgumentsSchema,
   type startPrActionArgumentsSchema,
+  type mergePrArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 
 import {
@@ -71,6 +72,7 @@ import {
   type PrReference,
   type ResolvedPr,
 } from './agent_pr_actions.js';
+import { preparePrMerge } from './agent_pr_merge.js';
 import { formatPrStatus } from './agent_pr_status.js';
 import type { AgentConversationService } from './agent_conversations.js';
 import type { SessionData, SessionManager, SessionToolRequestEvent } from './session_manager.js';
@@ -319,6 +321,8 @@ export class SessionToolService {
         );
       case 'StartTimPrAction':
         return this.startPrAction(caller, args as z.infer<typeof startPrActionArgumentsSchema>);
+      case 'MergeTimPr':
+        return this.proposePrMerge(caller, args as z.infer<typeof mergePrArgumentsSchema>);
       case 'ListTimActions':
         return formatAgentLaunches(this.deps, this.actionOrigin(caller).conversationId);
       case 'ReadTimAction': {
@@ -477,6 +481,32 @@ export class SessionToolService {
       gate.release(1);
       throw err;
     }
+  }
+
+  private async proposePrMerge(
+    caller: Caller,
+    args: z.infer<typeof mergePrArgumentsSchema>
+  ): Promise<string> {
+    const { project, prNumber } = this.resolvePr(caller, args);
+    const payload = await preparePrMerge(this.deps.db, {
+      projectId: project.id,
+      prNumber,
+      mergeMethod: args.method
+        ? ({ merge: 'MERGE', squash: 'SQUASH', rebase: 'REBASE' } as const)[args.method]
+        : null,
+    });
+    if (args.mode === 'merge') {
+      return this.proposeAction(caller, 'merge_pr', payload, {
+        notDone: 'The PR was not merged. The merge needs the approval of the user.',
+        after: 'merges the PR',
+        instead: 'merge it',
+      });
+    }
+    return this.proposeAction(caller, 'enable_auto_merge', payload, {
+      notDone: 'Auto-merge was not turned on. This needs the approval of the user.',
+      after: 'turns on auto-merge',
+      instead: 'turn it on',
+    });
   }
 
   /** The project and host tools. The check is on each call, also for a direct tool name. */

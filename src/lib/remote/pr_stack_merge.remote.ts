@@ -3,24 +3,24 @@ import { command, query } from '$app/server';
 import { error } from '@sveltejs/kit';
 import * as z from 'zod';
 
-import { refreshPrStatus as refreshPrStatusFromApi } from '$common/github/pr_status_service.js';
 import {
   disableAutoMerge,
-  enableAutoMerge,
   fetchStackMergeInfo,
-  getAsyncMergeResult,
-  isBranchHeadOfOpenPr,
-  startAsyncMerge,
   writeNativePrStack,
   type AsyncMergeResult,
   type StackMergeInfo,
-  type StackMergePrInfo,
 } from '$common/github/stack_merge.js';
 import { resolveGitHubToken } from '$common/github/token.js';
 import { getServerContext } from '#lib/server/init.js';
-import { getProjectIdsForPrUrls } from '#lib/server/pr_event_utils.js';
+import {
+  loadMergeTarget,
+  PrMergeError,
+  readMergeResult,
+  refreshCachedPrs,
+  startMerge,
+  turnOnAutoMerge,
+} from '#lib/server/pr_merge_operations.js';
 import { getStackMembershipOptions } from '#lib/utils/pr_stack_merge.js';
-import { getSessionManager } from '#lib/server/session_context.js';
 import { getPrStatusByProjectAndNumber, type PrStatusDetail } from '$tim/db/pr_status.js';
 
 const prNumberSchema = z.number().int().positive();
@@ -61,76 +61,13 @@ function loadCachedPr(db: Database, projectId: number, prNumber: number): PrStat
   return pr;
 }
 
-/**
- * Loads the target PR from GitHub and checks that a merge request on it reaches the base
- * branch: the PR is in a native stack, or it is not stacked on another open PR.
- */
-async function loadMergeTarget(
-  owner: string,
-  repo: string,
-  prNumber: number
-): Promise<{ target: StackMergePrInfo; native: boolean }> {
-  let info: StackMergeInfo;
+/** Gives a refusal of the shared merge operations its HTTP status. */
+async function withHttpErrors<T>(operation: () => Promise<T>): Promise<T> {
   try {
-    info = await fetchStackMergeInfo(owner, repo, [prNumber]);
+    return await operation();
   } catch (err) {
-    error(500, `Failed to load PR #${prNumber} from GitHub: ${errorMessage(err)}`);
-  }
-
-  const target = info.prs[0];
-  if (!target) {
-    error(404, `PR #${prNumber} not found on GitHub`);
-  }
-  if (target.state !== 'OPEN') {
-    error(400, `PR #${prNumber} is not open`);
-  }
-
-  if (info.nativeStack) {
-    return { target, native: true };
-  }
-
-  let stacked: boolean;
-  try {
-    stacked = await isBranchHeadOfOpenPr(owner, repo, target.baseRefName);
-  } catch (err) {
-    error(500, `Failed to check the base of PR #${prNumber}: ${errorMessage(err)}`);
-  }
-  if (stacked) {
-    error(
-      400,
-      `PR #${prNumber} targets ${target.baseRefName}, which is the branch of another open PR, and it is not in a GitHub stack. Merge the PR below it first.`
-    );
-  }
-  return { target, native: false };
-}
-
-/** Refreshes PRs in the tim cache and tells open pages. Errors are logged, not thrown. */
-async function refreshCachedPrs(
-  db: Database,
-  projectId: number,
-  prNumbers: number[]
-): Promise<void> {
-  const prUrls = [...new Set(prNumbers)]
-    .map((prNumber) => getPrStatusByProjectAndNumber(db, projectId, prNumber)?.status.pr_url)
-    .filter((url): url is string => Boolean(url));
-
-  await Promise.all(
-    prUrls.map(async (prUrl) => {
-      try {
-        await refreshPrStatusFromApi(db, prUrl);
-      } catch (err) {
-        console.warn(`[pr_stack_merge] Failed to refresh ${prUrl}`, err);
-      }
-    })
-  );
-
-  try {
-    const sessionManager = getSessionManager();
-    if (prUrls.length > 0 && sessionManager.hasPrUpdateListeners()) {
-      sessionManager.emitPrUpdate(prUrls, getProjectIdsForPrUrls(db, prUrls));
-    }
-  } catch (err) {
-    console.warn('[pr_stack_merge] Failed to emit PR update event', err);
+    if (err instanceof PrMergeError) error(err.status, err.message);
+    throw err;
   }
 }
 
@@ -223,24 +160,15 @@ export const startStackMerge = command(
   }): Promise<AsyncMergeResult> => {
     requireToken();
     const { db } = await getServerContext();
-    const cached = loadCachedPr(db, projectId, prNumber);
-    const { owner, repo } = cached.status;
-    const { target } = await loadMergeTarget(owner, repo, prNumber);
-
-    let result: AsyncMergeResult;
-    try {
-      result = await startAsyncMerge(owner, repo, prNumber, {
-        mergeMethod,
-        expectedHeadSha: expectedHeadSha ?? target.headRefOid,
-      });
-    } catch (err) {
-      error(500, `GitHub did not accept the merge of PR #${prNumber}: ${errorMessage(err)}`);
-    }
-
-    if (result.status !== 'pending') {
-      await refreshCachedPrs(db, projectId, [prNumber, ...refreshPrNumbers]);
-    }
-    return result;
+    const { owner, repo } = loadCachedPr(db, projectId, prNumber).status;
+    return withHttpErrors(async () => {
+      const { target } = await loadMergeTarget(owner, repo, prNumber);
+      return startMerge(
+        db,
+        { projectId, owner, repo, prNumber, refreshPrNumbers },
+        { mergeMethod, expectedHeadSha: expectedHeadSha ?? target.headRefOid }
+      );
+    });
   }
 );
 
@@ -252,17 +180,9 @@ export const getStackMergeResult = command(
     const { db } = await getServerContext();
     const { owner, repo } = loadCachedPr(db, projectId, prNumber).status;
 
-    let result: AsyncMergeResult;
-    try {
-      result = await getAsyncMergeResult(owner, repo, prNumber, uuid);
-    } catch (err) {
-      error(500, `Failed to read the merge result for PR #${prNumber}: ${errorMessage(err)}`);
-    }
-
-    if (result.status !== 'pending') {
-      await refreshCachedPrs(db, projectId, [prNumber, ...refreshPrNumbers]);
-    }
-    return result;
+    return withHttpErrors(() =>
+      readMergeResult(db, { projectId, owner, repo, prNumber, refreshPrNumbers }, uuid)
+    );
   }
 );
 
@@ -289,16 +209,13 @@ export const setStackAutoMerge = command(
     const { owner, repo } = loadCachedPr(db, projectId, prNumber).status;
 
     if (enabled) {
-      const { target, native } = await loadMergeTarget(owner, repo, prNumber);
-      try {
-        await enableAutoMerge(target.id, {
+      await withHttpErrors(async () => {
+        const mergeTarget = await loadMergeTarget(owner, repo, prNumber);
+        await turnOnAutoMerge(mergeTarget, {
           mergeMethod,
-          includeStack: native,
-          expectedHeadOid: expectedHeadSha ?? target.headRefOid,
+          expectedHeadSha: expectedHeadSha ?? mergeTarget.target.headRefOid,
         });
-      } catch (err) {
-        error(500, `Failed to turn on auto-merge for PR #${prNumber}: ${errorMessage(err)}`);
-      }
+      });
     } else {
       let info: StackMergeInfo;
       try {
