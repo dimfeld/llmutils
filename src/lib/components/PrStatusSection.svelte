@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { toast } from 'svelte-sonner';
+  import { useBoardflowProjects } from '#lib/utils/pr_review_context.js';
   import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import {
     fullRefreshPrStatus,
@@ -64,6 +65,8 @@
     projectId: string;
     prFixExecutorOptions?: ChatExecutorOption[];
   } = $props();
+
+  const usesBoardflow = useBoardflowProjects();
   const sessionManager = useSessionManager();
   const { host, launch, owned } = useActionPage(
     () => ({ projectId: Number(projectId), planUuid }),
@@ -172,6 +175,7 @@
   function getExternalPrUrl(pr: { status: PrStatusRow }): string {
     return (
       buildLinearReviewDeepLink({
+        boardflow: usesBoardflow(projectId),
         prUrl: pr.status.pr_url,
         prNumber: pr.status.pr_number,
       }) ?? pr.status.pr_url
@@ -686,9 +690,11 @@
             target="_blank"
             rel="noopener noreferrer"
             class="shrink-0 rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-            aria-label="View PR #{pr.status.pr_number} in Linear Review"
+            aria-label="View PR #{pr.status.pr_number} in {usesBoardflow(projectId)
+              ? 'Boardflow'
+              : 'Linear Review'}"
           >
-            View in Linear Review
+            View in {usesBoardflow(projectId) ? 'Boardflow' : 'Linear Review'}
           </a>
           <a
             href={pr.status.pr_url}

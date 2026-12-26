@@ -53,6 +53,7 @@
     type TocEntry,
   } from '#lib/utils/markdown_parser.js';
   import { formatRelativeTime } from '#lib/utils/time.js';
+  import { useBoardflowProjects } from '#lib/utils/pr_review_context.js';
   import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import { Splitpanes, Pane } from 'svelte-splitpanes';
   import type {
@@ -141,6 +142,8 @@
     viewedItems = [],
   }: Props = $props();
 
+  const usesBoardflow = useBoardflowProjects();
+
   // Local state for optimistic issue updates. $derived is writable in Svelte 5,
   // so optimistic mutations work directly and the list auto-refreshes when
   // input updates (e.g. after refreshAll).
@@ -210,7 +213,9 @@
   });
   let displayBranch = $derived(currentBranch ?? review.branch ?? linkedPlanBranch);
   let effectivePrUrl = $derived(review.pr_url ?? submissionPrUrl);
-  let linearPrReviewUrl = $derived(buildLinearReviewDeepLink({ prUrl: effectivePrUrl }));
+  let linearPrReviewUrl = $derived(
+    buildLinearReviewDeepLink({ boardflow: usesBoardflow(projectId), prUrl: effectivePrUrl })
+  );
 
   let reviewGuideText = $derived(review.review_guide ?? '');
   let fileIndex = $derived(new ReviewFileIndex(reviewFiles));
@@ -1453,10 +1458,10 @@
           target="_blank"
           rel="noopener noreferrer"
           class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-3 py-1 text-xs font-medium text-foreground transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
-          title="View in Linear"
+          title={`View in ${usesBoardflow(projectId) ? 'Boardflow' : 'Linear Review'}`}
         >
           <ExternalLink class="size-3" />
-          View in Linear
+          View in {usesBoardflow(projectId) ? 'Boardflow' : 'Linear Review'}
         </a>
       {/if}
     </div>

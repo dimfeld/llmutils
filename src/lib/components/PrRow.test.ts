@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 
 import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
 import PrRow from './PrRow.svelte';
+import { projectReviewContextKey } from '#lib/utils/pr_review_context.js';
 
 function createPr(): EnrichedProjectPr {
   return {
@@ -139,6 +140,18 @@ describe('PrRow', () => {
     expect(body).toContain('rel="noopener noreferrer"');
     expect(body).toContain('aria-label="Open pull request #42 in Linear Review in new window"');
     expect(body).toContain('title="Open in Linear Review in new window"');
+  });
+
+  test('uses the PR project to choose the review site', () => {
+    const context = new Map([[projectReviewContextKey, () => [123]]]);
+    const props = { pr: createPr(), href: '/projects/123/prs/42', itemId: '123:42' };
+    const boardflow = render(PrRow, { props, context }).body;
+    expect(boardflow).toContain('href="https://board.deviceflow.com/reviews/example/repo/42"');
+    expect(boardflow).toContain('Open in Boardflow in new window');
+    props.pr.projectId = 456;
+    expect(render(PrRow, { props, context }).body).toContain(
+      'href="linear://review/example/repo/pull/42"'
+    );
   });
 
   test('renders a review requested badge when the current user was requested again', () => {

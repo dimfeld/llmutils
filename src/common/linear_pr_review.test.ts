@@ -19,6 +19,15 @@ describe('buildLinearPrReviewUrl', () => {
     ).toBe('https://linear.review/acme/widgets/pull/42');
   });
 
+  test('builds a Boardflow review URL when enabled', () => {
+    expect(
+      buildLinearPrReviewUrl({ prUrl: 'https://github.com/acme/widgets/pull/42', boardflow: true })
+    ).toBe('https://board.deviceflow.com/reviews/acme/widgets/42');
+    expect(
+      buildLinearPrReviewUrl({ prUrl: 'https://example.com/acme/widgets/pull/42', boardflow: true })
+    ).toBeNull();
+  });
+
   test('returns null for invalid PR URLs', () => {
     expect(
       buildLinearPrReviewUrl({ prUrl: 'https://example.com/acme/widgets/pull/42' })

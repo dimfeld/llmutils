@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { setBoardflowProjects } from '#lib/utils/pr_review_context.js';
   import SessionWindows from '#lib/components/SessionWindows.svelte';
   import { setSessionWindows } from '#lib/stores/session_windows.svelte.js';
   import { onMount } from 'svelte';
@@ -40,6 +41,7 @@
   import type { LayoutData } from './$types';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
+  setBoardflowProjects(() => data.boardflowProjects);
   const sessionManager = setSessionManager();
   const uiState = setUIState();
   setSessionWindows();

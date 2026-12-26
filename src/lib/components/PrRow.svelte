@@ -4,6 +4,7 @@
   import MessageSquareWarning from '@lucide/svelte/icons/message-square-warning';
   import UserRound from '@lucide/svelte/icons/user-round';
   import type { EnrichedProjectPr } from '#lib/remote/project_prs.remote.js';
+  import { useBoardflowProjects } from '#lib/utils/pr_review_context.js';
   import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import { formatCompactRelativeTime } from '#lib/utils/time.js';
   import PrStatusIndicator from './PrStatusIndicator.svelte';
@@ -36,8 +37,12 @@
     showAuthor?: boolean;
   } = $props();
 
+  const usesBoardflow = useBoardflowProjects();
+
+  let reviewSite = $derived(usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review');
   let externalPrUrl = $derived(
     buildLinearReviewDeepLink({
+      boardflow: usesBoardflow(pr.projectId),
       prUrl: pr.status.pr_url,
       prNumber: pr.status.pr_number,
     }) ?? pr.status.pr_url
@@ -193,8 +198,8 @@
     target="_blank"
     rel="noopener noreferrer"
     class="flex shrink-0 items-center justify-center border-l border-border px-3 text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-    aria-label={`Open pull request #${pr.status.pr_number} in Linear Review in new window`}
-    title="Open in Linear Review in new window"
+    aria-label={`Open pull request #${pr.status.pr_number} in ${reviewSite} in new window`}
+    title="Open in {reviewSite} in new window"
   >
     <ExternalLink class="size-4" />
   </a>

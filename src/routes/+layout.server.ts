@@ -1,4 +1,7 @@
 import * as os from 'node:os';
+import { loadEffectiveConfig } from '$tim/configLoader.js';
+import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
+import { projectUsesIssueTracker } from '$common/issue_tracker/routing.js';
 import { getServerContext } from '#lib/server/init.js';
 import { getProjectsWithMetadata } from '#lib/server/db_queries.js';
 import { resolveHeadlessServerConfig } from '#lib/server/ws_server.js';
@@ -8,6 +11,20 @@ import type { LayoutServerLoad } from './$types';
 export const load: LayoutServerLoad = async ({ cookies }) => {
   const { db, config } = await getServerContext();
   const projects = getProjectsWithMetadata(db);
+  const boardflowProjects = (
+    await Promise.all(
+      projects.map(async (project) => {
+        const cwd = getPreferredProjectGitRoot(db, project.id);
+        if (!cwd) return null;
+        try {
+          const projectConfig = await loadEffectiveConfig(undefined, { cwd, quiet: true });
+          return projectUsesIssueTracker(projectConfig, 'boardflow') ? project.id : null;
+        } catch {
+          return null;
+        }
+      })
+    )
+  ).filter((id): id is number => id !== null);
   const lastProjectId = getLastProjectId(cookies);
   const currentUsername = process.env.USER ?? os.userInfo().username;
 
@@ -22,6 +39,7 @@ export const load: LayoutServerLoad = async ({ cookies }) => {
 
   return {
     currentUsername,
+    boardflowProjects,
     projects,
     lastProjectId: lastProjectId ?? (projects.length > 0 ? String(projects[0].id) : 'all'),
     ptyWebSocketPort,

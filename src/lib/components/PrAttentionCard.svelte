@@ -4,6 +4,7 @@
   import MessageSquareWarning from '@lucide/svelte/icons/message-square-warning';
   import UserRound from '@lucide/svelte/icons/user-round';
   import type { PrAttentionItem } from '#lib/utils/dashboard_attention.js';
+  import { useBoardflowProjects } from '#lib/utils/pr_review_context.js';
   import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import { formatCompactRelativeTime } from '#lib/utils/time.js';
   import NeedsReviewerBadge from './NeedsReviewerBadge.svelte';
@@ -18,6 +19,8 @@
     projectName?: string;
     selected?: boolean;
   } = $props();
+
+  const usesBoardflow = useBoardflowProjects();
 
   let pr = $derived(item.actionablePr);
 
@@ -56,7 +59,11 @@
   let checkDotColor = $derived(checkStatusColors[pr.checkStatus] ?? 'bg-gray-400');
   let prHref = $derived(`/projects/${pr.projectId}/active/pr/${pr.prNumber}`);
   let externalPrUrl = $derived(
-    buildLinearReviewDeepLink({ prUrl: pr.prUrl, prNumber: pr.prNumber }) ?? pr.prUrl
+    buildLinearReviewDeepLink({
+      boardflow: usesBoardflow(pr.projectId),
+      prUrl: pr.prUrl,
+      prNumber: pr.prNumber,
+    }) ?? pr.prUrl
   );
   let reviewRequestedAge = $derived(
     pr.reviewRequestedAt ? formatCompactRelativeTime(pr.reviewRequestedAt) : ''
@@ -164,7 +171,7 @@
     target="_blank"
     rel="noopener noreferrer"
     class="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-gray-200 hover:text-foreground dark:hover:bg-gray-700"
-    title="Open in Linear Review"
+    title={`Open in ${usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review'}`}
     onclick={(e) => e.stopPropagation()}
   >
     <ExternalLink class="size-3.5" />

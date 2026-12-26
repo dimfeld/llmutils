@@ -15,5 +15,6 @@ export function toLinearReviewDeepLink(reviewUrl: string | null | undefined): st
 }
 
 export function buildLinearReviewDeepLink(options: BuildLinearPrReviewUrlOptions): string | null {
-  return toLinearReviewDeepLink(buildLinearPrReviewUrl(options));
+  const url = buildLinearPrReviewUrl(options);
+  return options.boardflow ? url : toLinearReviewDeepLink(url);
 }

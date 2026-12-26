@@ -37,6 +37,7 @@
   import type { ChatExecutorOption } from '$tim/configSchema.js';
   import { DEFAULT_CHAT_EXECUTOR_OPTIONS } from '#lib/utils/chat_executor_options.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
+  import { useBoardflowProjects } from '#lib/utils/pr_review_context.js';
   import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import { getLinkedPlanIssueLinks } from '#lib/utils/issue_links.js';
   import {
@@ -64,6 +65,8 @@
     tokenConfigured?: boolean;
   } = $props();
 
+  const usesBoardflow = useBoardflowProjects();
+
   const sessionManager = useSessionManager();
 
   let shepherded = $derived(pr.shepherd !== null);
@@ -85,7 +88,11 @@
   let projectIdParam = $derived(String(pr.projectId));
   let canonicalPrUrl = $derived(tryCanonicalizePrUrl(pr.status.pr_url));
   let linearPrReviewUrl = $derived(
-    buildLinearReviewDeepLink({ prUrl: pr.status.pr_url, prNumber: pr.status.pr_number })
+    buildLinearReviewDeepLink({
+      boardflow: usesBoardflow(pr.projectId),
+      prUrl: pr.status.pr_url,
+      prNumber: pr.status.pr_number,
+    })
   );
 
   let issueLinks = $derived(getLinkedPlanIssueLinks(pr.linkedPlans));
@@ -758,10 +765,10 @@
         target="_blank"
         rel="noopener noreferrer"
         class={neutralAction}
-        title="View in Linear"
-        aria-label={`View PR #${pr.status.pr_number} in Linear`}
+        title={`View in ${usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review'}`}
+        aria-label={`View PR #${pr.status.pr_number} in ${usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review'}`}
       >
-        View in Linear
+        View in {usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review'}
       </a>
     {/if}
     <IssueLinkButtons links={issueLinks} class={neutralAction} />

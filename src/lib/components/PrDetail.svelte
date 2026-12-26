@@ -72,6 +72,7 @@
   import PrMergedBadge from './PrMergedBadge.svelte';
   import PrReviewActionsMenu from './PrReviewActionsMenu.svelte';
   import type { PrReviewActionTarget } from '#lib/utils/pr_review_actions.js';
+  import { useBoardflowProjects } from '#lib/utils/pr_review_context.js';
   import { buildLinearReviewDeepLink } from '#lib/utils/linear_review_deep_link.js';
   import type { ChatExecutorOption, ChatPrompt } from '$tim/configSchema.js';
   import type { PrDetailTab } from '#lib/utils/pr_detail_tab.js';
@@ -107,6 +108,8 @@
     /** The review thread to show on the diff tab, from the `thread` query parameter. */
     focusThreadId?: string | null;
   } = $props();
+
+  const usesBoardflow = useBoardflowProjects();
 
   const actionPage = createActionPage(
     () => ({ projectId: pr.projectId, prNumber: pr.status.pr_number }),
@@ -215,7 +218,11 @@
   //   `https://app.graphite.com/github/pr/${pr.status.owner}/${pr.status.repo}/${pr.status.pr_number}`
   // );
   let linearPrReviewUrl = $derived(
-    buildLinearReviewDeepLink({ prUrl: pr.status.pr_url, prNumber: pr.status.pr_number })
+    buildLinearReviewDeepLink({
+      boardflow: usesBoardflow(pr.projectId),
+      prUrl: pr.status.pr_url,
+      prNumber: pr.status.pr_number,
+    })
   );
   let linkedPlanUuids = $derived(pr.linkedPlans.map((plan) => plan.planUuid));
   let issueLinks = $derived(getLinkedPlanIssueLinks(pr.linkedPlans));
@@ -830,10 +837,10 @@
             target="_blank"
             rel="noopener noreferrer"
             class="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-gray-100 hover:text-foreground dark:hover:bg-gray-800"
-            title="View in Linear"
-            aria-label={`View PR #${pr.status.pr_number} in Linear`}
+            title={`View in ${usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review'}`}
+            aria-label={`View PR #${pr.status.pr_number} in ${usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review'}`}
           >
-            View in Linear
+            View in {usesBoardflow(pr.projectId) ? 'Boardflow' : 'Linear Review'}
           </a>
         {/if}
         <IssueLinkButtons

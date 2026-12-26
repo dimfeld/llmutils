@@ -1,11 +1,13 @@
 export interface BuildLinearPrReviewUrlOptions {
   prUrl: string | null | undefined;
   prNumber?: number;
+  boardflow?: boolean;
 }
 
 export function buildLinearPrReviewUrl({
   prUrl,
   prNumber,
+  boardflow = false,
 }: BuildLinearPrReviewUrlOptions): string | null {
   if (!prUrl) {
     return null;
@@ -30,6 +32,10 @@ export function buildLinearPrReviewUrl({
     reviewNumber <= 0
   ) {
     return null;
+  }
+
+  if (boardflow) {
+    return `https://board.deviceflow.com/reviews/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${reviewNumber}`;
   }
 
   return `https://linear.review/${encodeURIComponent(owner)}/${encodeURIComponent(
