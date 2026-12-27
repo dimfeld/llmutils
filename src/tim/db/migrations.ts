@@ -3064,6 +3064,33 @@ const migrations: Migration[] = [
       CREATE INDEX launched_chat_parent_conversation ON launched_chat(parent_conversation_id);
     `,
   },
+  {
+    version: 124,
+    // The reports to agent conversations (`src/tim/db/agent_event.ts`). Launches that ended before
+    // this get a delivered row, so they are not reported. `event_turn` marks a turn that tim
+    // started for an event, and `attribution` gives the links of an event message.
+    up: `
+      CREATE TABLE agent_event_delivery (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversation(id) ON DELETE CASCADE,
+        event_key TEXT NOT NULL UNIQUE,
+        content TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        attribution TEXT,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        delivered_at TEXT
+      );
+      CREATE INDEX agent_event_delivery_pending ON agent_event_delivery(conversation_id)
+        WHERE delivered_at IS NULL;
+      INSERT INTO agent_event_delivery
+        (id, conversation_id, event_key, content, sender_name, delivered_at)
+      SELECT lower(hex(randomblob(16))), conversation_id,
+             'launch:' || request_id || ':' || state, '', 'tim', ${SQL_NOW_ISO_UTC}
+        FROM agent_launch WHERE state IN ('finished', 'failed', 'cancelled');
+      ALTER TABLE agent_conversation ADD COLUMN event_turn INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE agent_message ADD COLUMN attribution TEXT;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

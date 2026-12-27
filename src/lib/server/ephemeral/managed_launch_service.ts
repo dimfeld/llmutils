@@ -74,6 +74,8 @@ export interface ManagedLaunchServiceOptions {
   onDispatched?: (hostId: string) => void;
   /** A chat that a session started ended before it ran. Its parent needs a notice. */
   onChildNotStarted?: (parentChatId: string) => void;
+  /** A queued launch that no session started did not start. */
+  onUnparentedNotStarted?: (requestId: string) => void;
   /** Managed launches or machines changed. Changes that are close together give one call. */
   onChanged?: () => void;
   /** Only for tests. */
@@ -238,6 +240,7 @@ export class ManagedLaunchService {
       onNotStarted: (requestId) => {
         const parentChatId = recordChildNotStarted(db, requestId);
         if (parentChatId) options.onChildNotStarted?.(parentChatId);
+        else options.onUnparentedNotStarted?.(requestId);
       },
       now,
     });

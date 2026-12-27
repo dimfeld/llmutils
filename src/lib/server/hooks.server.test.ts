@@ -68,6 +68,8 @@ describe('hooks.server init', () => {
     sessionContext.setAutoRunScheduler(null);
     sessionContext.getSessionToolService()?.stop();
     sessionContext.setSessionToolService(null);
+    sessionContext.getAgentEventDelivery()?.stop();
+    sessionContext.setAgentEventDelivery(null);
     sessionContext.getAgentConversationService()?.stop();
     sessionContext.setAgentConversationService(null);
     sessionContext.getChildSessionNotices()?.stop();
@@ -94,6 +96,8 @@ describe('hooks.server init', () => {
     sessionContext.setAutoRunScheduler(null);
     sessionContext.getSessionToolService()?.stop();
     sessionContext.setSessionToolService(null);
+    sessionContext.getAgentEventDelivery()?.stop();
+    sessionContext.setAgentEventDelivery(null);
     sessionContext.getAgentConversationService()?.stop();
     sessionContext.setAgentConversationService(null);
     sessionContext.getChildSessionNotices()?.stop();

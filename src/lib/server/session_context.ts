@@ -17,6 +17,7 @@ import type { RemoteLaunchClient } from './remote_launch.js';
 import type { RemoteResultCommandClient } from './remote_result_command.js';
 import type { ChildSessionNotices } from './child_session_notices.js';
 import type { AgentConversationService } from './agent_conversations.js';
+import type { AgentEventDelivery } from './agent_event_delivery.js';
 import type { SessionToolService } from './session_tools.js';
 import type { ManagedLaunchService } from './ephemeral/managed_launch_service.js';
 
@@ -58,6 +59,7 @@ interface SessionContextState {
   sessionToolService: SessionToolService | null;
   childSessionNotices: ChildSessionNotices | null;
   agentConversationService: AgentConversationService | null;
+  agentEventDelivery: AgentEventDelivery | null;
   managedLaunchService: ManagedLaunchService | null;
   initPromise: Promise<SessionManager> | null;
 }
@@ -93,6 +95,7 @@ function getState(): SessionContextState {
     sessionToolService: null,
     childSessionNotices: null,
     agentConversationService: null,
+    agentEventDelivery: null,
     managedLaunchService: null,
     initPromise: null,
   };
@@ -268,6 +271,15 @@ export function getChildSessionNotices(): ChildSessionNotices | null {
 
 export function setChildSessionNotices(notices: ChildSessionNotices | null): void {
   getState().childSessionNotices = notices;
+}
+
+/** Delivers reports about sessions to the agent conversations. */
+export function getAgentEventDelivery(): AgentEventDelivery | null {
+  return getState().agentEventDelivery ?? null;
+}
+
+export function setAgentEventDelivery(delivery: AgentEventDelivery | null): void {
+  getState().agentEventDelivery = delivery;
 }
 
 /** Runs the agent conversations that the server owns. */

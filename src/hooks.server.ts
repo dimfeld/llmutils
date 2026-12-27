@@ -43,6 +43,7 @@ import {
   getSessionToolService,
   getAgentConversationService,
   getChildSessionNotices,
+  getAgentEventDelivery,
   getManagedLaunchService,
   setManagedLaunchService,
   getRemoteLaunchClient,
@@ -71,6 +72,7 @@ import {
   setSessionToolService,
   setAgentConversationService,
   setChildSessionNotices,
+  setAgentEventDelivery,
   setRunnerHub,
   setSessionInitPromise,
   setSessionManager,
@@ -84,6 +86,7 @@ import { SessionDiscoveryClient } from '#lib/server/session_discovery.js';
 import { SessionManager } from '#lib/server/session_manager.js';
 import { AgentConversationService } from '#lib/server/agent_conversations.js';
 import { ChildSessionNotices } from '#lib/server/child_session_notices.js';
+import { AgentEventDelivery } from '#lib/server/agent_event_delivery.js';
 import { createSessionBatchAction } from '#lib/server/session_starts.js';
 import { SessionToolService } from '#lib/server/session_tools.js';
 import { createAdminApprovalActions } from '#lib/server/agent_admin_tools.js';
@@ -160,6 +163,7 @@ function registerCurrentShutdownHandlers(): void {
     getWebhookPoller()?.stop();
     // Before discovery, which disconnects each session when it stops. The sessions still run.
     getChildSessionNotices()?.stop();
+    getAgentEventDelivery()?.stop();
     getAgentConversationService()?.stop();
     getSessionToolService()?.stop();
     getManagedLaunchService()?.stop();
@@ -417,6 +421,8 @@ function ensureChildSessionNotices(db: Database): boolean {
     hub: getRunnerHub(),
     manager: getSessionManager(),
     getTrackedSessionIds: () => getSessionDiscoveryClient()?.getTrackedSessionIds() ?? [],
+    // The delivery service can start after this service.
+    onAgentEvent: () => getAgentEventDelivery()?.schedule(),
   });
   notices.start();
   setChildSessionNotices(notices);
@@ -466,6 +472,21 @@ function ensureAgentConversationService(db: Database, config: TimConfig): boolea
   return true;
 }
 
+/** Needs the session manager, the runner hub, and the agent conversation service. */
+function ensureAgentEventDelivery(db: Database): boolean {
+  const conversations = getAgentConversationService();
+  if (getAgentEventDelivery() || !conversations) return false;
+  const delivery = new AgentEventDelivery({
+    db,
+    hub: getRunnerHub(),
+    manager: getSessionManager(),
+    conversations,
+  });
+  delivery.start();
+  setAgentEventDelivery(delivery);
+  return true;
+}
+
 /**
  * Needs the session manager and the runner hub. A config that cannot run managed launches does not
  * stop the server.
@@ -487,6 +508,7 @@ async function ensureManagedLaunchService(db: Database, config: TimConfig): Prom
       onChanged: () => getSessionManager().emitManagedUpdated(),
       onDispatched: (hostId) => getChildSessionNotices()?.sessionStarted(hostId),
       onChildNotStarted: (parentChatId) => getChildSessionNotices()?.childEnded(parentChatId),
+      onUnparentedNotStarted: (requestId) => getAgentEventDelivery()?.launchNotStarted(requestId),
     });
     service.start();
     setManagedLaunchService(service);
@@ -524,6 +546,7 @@ export const init: ServerInit = async () => {
     if (ensureAgentConversationService(db, config)) {
       getAgentConversationService()?.localDiscoveryComplete();
     }
+    if (ensureAgentEventDelivery(db)) getAgentEventDelivery()?.localDiscoveryComplete();
     await ensureManagedLaunchService(db, config);
     registerCurrentShutdownHandlers();
     // Handle poller state changes during HMR re-init.
@@ -584,6 +607,7 @@ export const init: ServerInit = async () => {
     if (ensureAgentConversationService(db, config)) {
       getAgentConversationService()?.localDiscoveryComplete();
     }
+    if (ensureAgentEventDelivery(db)) getAgentEventDelivery()?.localDiscoveryComplete();
     await ensureManagedLaunchService(db, config);
     if (!existingSlackNotifier && shouldStartSlackNotifier(config)) {
       const slackNotifier = startSlackNotifier(db, config);
@@ -622,6 +646,7 @@ export const init: ServerInit = async () => {
     sessionToolService: false,
     childSessionNotices: false,
     agentConversationService: false,
+    agentEventDelivery: false,
     managedLaunchService: false,
   };
 
@@ -721,12 +746,14 @@ export const init: ServerInit = async () => {
     // Before discovery, so that they see each session that connects.
     createdResources.childSessionNotices = ensureChildSessionNotices(db);
     createdResources.agentConversationService = ensureAgentConversationService(db, config);
+    createdResources.agentEventDelivery = ensureAgentEventDelivery(db);
     createdResources.sessionToolService = ensureSessionToolService(db, config);
     createdResources.managedLaunchService = await ensureManagedLaunchService(db, config);
 
     await discoveryClient.start();
     getChildSessionNotices()?.localDiscoveryComplete();
     getAgentConversationService()?.localDiscoveryComplete();
+    getAgentEventDelivery()?.localDiscoveryComplete();
 
     registerCurrentShutdownHandlers();
 
@@ -736,6 +763,10 @@ export const init: ServerInit = async () => {
     if (createdResources.childSessionNotices) {
       getChildSessionNotices()?.stop();
       setChildSessionNotices(null);
+    }
+    if (createdResources.agentEventDelivery) {
+      getAgentEventDelivery()?.stop();
+      setAgentEventDelivery(null);
     }
     if (createdResources.agentConversationService) {
       getAgentConversationService()?.stop();

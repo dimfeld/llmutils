@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { getHost } from '$tim/db/host.js';
 import { getLaunchedChat, type LaunchedChatRow } from '$tim/db/launched_chat.js';
 import { getManagedLaunch } from '$tim/db/managed_machine.js';
+import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
 
 import type { DisplayMessage, SessionData, SessionManager } from './session_manager.js';
 
@@ -273,4 +274,36 @@ export function describePrompts(session: Pick<StoredSession, 'activePrompts'>): 
       ...(choices ? [`  Choices: ${choices}`] : []),
     ].join('\n');
   });
+}
+
+/** The text of a report of tim about a session. It goes to an agent, and the user can read it. */
+export function formatSessionNotice(
+  db: Database,
+  target: SessionToolTarget,
+  startedBy: 'you' | 'the user',
+  event: string,
+  details: string[]
+): string {
+  return [
+    `[Automatic notice from tim about a session that ${startedBy} started. The user did not write it.]`,
+    `Session: ${sessionDisplayName(target)} (ID: ${target.id})`,
+    `Host: ${sessionHostName(db, target)}`,
+    `Event: ${event}`,
+    ...details,
+  ].join('\n');
+}
+
+export const NEEDS_INPUT_EVENT =
+  'The session needs input. The user answers it in the web interface.';
+
+/** The part of a report that shows the text of one open prompt. */
+export function promptNoticeDetails(prompt: StoredSession['activePrompts'][number]): string[] {
+  return [
+    OTHER_AGENT_TEXT_NOTE,
+    '',
+    cutTextStart(
+      describePrompts({ activePrompts: [prompt] }).join('\n'),
+      SESSION_TOOL_LIMITS.noticeResultCharacters
+    ),
+  ];
 }

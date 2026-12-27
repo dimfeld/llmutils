@@ -5,7 +5,7 @@
 
   import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
   import type { AgentConversationState } from '#lib/types/agent_conversation.js';
-  import type { AgentModelChoice } from '$tim/db/agent_conversation.js';
+  import type { AgentEventAttribution, AgentModelChoice } from '$tim/db/agent_conversation.js';
   import { agentModelKey, agentModelLabel } from '#lib/utils/agent_model_choice.js';
   import { formatMessageTimestamp } from '#lib/utils/message_formatting.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
@@ -97,6 +97,15 @@
     idle: 'bg-green-500',
     asleep: 'bg-muted-foreground/50',
     failed: 'bg-red-500',
+  };
+
+  const REPORT_LABELS: Record<AgentEventAttribution['kind'], string> = {
+    needs_input: 'Session needs input',
+    turn_ended: 'Session ended a turn',
+    finished: 'Session finished',
+    failed: 'Session failed',
+    cancelled: 'Work cancelled',
+    ended: 'Session ended',
   };
 
   let conversationId = $derived(conversation.id);
@@ -437,10 +446,30 @@
                 data-source={message.source}
               >
                 <div class="mb-0.5 flex gap-2 text-xs">
-                  <span class="font-medium text-foreground">{originLabel(message.source)}</span>
+                  <span class="font-medium text-foreground">
+                    {message.attribution
+                      ? `tim: ${REPORT_LABELS[message.attribution.kind]}`
+                      : originLabel(message.source)}
+                  </span>
                   <time class="text-muted-foreground tabular-nums" datetime={message.createdAt}>
                     {formatMessageTimestamp(message.createdAt)}
                   </time>
+                  {#if message.attribution?.sessionHref}
+                    <a
+                      href={message.attribution.sessionHref}
+                      class="text-primary underline-offset-2 hover:underline"
+                    >
+                      Open session
+                    </a>
+                  {/if}
+                  {#if message.attribution?.work}
+                    <a
+                      href={message.attribution.work.href}
+                      class="text-primary underline-offset-2 hover:underline"
+                    >
+                      {message.attribution.work.label}
+                    </a>
+                  {/if}
                 </div>
                 {#if message.source === 'agent'}
                   <div class="w-full min-w-0 text-[0.9375rem] leading-relaxed">

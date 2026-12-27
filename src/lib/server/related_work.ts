@@ -17,7 +17,7 @@ import {
   refreshAgentLaunch,
   type AgentLaunchDeps,
 } from './agent_launches.js';
-import { planHref, prHref } from './object_hrefs.js';
+import { planHref, prHref, sessionHref } from './object_hrefs.js';
 import {
   cutTextStart,
   deriveSessionState,
@@ -46,10 +46,7 @@ interface Candidate {
 }
 
 function sessionLink(connectionId: string): RelatedWorkEntry['link'] {
-  return {
-    href: `/projects/all/sessions/${encodeURIComponent(connectionId)}`,
-    label: 'Open session',
-  };
+  return { href: sessionHref(connectionId), label: 'Open session' };
 }
 
 function projectName(deps: AgentLaunchDeps, projectId: number | null): string | null {

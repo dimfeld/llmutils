@@ -52,6 +52,8 @@ export interface AgentConversationRow {
   bound_at: string | null;
   /** 1 from the delivery of a message until the turn ends. */
   turn_in_progress: 0 | 1;
+  /** 1 when tim started the last turn for an event, and no other message arrived after it. */
+  event_turn: 0 | 1;
   /** The reason of the last failure. Null after the next message that is not a failure. */
   last_error: string | null;
   /** An archived conversation is read-only history. */
@@ -70,7 +72,17 @@ export interface AgentMessageRow {
   /** The ID of the session, agent, or event that sent the message. */
   source_ref: string | null;
   content: string;
+  /** `AgentEventAttribution` as JSON, for a report of tim about a session. */
+  attribution: string | null;
   created_at: string;
+}
+
+/** What a report of tim is about, with the links that the conversation view shows. */
+export interface AgentEventAttribution {
+  kind: 'needs_input' | 'turn_ended' | 'finished' | 'failed' | 'cancelled' | 'ended';
+  sessionHref: string | null;
+  /** The plan or the pull request of the session. */
+  work: { href: string; label: string } | null;
 }
 
 export interface ConversationDefaults {
@@ -88,6 +100,7 @@ export interface AppendAgentMessageInput {
   content: string;
   /** The message reports a failure of the conversation. */
   failure?: boolean;
+  attribution?: AgentEventAttribution;
 }
 
 export function getOrCreateGlobalAgent(db: Database): AgentIdentityRow {
@@ -385,6 +398,18 @@ export function setAgentConversationTurnInProgress(
     conversationId
   );
 }
+export function setAgentConversationEventTurn(
+  db: Database,
+  agentId: string,
+  conversationId: string,
+  eventTurn: boolean
+): void {
+  requireOwnConversation(db, agentId, conversationId);
+  db.prepare('UPDATE agent_conversation SET event_turn = ? WHERE id = ?').run(
+    eventTurn ? 1 : 0,
+    conversationId
+  );
+}
 
 /** The conversations that are bound to a tim session. */
 export function listBoundAgentConversations(db: Database): AgentConversationRow[] {
@@ -409,14 +434,21 @@ export function appendAgentMessage(
     .transaction((): AgentMessageRow => {
       requireOwnConversation(db, agentId, conversationId);
       const row = db
-        .prepare<AgentMessageRow, [string, string, string | null, string]>(
-          `INSERT INTO agent_message (conversation_id, seq, source, source_ref, content)
-           SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4
+        .prepare<AgentMessageRow, [string, string, string | null, string, string | null]>(
+          `INSERT INTO agent_message
+             (conversation_id, seq, source, source_ref, content, attribution)
+           SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5
            FROM agent_message
            WHERE conversation_id = ?1
            RETURNING *`
         )
-        .get(conversationId, message.source, message.sourceRef ?? null, message.content)!;
+        .get(
+          conversationId,
+          message.source,
+          message.sourceRef ?? null,
+          message.content,
+          message.attribution ? JSON.stringify(message.attribution) : null
+        )!;
       db.prepare(
         `UPDATE agent_conversation
          SET updated_at = ${SQL_NOW_ISO_UTC}, last_error = ?

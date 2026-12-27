@@ -1,5 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
+import { getAgentConversation, getAgentConversationByChatId } from '$tim/db/agent_conversation.js';
+import { addAgentEvent } from '$tim/db/agent_event.js';
 import {
   claimEndNotice,
   claimPromptNotice,
@@ -16,22 +18,25 @@ import {
   type LaunchedChatRow,
 } from '$tim/db/launched_chat.js';
 import { getManagedLaunch } from '$tim/db/managed_machine.js';
+import type { AgentEventAttribution } from '$tim/db/agent_conversation.js';
 import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
 import { listSessionInfoFiles } from '$tim/session_server/runtime_dir.js';
 
+import { sessionAttribution } from './agent_event_attribution.js';
 import { remoteConnectionId } from './remote_sessions.js';
 import type { RunnerHub } from './runner_hub.js';
 import type { SessionData, SessionManager } from './session_manager.js';
 import {
   canReceiveInput,
   cutTextStart,
-  describePrompts,
+  formatSessionNotice,
   LAUNCHED_CHAT_START_LIMIT_MS,
   LaunchedChatLookup,
+  NEEDS_INPUT_EVENT,
   OTHER_AGENT_TEXT_NOTE,
+  promptNoticeDetails,
   readTurnHistory,
   sessionDisplayName,
-  sessionHostName,
   type SessionToolTarget,
 } from './session_tool_state.js';
 
@@ -50,6 +55,23 @@ export interface ChildSessionNoticesDeps {
   endDelayMs?: number;
   /** A launched chat without a session counts as ended after this time. Default 2 minutes. */
   startLimitMs?: number;
+  /** A report for an agent conversation was stored, and waits for its delivery. */
+  onAgentEvent?: () => void;
+}
+
+/** Where the notices about one child go. */
+type NoticeTarget = { conversationId: string } | { connectionId: string };
+
+/** One notice about a child, with its claim in `launched_chat`. */
+interface Notice {
+  kind: AgentEventAttribution['kind'];
+  /** The identity of the transition, after the chat ID of the child. */
+  key: string;
+  event: string;
+  claim: () => boolean;
+  /** Undo the claim after a failed send. */
+  restore: () => void;
+  details: () => string[];
 }
 
 /**
@@ -59,6 +81,9 @@ export interface ChildSessionNoticesDeps {
  * The `launched_chat` row decides which notices are necessary. Events only cause a check. Thus a
  * notice that could not be sent is sent later, also after a restart of the server, and no notice is
  * sent two times.
+ *
+ * The notices for an agent conversation are not sent to its process. They are stored for
+ * `AgentEventDelivery`, which also wakes a conversation that has no process.
  */
 export class ChildSessionNotices {
   private readonly lookup: LaunchedChatLookup;
@@ -213,27 +238,42 @@ export class ChildSessionNotices {
   }
 
   /**
-   * Sends each notice about the children of a session that was not sent yet. When the parent cannot
-   * receive input now, the notices wait until it can.
+   * Sends or stores each notice about the children of a session that was not sent yet. When the
+   * parent is an ordinary chat that cannot receive input now, the notices wait until it can.
    */
   private deliverNotices(parentChatId: string): void {
     const children = listChildLaunchedChats(this.deps.db, parentChatId);
     if (children.length === 0) return;
     const parentRow = getLaunchedChat(this.deps.db, parentChatId);
     const parent = parentRow ? this.lookup.sessionForRow(parentRow) : null;
-    if (!parent || !canReceiveInput(parent)) return;
-    for (const row of children) this.deliverChildNotices(parent.connectionId, row);
+    for (const row of children) {
+      const conversationId = this.agentConversationOfParent(row);
+      if (conversationId) this.deliverChildNotices({ conversationId }, row);
+      else if (parent && canReceiveInput(parent)) {
+        this.deliverChildNotices({ connectionId: parent.connectionId }, row);
+      }
+    }
+  }
+
+  /**
+   * The agent conversation that gets the notices about a child, or null. The stored conversation
+   * stays correct when the conversation gets a new process.
+   */
+  private agentConversationOfParent(row: LaunchedChatRow): string | null {
+    const { db } = this.deps;
+    const id =
+      row.parent_conversation_id ?? getAgentConversationByChatId(db, row.parent_chat_id!)?.id;
+    return id && getAgentConversation(db, id) ? id : null;
   }
 
   /** Keeps the order: the result of a turn, then prompts, then the end. */
-  private deliverChildNotices(parentConnectionId: string, row: LaunchedChatRow): void {
+  private deliverChildNotices(target: NoticeTarget, row: LaunchedChatRow): void {
     const { db } = this.deps;
     const chatId = row.chat_id;
     const child: SessionToolTarget = { id: chatId, row, session: this.lookup.sessionForRow(row) };
     const session =
       child.session?.status === 'active' && !child.session.isReplaying ? child.session : null;
-    const send = (event: string, details: string[]): boolean =>
-      this.sendNotice(parentConnectionId, child, event, details);
+    const notify = (notice: Notice): boolean => this.notify(target, child, notice);
 
     const promptIds = (session?.activePrompts ?? [])
       .map((prompt) => prompt.requestId)
@@ -245,38 +285,44 @@ export class ChildSessionNotices {
       if (this.turnTimers.has(chatId) && !hasLaterNotice) return;
       clearTimeout(this.turnTimers.get(chatId));
       this.turnTimers.delete(chatId);
-      if (
-        claimTurnNotice(db, chatId, resultSeq) &&
-        !send('The session ended a turn.', this.describeResult(child))
-      ) {
-        restoreTurnNotice(db, chatId, resultSeq, row.notified_seq);
-        return;
-      }
+      const sent = notify({
+        kind: 'turn_ended',
+        key: `turn:${resultSeq}`,
+        event: 'The session ended a turn.',
+        claim: () => claimTurnNotice(db, chatId, resultSeq),
+        restore: () => restoreTurnNotice(db, chatId, resultSeq, row.notified_seq),
+        details: () => this.describeResult(child),
+      });
+      if (!sent) return;
     }
 
     for (const requestId of promptIds) {
-      if (!claimPromptNotice(db, chatId, requestId)) continue;
-      const prompt = session!.activePrompts.find((active) => active.requestId === requestId)!;
-      if (
-        !send('The session needs input. The user answers it in the web interface.', [
-          OTHER_AGENT_TEXT_NOTE,
-          '',
-          cutTextStart(
-            describePrompts({ activePrompts: [prompt] }).join('\n'),
-            SESSION_TOOL_LIMITS.noticeResultCharacters
+      const sent = notify({
+        kind: 'needs_input',
+        key: `prompt:${requestId}`,
+        event: NEEDS_INPUT_EVENT,
+        claim: () => claimPromptNotice(db, chatId, requestId),
+        restore: () => restorePromptNotice(db, chatId, requestId),
+        details: () =>
+          promptNoticeDetails(
+            session!.activePrompts.find((active) => active.requestId === requestId)!
           ),
-        ])
-      ) {
-        restorePromptNotice(db, chatId, requestId);
-        return;
-      }
+      });
+      if (!sent) return;
     }
 
-    if (row.ended_at && claimEndNotice(db, chatId)) {
-      const hasOpenTurn = child.session && readTurnHistory(child.session.messages).current;
-      const launch = getManagedLaunch(db, chatId);
-      const details =
-        launch?.state === 'cancelled'
+    if (!row.ended_at) return;
+    const launch = getManagedLaunch(db, chatId);
+    notify({
+      kind: launch?.state === 'cancelled' || launch?.state === 'failed' ? launch.state : 'ended',
+      // A child that connects again after its end has a second end, which is a new transition.
+      key: `end:${row.ended_at}`,
+      event: 'The session ended.',
+      claim: () => claimEndNotice(db, chatId),
+      restore: () => restoreEndNotice(db, chatId),
+      details: () => {
+        const hasOpenTurn = child.session && readTurnHistory(child.session.messages).current;
+        return launch?.state === 'cancelled'
           ? ['The launch was cancelled before the session started.']
           : launch?.state === 'failed'
             ? [`The session did not start: ${launch.last_error}`]
@@ -285,8 +331,43 @@ export class ChildSessionNotices {
               : hasOpenTurn
                 ? ['It ended before the last turn was complete.']
                 : [];
-      if (!send('The session ended.', details)) restoreEndNotice(db, chatId);
+      },
+    });
+  }
+
+  /**
+   * Claim one notice, and send or store it. Returns false when the send failed, so that no later
+   * notice of the child can overtake it.
+   */
+  private notify(target: NoticeTarget, child: SessionToolTarget, notice: Notice): boolean {
+    const { db, manager } = this.deps;
+    const text = (): string =>
+      formatSessionNotice(db, child, 'you', notice.event, notice.details());
+    const senderName = sessionDisplayName(child);
+
+    if ('connectionId' in target) {
+      if (!notice.claim()) return true;
+      if (manager.sendInputFromSession(target.connectionId, text(), senderName)) return true;
+      notice.restore();
+      return false;
     }
+
+    // In one transaction, so that a claimed notice is always stored.
+    const stored = db
+      .transaction(
+        (): boolean =>
+          notice.claim() &&
+          addAgentEvent(db, {
+            conversationId: target.conversationId,
+            eventKey: `child:${child.id}:${notice.key}`,
+            content: text(),
+            senderName,
+            attribution: sessionAttribution(notice.kind, child),
+          })
+      )
+      .immediate();
+    if (stored) this.deps.onAgentEvent?.();
+    return true;
   }
 
   private describeResult({ row, session }: SessionToolTarget): string[] {
@@ -307,23 +388,6 @@ export class ChildSessionNotices {
           ]
         : ['The turn has no message.']),
     ];
-  }
-
-  private sendNotice(
-    parentConnectionId: string,
-    child: SessionToolTarget,
-    event: string,
-    details: string[]
-  ): boolean {
-    const name = sessionDisplayName(child);
-    const text = [
-      '[Automatic notice from tim about a session that you started. The user did not write it.]',
-      `Session: ${name} (ID: ${child.id})`,
-      `Host: ${sessionHostName(this.deps.db, child)}`,
-      `Event: ${event}`,
-      ...details,
-    ].join('\n');
-    return this.deps.manager.sendInputFromSession(parentConnectionId, text, name);
   }
 
   /** A connection from a `session_sync` has its session data, or is closed. */

@@ -35,6 +35,7 @@ import {
   listProjectAgentIdentities,
   recordAgentConversationNativeId,
   setAgentConversationChat,
+  setAgentConversationEventTurn,
   setAgentConversationTitle,
   setAgentConversationTurnInProgress,
   setAgentDefaults,
@@ -218,7 +219,7 @@ export class AgentConversationService {
       lookup: this.lookup,
       settleMs: deps.requestSettleMs,
       conversations: {
-        isReady: () => !this.stopped && this.discovered,
+        isReady: () => this.isReady(),
         isProjectAgentEnabled: (projectUuid) => this.isEnabled({ role: 'project', projectUuid }),
         createRequestTask: (projectUuid, content) =>
           this.createTask({ role: 'project', projectUuid }, undefined, taskTitle(content)),
@@ -231,7 +232,7 @@ export class AgentConversationService {
       db: deps.db,
       actions: deps.approvalActions ?? {},
       conversations: {
-        isReady: () => !this.stopped && this.discovered,
+        isReady: () => this.isReady(),
         send: (conversationId, message) => this.send(conversationId, message),
         currentConversation: (archived) => this.currentConversation(archived),
         changed: (conversationId) => this.approvalChanged(conversationId),
@@ -538,7 +539,30 @@ export class AgentConversationService {
     if (!this.stopped) this.deps.manager.emitAgentConversationUpdated(conversationId);
   }
 
-  private async send(conversationId: string, message: IncomingMessage): Promise<void> {
+  /** The service did not stop, and it knows the state of each local process. */
+  isReady(): boolean {
+    return !this.stopped && this.discovered;
+  }
+
+  /**
+   * The conversation that gets a report for this one, when a delivery can succeed now: its agent is
+   * enabled, it has no failure, no process of it is stuck, and it is not starting. For an archived conversation, this is
+   * the one that replaced it.
+   */
+  eventTarget(conversationId: string): AgentConversationRow | null {
+    let conversation = getAgentConversation(this.deps.db, conversationId);
+    if (!conversation || !this.isEnabled(this.ownerOf(conversation))) return null;
+    if (conversation.archived_at) conversation = this.currentConversation(conversation);
+    if (conversation.last_error !== null) return null;
+    if (conversation.chat_id && this.stuckChats.has(conversation.chat_id)) return null;
+    // A process that is not ready yet would make the send wait, and fail after the time limit. The
+    // change of the state to ready causes a new try.
+    if (this.getStatus(conversation.id).state === 'starting') return null;
+    return conversation;
+  }
+
+  /** Queue a message, deliver it, and start the process when necessary. */
+  async send(conversationId: string, message: IncomingMessage): Promise<void> {
     this.addPendingSends(conversationId, 1);
     try {
       await this.enqueue(conversationId, () => this.deliver(conversationId, message));
@@ -906,13 +930,15 @@ export class AgentConversationService {
     source: AgentMessageSource,
     content: string,
     sourceRef?: string,
-    failure = false
+    failure = false,
+    attribution?: IncomingMessage['attribution']
   ): AgentMessageRow {
     const message = appendAgentMessage(this.deps.db, conversation.agent_id, conversation.id, {
       source,
       content,
       sourceRef,
       failure,
+      attribution,
     });
     this.deps.manager.emitAgentConversationUpdated(conversation.id);
     return message;
@@ -926,11 +952,29 @@ export class AgentConversationService {
   ): AgentMessageRow {
     return this.deps.db
       .transaction((): AgentMessageRow => {
-        const stored = this.append(conversation, message.source, message.content, sourceRef);
+        const stored = this.append(
+          conversation,
+          message.source,
+          message.content,
+          sourceRef,
+          false,
+          message.attribution
+        );
+        this.markEventTurn(conversation, message.source);
         message.onStored?.();
         return stored;
       })
       .immediate();
+  }
+
+  /**
+   * Whether tim started the current turn for an event. An event that arrives during a turn does not
+   * change who started it, and each other message ends the mark.
+   */
+  private markEventTurn(conversation: AgentConversationRow, source: AgentMessageSource): void {
+    const isEvent = source === 'event';
+    if (isEvent && conversation.turn_in_progress) return;
+    setAgentConversationEventTurn(this.deps.db, conversation.agent_id, conversation.id, isEvent);
   }
 
   /** An event that reports a failure. It sets the failure marker of the conversation. */
@@ -1056,6 +1100,7 @@ export class AgentConversationService {
         } else {
           const source = structured.source === 'session' ? 'event' : 'user';
           this.append(conversation, source, structured.content, ref);
+          this.markEventTurn(conversation, source);
         }
       } else if (structured.type === 'agent_session_end') {
         if (message.triggersNotification && !structured.success && !disabled) {

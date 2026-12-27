@@ -41,7 +41,7 @@ import { projectLabel } from './session_tool_targets.js';
 export interface AgentLaunchDeps {
   db: Database;
   manager: SessionManager;
-  hub?: RunnerHub | null;
+  hub?: Pick<RunnerHub, 'getServerHostId' | 'isOnline'> | null;
 }
 
 export interface AgentLaunchOrigin {

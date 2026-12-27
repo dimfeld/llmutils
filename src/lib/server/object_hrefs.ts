@@ -13,6 +13,10 @@ export function planHref(projectId: number | null, planUuid: string | null): str
   return `/projects/${projectId}/plans/${planUuid}`;
 }
 
+export function sessionHref(connectionId: string): string {
+  return `/projects/all/sessions/${encodeURIComponent(connectionId)}`;
+}
+
 export function correctionsHref(projectId: number | null): ObjectHref | null {
   return projectId === null
     ? null

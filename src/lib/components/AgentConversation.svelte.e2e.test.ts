@@ -42,7 +42,7 @@ function message(
   source: AgentConversationView['messages'][number]['source'],
   content: string
 ): AgentConversationView['messages'][number] {
-  return { seq, source, content, createdAt: '2026-01-01T10:00:00.000Z' };
+  return { seq, source, content, attribution: null, createdAt: '2026-01-01T10:00:00.000Z' };
 }
 
 const callbacks = {
@@ -82,6 +82,34 @@ function show(view: AgentConversationView, sessionHref: string | null = null) {
 }
 
 describe('AgentConversation', () => {
+  test('a report of tim about a session has a label and links', async () => {
+    show(
+      conversation({
+        messages: [
+          {
+            ...message(1, 'event', 'The session needs input. <b>not markup</b>'),
+            attribution: {
+              kind: 'needs_input',
+              sessionHref: '/projects/all/sessions/s1',
+              work: { href: '/projects/1/plans/p1', label: 'Open plan' },
+            },
+          },
+          message(2, 'event', 'An ordinary event'),
+        ],
+      })
+    );
+
+    await expect.element(page.getByText('tim: Session needs input')).toBeVisible();
+    await expect.element(page.getByText('<b>not markup</b>')).toBeVisible();
+    await expect
+      .element(page.getByRole('link', { name: 'Open session' }))
+      .toHaveAttribute('href', '/projects/all/sessions/s1');
+    await expect
+      .element(page.getByRole('link', { name: 'Open plan' }))
+      .toHaveAttribute('href', '/projects/1/plans/p1');
+    await expect.element(page.getByText('Event', { exact: true })).toBeVisible();
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
   });

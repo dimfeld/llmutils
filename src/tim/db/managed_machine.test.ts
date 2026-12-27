@@ -537,11 +537,12 @@ describe('managed machine registry in a database file', () => {
     db.run('DROP INDEX launched_chat_parent_conversation');
     db.run('ALTER TABLE launched_chat DROP COLUMN parent_conversation_id');
     db.run('ALTER TABLE launched_chat DROP COLUMN prompt');
+    db.run('DROP TABLE agent_event_delivery');
     db.run('UPDATE schema_version SET version = 109');
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 123 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 124 });
     expect(getHost(db, 'laptop')).toEqual(before);
     expect(addMachine().phase).toBe('creating');
   });

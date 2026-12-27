@@ -5,7 +5,9 @@ import {
   getReplacementAgentConversation,
   listAgentMessages,
   type AgentConversationRow,
+  type AgentEventAttribution,
 } from '$tim/db/agent_conversation.js';
+import { getNextUndeliveredAgentEvent } from '$tim/db/agent_event.js';
 import {
   completeAgentRequest,
   findOpenAgentRequest,
@@ -49,6 +51,8 @@ export interface IncomingMessage {
   content: string;
   /** For a source other than `user`: the name that the transcript of the session shows. */
   senderName?: string;
+  /** The links of a report of tim about a session. */
+  attribution?: AgentEventAttribution;
   /** Runs in the transaction that stores the message in the conversation. */
   onStored?: () => void;
 }
@@ -248,6 +252,7 @@ export class AgentRequests {
 
   /** Whether the agent did not get a notice yet about a turn or the end of one of its sessions. */
   private hasUnreportedChild(target: AgentConversationRow): boolean {
+    if (getNextUndeliveredAgentEvent(this.deps.db, target.id)) return true;
     if (!target.chat_id) return false;
     return listChildLaunchedChats(this.deps.db, target.chat_id).some((row) => {
       if (row.last_result_seq !== null && row.last_result_seq > row.notified_seq) return true;

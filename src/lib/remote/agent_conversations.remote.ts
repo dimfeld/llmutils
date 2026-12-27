@@ -22,6 +22,7 @@ import {
   listAgentConversations,
   listNewestAgentMessages,
   type AgentConversationRow,
+  type AgentEventAttribution,
   type AgentMessageSource,
   type AgentModelChoice,
 } from '$tim/db/agent_conversation.js';
@@ -64,6 +65,8 @@ export interface AgentConversationView {
     seq: number;
     source: AgentMessageSource;
     content: string;
+    /** Set for a report of tim about a session. */
+    attribution: AgentEventAttribution | null;
     createdAt: string;
   }>;
   hasEarlier: boolean;
@@ -181,6 +184,9 @@ export const getAgentConversationView = query(
         seq: message.seq,
         source: message.source,
         content: message.content,
+        attribution: message.attribution
+          ? (JSON.parse(message.attribution) as AgentEventAttribution)
+          : null,
         createdAt: message.created_at,
       })),
       hasEarlier,

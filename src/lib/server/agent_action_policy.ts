@@ -1,5 +1,6 @@
 import type { ApprovalTarget, ProtectedOperation } from '$tim/db/agent_approval.js';
 import type { AgentScope } from '$tim/db/agent_scope.js';
+import type { SessionManagementToolName } from '$tim/executors/shared/session_management_tools.js';
 
 /** The sessions that an agent can start together without the approval of the user. */
 export const MAX_UNAPPROVED_SESSIONS = 3;
@@ -48,3 +49,21 @@ export function checkAgentAction(
   }
   return count > policy.unapprovedTargets ? 'approval' : 'allowed';
 }
+
+/**
+ * Whether an agent can start work in a turn that tim started for an event. It stays off until the
+ * automatic actions of agents have ownership checks.
+ */
+export const EVENT_TRIGGERED_LAUNCHES_ENABLED = false;
+
+/** The session tools that start work. */
+export const WORK_START_TOOLS: ReadonlySet<SessionManagementToolName> = new Set([
+  'StartTimSession',
+  'StartTimSessions',
+  'StartTimPlanAction',
+  'StartTimPrAction',
+  'DelegateToTimAgent',
+]);
+
+export const EVENT_TURN_REFUSAL =
+  'Nothing was started. This turn started from an automatic event, and tim does not permit an agent to start work then. Report to the user what happened and what you propose to do. You can start work after the user answers.';

@@ -24,6 +24,7 @@ import {
   AgentConversationService,
   type AgentConversationServiceDeps,
 } from './agent_conversations.js';
+import { AgentEventDelivery } from './agent_event_delivery.js';
 import { ChildSessionNotices } from './child_session_notices.js';
 import { SessionManager } from './session_manager.js';
 
@@ -291,8 +292,15 @@ describe('delegation to project agents', () => {
       hub: null,
       getTrackedSessionIds: () => [],
       turnDelayMs: 100,
+      onAgentEvent: () => delivery.schedule(),
     });
-    stoppers.push(() => notices.stop());
+    const delivery = new AgentEventDelivery({ db, manager, hub: null, conversations: service });
+    stoppers.push(
+      () => notices.stop(),
+      () => delivery.stop()
+    );
+    delivery.start();
+    delivery.localDiscoveryComplete();
     notices.start();
     const agent = await sentRequest();
     insertLaunchedChat(db, {

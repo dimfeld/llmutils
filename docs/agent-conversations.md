@@ -26,7 +26,7 @@ The project setting `projectAgent` (`src/tim/project_agent/settings.ts`) is the 
 
 - A missing or invalid value means: disabled, Codex with its default model, and every event selected.
 - A write through the web server checks the provider and model. A read does not, so a stored value stays readable.
-- `events` holds the events that the user selected. tim does not send events to agents yet.
+- `events` holds the events that the user selected. [Agent events](#events) uses `sessions` and `failedLaunches`. The other events are not sent yet.
 - The setting is synced like the other project settings, so runners see it. It has no paths, history, or notes. Notes, conversations, and processes stay on the server.
 
 `agent_identity.default_*` is a copy of the provider and model. The service updates it when it uses the agent or finds a change. **Save as default** on the agent page writes the project setting, with the revision that the page showed, and keeps `enabled` and `events`. A conflict gives an error.
@@ -45,7 +45,7 @@ A project agent has access to sessions only while it is enabled (see [agent gran
 
 tim stops each process of the agent, main and tasks, also during a turn, with an open prompt, or with working child sessions. A process that connects later is stopped then. When a turn was in progress, the conversation gets one event that says so. This is not a failure.
 
-The conversations, history, `native_id`, notes, and instructions stay. Child sessions are not stopped. After the user enables the agent again, the next message resumes the thread, and the children move to the new process.
+The conversations, history, `native_id`, notes, and instructions stay. Child sessions are not stopped. The [reports](#events) for its conversations wait, and do not go to the overseer. After the user enables the agent again, the next message or waiting report resumes the thread, and the children move to the new process.
 
 `AgentConversationService.reconcile()` applies the settings: after a write through the web server, at the server start after the first local discovery, and each 10 seconds, because a CLI or a remote host can also write the setting.
 
@@ -116,6 +116,37 @@ Add an `ApprovalAction` to `approvalActions` of `AgentConversationService` in `s
 `checkAgentAction()` compares the `projectId` of each target with the project of a project agent. Read it from the stored record of the target, not from the arguments of the tool.
 
 An operation that is not in the table above also needs an entry in `PROTECTED_OPERATIONS` (`src/tim/db/agent_approval.ts`), a policy in `agent_action_policy.ts`, and a title in `AgentApprovalCard.svelte`.
+
+## Events
+
+tim reports session results and prompts to agent conversations. `AgentEventDelivery` (`src/lib/server/agent_event_delivery.ts`) delivers the reports.
+
+### Store and delivery
+
+Each report is a row of `agent_event_delivery` with the target conversation and an event key. The key is the identity of one transition: the child chat with the prompt request ID, the turn end number, or the time of its end; the `agent_launch` ID with `finished`, `failed`, `cancelled`, or the prompt request ID; the session with the prompt request ID or its end; and the launch ID of a failed queued launch. A key is stored one time, so repeated callbacks and replays after a restart give no second report.
+
+The delivery uses `send()` with the source `event`, so it starts or resumes the process. A row is delivered when the message is in the conversation. After the first local discovery, a restarted server delivers the other rows. Later triggers are a new row, `agent-conversation:updated`, and a check every ten seconds. The reports of one conversation are delivered one at a time, in order.
+
+tim tries a delivery only when the agent is enabled, the conversation has no `last_error`, no process of it is stuck, and it is not `starting`. A conversation that is starting gets the report after its state changes, so a slow start does not make the send fail. A launch is checked only after the first local discovery. A send that fails leaves the row undelivered. It adds the normal failure event one time, and the failure stops further tries until the conversation works again: after a message of the user, or after the user starts a new conversation. A failed turn stops the deliveries in the same way. The transcript then has the report two times: the failed one and the delivered one. A report for an archived conversation goes to the one that replaced it.
+
+### Routing
+
+| Work                                       | Reports                             | Conversation                                                               |
+| ------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------------- |
+| Child chat of an agent conversation        | Turn end, prompt, end               | The task or main conversation that started it (`parent_conversation_id`)   |
+| Plan or PR action (`agent_launch`)         | Prompt, finished, failed, cancelled | The conversation that started it                                           |
+| Session that no agent and no chat started  | Prompt, finished or failed          | The main conversation of the project agent, or of the overseer (see below) |
+| Queued launch without a parent that failed | Failed                              | As for the line above                                                      |
+
+- The sessions of the overseer and of project agents give no report. A child of an ordinary chat is reported only to that chat.
+- An offline host and an `unconfirmed` launch are not failures. tim reports the state after it knows it.
+- A session counts as ended when it stays disconnected for ten seconds while the runner of its host is online.
+- For a project with an enabled agent, a session of the user goes to that agent only if `events.sessions` is selected, and a failed queued launch only if `events.failedLaunches` is. When it is not selected, nobody gets the report. These settings do not apply to work that the agent started: it always gets those reports. Without an enabled project agent, the overseer gets it. The overseer has no event settings yet.
+- tim never answers a prompt. The report says that the user answers it in the web interface.
+
+A session of the user that ends while the server is down gives no report.
+
+The agent cannot start work in a turn that an event started. See [turns that an event started](session-tools.md#turns-that-an-event-started).
 
 ## Project notes for the overseer
 
@@ -252,7 +283,7 @@ If the process does not end, the service sends a forced end. If it still runs, t
 
 ## Record
 
-The service stores the text of each response of the main agent, and each input: `user` for input of the user (also input that the user typed on the Sessions page), `delegated` for a [request of the overseer](#delegation), `approval` for the outcome of an [approval](#approvals), and `event` for a reply to such a request and for input from another session, such as a notice about a child session. Nested agents are not stored. The `source_ref` `<chatId>:<seq>` prevents duplicates when a session replays its history.
+The service stores the text of each response of the main agent, and each input: `user` for input of the user (also input that the user typed on the Sessions page), `delegated` for a [request of the overseer](#delegation), `approval` for the outcome of an [approval](#approvals), and `event` for a reply to such a request, a [report about a session](#events), and input from another session. Nested agents are not stored. The `source_ref` `<chatId>:<seq>` prevents duplicates when a session replays its history.
 
 `native_id` is stored only after the first turn has output, because Codex cannot resume a thread without a turn. It is the `threadId` (Codex) or the `sessionId` (Claude) of `agent_session_start`. For Claude, tim makes the UUID of a new session and gives it with `--session-id`. A resume with `--resume`, also after a compaction, keeps the same ID.
 
@@ -301,6 +332,8 @@ The same panel has the editor of the [instructions](#instructions) (`AgentInstru
 
 The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`, with a `projectId` for a project agent. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to one agent: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
 
+A report of tim about a session has its links in `agent_message.attribution`. `AgentConversation.svelte` shows such a message as `tim:` with the kind of the report, a link to the session page, and a link to the plan or PR when tim knows it. The text shows as plain text. An open prompt is answered on the session page.
+
 ## Related work
 
 Beside the conversation, the web page lists the work that the conversation started: its child chats
@@ -345,4 +378,4 @@ deleted (30 days).
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, and `agent_requests.test.ts` tests [delegation](#delegation) in the same way. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_inbox_tools.test.ts` tests the [inbox and scheduled task tools](session-tools.md#inbox-and-scheduled-tasks), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. `src/tim/commands/agent/research_session.test.ts` tests the [research](#research) tools of both providers with fake provider processes. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, `agent_requests.test.ts` tests [delegation](#delegation) in the same way, and `agent_event_delivery.test.ts` tests [events](#events). `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_inbox_tools.test.ts` tests the [inbox and scheduled task tools](session-tools.md#inbox-and-scheduled-tasks), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. `src/tim/commands/agent/research_session.test.ts` tests the [research](#research) tools of both providers with fake provider processes. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

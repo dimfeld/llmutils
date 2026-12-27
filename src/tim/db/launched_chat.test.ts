@@ -200,6 +200,9 @@ describe('launched_chat', () => {
       db.run('DROP INDEX launched_chat_parent_conversation');
       db.run('ALTER TABLE launched_chat DROP COLUMN parent_conversation_id');
       db.run('ALTER TABLE launched_chat DROP COLUMN prompt');
+      db.run('DROP TABLE agent_event_delivery');
+      db.run('ALTER TABLE agent_conversation DROP COLUMN event_turn');
+      db.run('ALTER TABLE agent_message DROP COLUMN attribution');
       db.run('UPDATE schema_version SET version = 117');
       db.close(false);
 

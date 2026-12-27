@@ -108,7 +108,7 @@ The plan action tools start and follow the work of a plan. `src/lib/server/agent
 
 #### Tracking
 
-This section applies to plan actions and to [PR actions](#pr-status-and-pr-actions). An action session has no parent chat, so tim sends no notice about it. The table `agent_launch` links each launch to the conversation. The launch ID is the request ID of the launch reservation or of the managed launch. tim writes the row before the launch starts, and removes it when the launch is refused.
+This section applies to plan actions and to [PR actions](#pr-status-and-pr-actions). An action session has no parent chat. [Agent events](agent-conversations.md#events) report it to the conversation that started it. The table `agent_launch` links each launch to the conversation. The launch ID is the request ID of the launch reservation or of the managed launch. tim writes the row before the launch starts, and removes it when the launch is refused.
 
 | State         | Meaning                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------- |
@@ -317,7 +317,9 @@ The text of a session is cut at the start, because the end of an agent message h
 - **needs input**. There is one notice for each prompt request ID. The user answers the prompt in the web interface.
 - **ends**. A session counts as ended when it is disconnected for ten seconds. A launched chat that never connects counts as ended after two minutes.
 
-Notices for one child keep this order. Only the parent gets notices. An agent that sends a message to a session that it did not start gets none.
+Notices for one child keep this order. When the parent chat is the chat of an agent conversation, tim does not send the notice to its process. It stores the notice for that conversation, and [agent events](agent-conversations.md#events) delivers it. The rest of this section about a parent that cannot receive input applies to ordinary chats.
+
+Only the parent gets notices. An agent that sends a message to a session that it did not start gets none.
 
 The first input of a turn decides who started it. A turn that the user started gives no notice, also when the parent sent a message during that turn. `SendTimSessionMessage` tells the agent about this case. The initial prompt and each message from another session count as an input from an agent. When Claude continues with a queued message in a new turn, the last input before that turn decides.
 
@@ -334,6 +336,10 @@ The coordinator also records the results and the end of launched chats:
 A Codex chat turn ends with the first of `turn/completed` and the thread status `idle`. The second one gives no second `agent_session_end`, also when the next turn already started.
 
 A session with an older tim version ignores `source` and records a message from the parent as a message from the user. The parent then gets no notice for that turn. Update tim on the host.
+
+## Turns that an event started
+
+An agent cannot start work in a turn that tim started for an [event](agent-conversations.md#events): `StartTimSession`, `StartTimSessions`, `StartTimPlanAction`, `StartTimPrAction`, and `DelegateToTimAgent` refuse, and tell the agent to report to the user. The switch is `EVENT_TRIGGERED_LAUNCHES_ENABLED` in `src/lib/server/agent_action_policy.ts`. A reply to a delegated request is also an event. An event that arrives during a turn does not change who started the turn. A message of the user, a delegated request, or the outcome of an approval ends the block.
 
 ## Messages between sessions
 

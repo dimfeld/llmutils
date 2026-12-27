@@ -53,7 +53,13 @@ import {
   type HostChange,
   type ProjectDeletion,
 } from './agent_admin_tools.js';
-import { checkAgentAction, MAX_UNAPPROVED_SESSIONS } from './agent_action_policy.js';
+import {
+  checkAgentAction,
+  EVENT_TRIGGERED_LAUNCHES_ENABLED,
+  EVENT_TURN_REFUSAL,
+  MAX_UNAPPROVED_SESSIONS,
+  WORK_START_TOOLS,
+} from './agent_action_policy.js';
 import { AgentInboxTools } from './agent_inbox_tools.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
 import {
@@ -276,6 +282,12 @@ export class SessionToolService {
     tool: SessionManagementToolName,
     args: Record<string, unknown>
   ): Promise<string> {
+    if (!EVENT_TRIGGERED_LAUNCHES_ENABLED && WORK_START_TOOLS.has(tool)) {
+      // Only the chat of an agent conversation has a mark.
+      if (getAgentConversationByChatId(this.deps.db, caller.row.chat_id)?.event_turn) {
+        throw new Error(EVENT_TURN_REFUSAL);
+      }
+    }
     switch (tool) {
       case 'ListTimSessionTargets':
         return formatSessionTargets(
