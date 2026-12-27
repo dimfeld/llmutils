@@ -163,6 +163,20 @@ export function listUndeliveredAgentApprovals(db: Database): AgentApprovalRow[] 
     .map(toRow);
 }
 
+/** Whether the user rejected this exact action before, for any agent. */
+export function hasRejectedAgentApproval(
+  db: Database,
+  operation: ProtectedOperation,
+  payload: string
+): boolean {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM agent_approval
+       WHERE operation = ? AND payload = ? AND state = 'rejected' LIMIT 1`
+    )
+    .get(operation, payload);
+}
+
 /** Store the decision of the user. Returns false when the approval is not pending any more. */
 export function decideAgentApproval(
   db: Database,

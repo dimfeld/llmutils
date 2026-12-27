@@ -129,6 +129,11 @@ export class RunnerTestServer {
     return token;
   }
 
+  /** Uses a host that an earlier server with this database registered. */
+  useHost(hostId: string, token: string, name: string = hostId): void {
+    this.hosts.set(hostId, { token, name });
+  }
+
   /** Returns a plan server client with the token of a host. It adds a new host. */
   createPlanClient(
     hostId: string,

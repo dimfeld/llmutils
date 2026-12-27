@@ -1,0 +1,138 @@
+# Overseer and Project Agents
+
+The tim web server can run long-lived Codex or Claude agents that manage your work. This guide tells you what they do and what their limits are. For the details of the implementation, see [agent conversations](agent-conversations.md) and [session tools](session-tools.md).
+
+## The two roles
+
+|                    | Overseer                                       | Project agent                          |
+| ------------------ | ---------------------------------------------- | -------------------------------------- |
+| Number             | One                                            | At most one for each project           |
+| Enabled            | Always                                         | Off until you enable it                |
+| Scope of the tools | All projects and hosts                         | Its own project                        |
+| Page               | **Overseer** (`/overseer`)                     | **Agent** tab (`/projects/<id>/agent`) |
+| Delegation         | Sends requests to project agents               | Answers the requests of the overseer   |
+| Projects and hosts | Can create, change, and propose to delete them | No                                     |
+| Notes              | Its own, and reads those of the project agents | Its own                                |
+
+Both roles can read and change plans, start and follow sessions, plan actions, and PR fixes, read the inbox and scheduled task results, and start read-only research subagents. See [tools](session-tools.md#tools).
+
+Each agent has one main conversation and any number of task conversations (**New conversation**). Each conversation has its own history, provider thread, and process. All conversations of one agent share its memory and instructions. You cannot rename, close, or delete a conversation.
+
+## Enable a project agent
+
+Open **Settings** of the project and turn on **Project Agent**. There you can also select the default agent and model and the [event categories](agent-conversations.md#routing). The values are in the project setting `projectAgent`:
+
+```json
+{ "enabled": true, "provider": "codex", "model": null, "events": { "sessions": false } }
+```
+
+Without a setting, the agent is disabled. A category without a value is selected.
+
+When you disable the agent, its processes stop, also during a turn, and it gets no messages or requests. Its history, notes, instructions, and the sessions that it started stay. See [disable](agent-conversations.md#disable).
+
+## Defaults
+
+| Item             | Default                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------- |
+| Provider         | Codex                                                                                       |
+| Model            | The default model of the provider: the one of the Codex configuration, or `opus` for Claude |
+| Project agent    | Disabled                                                                                    |
+| Event categories | All selected                                                                                |
+| Idle stop        | 30 minutes after the last activity. You cannot change it                                    |
+
+The button next to **New conversation** selects the agent and model of one new conversation, or saves them as the default. A conversation keeps its agent and model. See [providers and models](agent-conversations.md#providers-and-models).
+
+The process of an agent does not stop as idle while a turn runs, a prompt or an approval waits, a session that it started still works, or a research subagent runs. See [idle stop](agent-conversations.md#idle-stop).
+
+## Where the agents run
+
+The overseer and the project agents run on the **web server machine**, never on a runner host. The host policy of a project has no effect on the agent process.
+
+- A project agent works in the primary workspace of its project on the server, when that directory exists. Else it works in its own directory. It uses that checkout without a lock, so it can change the same files as you or another session.
+- The sessions and actions that an agent **starts** follow the [host policy](runner.md) of the project, the same as launches from the web pages. When the policy requires a host and it is offline, nothing starts. tim does not use a different host. For example:
+
+  ```bash
+  tim project host-policy my-project required laptop
+  ```
+
+## Memory and instructions
+
+| Item                        | Location                                                 |
+| --------------------------- | -------------------------------------------------------- |
+| Overseer directory          | `~/.config/tim/agents/overseer`, or `overseer.directory` |
+| Project agent directory     | `~/.config/tim/agents/projects/<project UUID>`           |
+| Memory (notes of the agent) | `memory/` in the agent directory, with `MEMORY.md`       |
+| Your instructions           | `INSTRUCTIONS.md` in the agent directory                 |
+
+To move the overseer directory, set it in the global config (`~/.config/tim/config.yml`) and restart the web server. The value is an absolute path or starts with `~/`. tim does not move the earlier notes or instructions.
+
+```yaml
+overseer:
+  directory: ~/notes/overseer
+```
+
+The **memory** is Markdown files that the agent writes: one file for each fact, and the index `MEMORY.md`. You can read and edit them. Each new process gets the current index. See [memory](agent-conversations.md#memory).
+
+The **instructions** belong to you, for example about how to report or what to delegate. To edit them, open the button next to **New conversation**, change **Instructions for the agent**, and save. You can also edit the file with your editor on the server machine. The editor accepts at most 16,000 characters. A change applies when the next agent process starts. The instructions give no tool permission and do not change the approval rules. See [instructions](agent-conversations.md#instructions).
+
+## Limits of permissions
+
+**The permission checks cover only the tim tools.** The agents also have a shell and file tools, with the permissions of the account of the web server. A shell command can change the database, a checkout, or each other file of that account. A project scope is not a sandbox.
+
+- **Claude** has no OS sandbox. Its permission rules are the only protection.
+- **Codex** runs in the `workspace-write` sandbox and asks for your approval for more. A command that you permit runs outside that sandbox.
+
+Permission prompts show on the agent page. The allow-all settings have no effect on agent conversations. See [permissions](agent-conversations.md#permissions).
+
+## Approvals
+
+Some tim tool actions need your decision on a card in the conversation:
+
+- delete a plan or a project,
+- revoke or remove a runner host,
+- merge a PR or turn on its auto-merge,
+- start more than three sessions, plan actions, or PR actions in one turn.
+
+A message in the chat does not approve a card. Each decision works one time. A card stays after a reload or a server restart.
+
+After **Reject**, nothing is done, and the agent gets the outcome. No action of this list runs without a new approval. In an automatic turn (an event, the reply to a delegated request, or a delegated request from such a turn), tim also refuses a new card for the same rejected action, for both roles. You can ask an agent to propose it again. Then you get a new card. See [rejected actions](agent-conversations.md#rejected-actions).
+
+The limit of three starts counts one turn of one conversation. It does not find a batch that an agent divides over turns, or sessions that it starts with shell commands.
+
+## Delegation
+
+The overseer can send a request to an enabled project agent. The request gets a new task conversation of the project agent, and one reply comes back to the conversation that asked, also after a server restart. For a disabled agent, the overseer can instead start a session in the project. See [delegation](agent-conversations.md#delegation).
+
+A delegated request has no time limit. It stays open while the project agent waits for a prompt, an approval, or a session.
+
+## Events and automatic actions
+
+The agents get reports about sessions, PRs, the inbox, Boardflow, and scheduled tasks. A sleeping agent wakes up. An event of a project goes to its agent when it is enabled, and else to the overseer. You select the categories of the overseer on its page, and those of a project agent in the project settings. A project agent can escalate an event to the overseer. See [events](agent-conversations.md#events).
+
+From an event, an agent can start at most one PR fix or CI fix, or delegate one request. It starts no fix when the shepherd bot, draft preparation, or other work already owns the PR. A report never answers a prompt. See [automatic actions](agent-conversations.md#automatic-actions).
+
+## Notifications
+
+A dot shows on **Overseer**, or on the **Agent** tab and the project in the sidebar, when a report is unread. It goes away when you view the conversation. With browser notification permission, you also get one alert for each report. To turn off the alerts in one browser, clear **Browser alerts for agent reports** in the panel next to **New conversation**. An unread report does not change the inbox. See [unread reports](agent-conversations.md#unread-reports).
+
+## Recovery
+
+- **Server restart.** The history, approvals, requests, and undelivered reports stay in the database. Processes that run continue and connect again. The next message to a conversation resumes its thread.
+- **Interrupted work.** When a process ends during a turn, the conversation shows this. tim does not repeat the work. Send a message to continue, and tell the agent to check the current state.
+- **Server stop during an approved action.** tim does not repeat the action. The agent gets a message that the result is not known.
+- **Lost thread.** When a resume fails, the page shows the error. Each new message tries the same thread again. To continue without it, select **Start new conversation**. The earlier conversation stays readable, and tim does not copy its messages. The notes and instructions stay.
+
+## Troubleshooting
+
+| Symptom                                            | Cause and action                                                                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| The state is `failed`                              | Read the error on the page. Correct the cause and send a message again, or start a new conversation                                        |
+| `The agent did not start`                          | Check that `codex` or `claude` is installed and logged in for the account of the web server                                                |
+| The directory does not exist                       | The workspace of the conversation was removed or moved. Restore it, or start a new conversation                                            |
+| A Claude conversation cannot resume                | Claude deletes old transcripts after `cleanupPeriodDays`. Start a new conversation                                                         |
+| Messages fail after two minutes                    | The process does not get ready. Stop its session on the Sessions page. A server restart also clears the mark of a process that did not end |
+| The state is `waiting`                             | Answer the prompt, or decide the approval card                                                                                             |
+| A project has no **Agent** tab                     | Enable the project agent in the project settings                                                                                           |
+| A report does not arrive                           | Check the event categories of the owner. A conversation with a failure gets no report until it works again                                 |
+| A new instruction has no effect                    | The process started before the change. Create a new conversation, or wait for the idle stop                                                |
+| A conversation from an earlier version has no tool | A Codex thread keeps the tools of its start. Create a new conversation                                                                     |

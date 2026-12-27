@@ -1,5 +1,7 @@
 # Agent Conversations
 
+This document describes the implementation. For the user guide, see [overseer.md](overseer.md).
+
 The tim web server owns long-lived agent conversations. It has one **overseer**, which works outside any project, and one optional [**project agent**](#project-agents) for each project. All of them use the [session tools](session-tools.md). `AgentConversationService` (`src/lib/server/agent_conversations.ts`) runs them. The user talks to them in the [web interface](#web-page).
 
 ## Main and task conversations
@@ -102,12 +104,26 @@ Some actions of an agent need a separate decision of the user on a card in the c
 
 Only the remote function `decideAgentApproval` gives a decision. No session tool and no message can: a message of the user, of another session, or of an event is only text.
 
-- **Reject**: nothing is done.
+- **Reject**: nothing is done. See [rejected actions](#rejected-actions).
 - **Approve**: the server stores the decision first, so it is used only one time. Then it checks the permission of the agent and the targets again. When the agent is disabled, or something changed (for example the host, the project, or the directory of a session), the action is not done, and the approval is `stale`. A new proposal needs a new decision. Else the action runs one time, and the card shows this.
 
 The agent gets one message with the source `approval`: the outcome, or that the user rejected the action. It wakes a sleeping agent. When the conversation was replaced, the message goes to the conversation that replaced it. A disabled agent gets it after the user enables it again.
 
 A pending card stays after a reload, an end of the process, and a server restart. When the server stops during an approved action, the next server does not repeat it, and tells the agent that the result is not known. A [replacement](#start-a-new-conversation) of the conversation ends its pending cards.
+
+### Rejected actions
+
+No action runs without a new approval. In addition, tim refuses a new card for an action that the user rejected before, when the turn is automatic:
+
+- an [event](#events) or a report started the turn (also the reply to a delegated request), or
+- the turn works on an open [delegated request](#delegation) that the overseer sent from such a turn. This includes the turn with the outcome of the rejection.
+
+The check uses the operation and the exact action (`agent_approval.payload`) of all agents. Thus the other role cannot propose the rejected action again. In a turn that the user started, an agent can propose it again, and it needs a new card. This rule does not apply to shell commands. A changed action, for example with a new PR head, is a different action.
+
+Two limits are easy to miss:
+
+- When an agent proposed the action itself in an event turn, without a delegated request, the message with the rejection ends the automatic turn. In the turn that this message starts, the agent can propose the action again. It still needs a new card.
+- A rejection does not expire, and a later approval of the same action does not clear it. Automatic turns continue to refuse that action.
 
 ### Add an operation
 
@@ -441,5 +457,7 @@ deleted (30 days).
 - An earlier version used `agents/overseer` below the tim data directory. Conversations from that version keep it, and use the current memory directory.
 
 ## Tests
+
+`src/lib/server/agent_workflows.integration.test.ts` tests workflows that cross these features, with both providers: continuation after a server restart, delegation with a launch on a required runner host, events during a task, and a rejected card across both roles. It uses a real database, filesystem, services, and runner hub, with fake agent processes and a fake runner, and it runs in the default tests.
 
 `src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, `agent_requests.test.ts` tests [delegation](#delegation) in the same way, and `agent_event_delivery.test.ts` tests [events](#events) and [unread reports](#unread-reports). `src/lib/stores/agent_notifications.test.ts` tests the [browser alerts](#browser-alerts) together with the session notifications. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_inbox_tools.test.ts` tests the [inbox and scheduled task tools](session-tools.md#inbox-and-scheduled-tasks), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. `src/tim/commands/agent/research_session.test.ts` tests the [research](#research) tools of both providers with fake provider processes. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

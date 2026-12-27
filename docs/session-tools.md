@@ -2,6 +2,8 @@
 
 With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools), [tools for plan actions](#plan-actions), and [inbox and scheduled task tools](#inbox-and-scheduled-tasks), and the overseer gets [tools for projects and hosts](#project-and-host-tools).
 
+For a user guide to the overseer and project agents, see [overseer.md](overseer.md).
+
 ## Terms
 
 - **Session**: one running tim command that the web interface shows. The session tools start only `tim chat` sessions.
@@ -71,7 +73,7 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 - `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), the [inbox and scheduled task tools](#inbox-and-scheduled-tasks), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
 - `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, the inbox and scheduled task tools, and `EscalateTimEvent`. A project agent gets this set.
-- `overseer`: the tools of `agent` without `EscalateTimEvent`, `DelegateToTimAgent`, and the project and host tools.
+- `overseer`: the tools of `agent` except `EscalateTimEvent`, plus `DelegateToTimAgent` and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
 The server selects the set again for each request from the authorization of the chat. Thus an installed tool gives no permission.
@@ -353,6 +355,7 @@ tim starts a turn for each [event](agent-conversations.md#events) report when th
 - A repeated `StartTimPrAction` request gives the known launch and starts nothing, also without an action.
 - An event never gives an approval. The [approval cards](agent-conversations.md#approvals) and launch limits apply as in other turns.
 - A request that the overseer delegates in such a turn starts a project agent turn with the same limits. The ownership check also applies there.
+- In an automatic turn, an agent cannot propose an action again that the user [rejected](agent-conversations.md#rejected-actions).
 - An event that arrives during a turn does not change who started the turn. A message of the user, a delegated request from a turn of the user, or the outcome of an approval ends the limits.
 
 ## Messages between sessions

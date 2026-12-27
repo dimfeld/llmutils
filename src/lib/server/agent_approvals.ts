@@ -6,6 +6,7 @@ import {
   expireAgentApprovals,
   getAgentApproval,
   hasOpenAgentApproval,
+  hasRejectedAgentApproval,
   insertAgentApproval,
   listApprovedAgentApprovals,
   listOpenAgentApprovals,
@@ -16,6 +17,7 @@ import {
   type ProtectedOperation,
 } from '$tim/db/agent_approval.js';
 import { getAgentConversation, type AgentConversationRow } from '$tim/db/agent_conversation.js';
+import { getOpenAgentRequestByTarget } from '$tim/db/agent_request.js';
 import { resolveConversationScope, type AgentScope } from '$tim/db/agent_scope.js';
 
 import { checkAgentAction } from './agent_action_policy.js';
@@ -81,7 +83,9 @@ export class AgentApprovals {
 
   /**
    * Store an action that needs an approval, and show its card. It refuses an action that the agent
-   * cannot do. An identical pending proposal is returned instead of a second one.
+   * cannot do. An identical pending proposal is returned instead of a second one. A turn that tim
+   * started for an event, or for a delegated request from one, cannot propose an action again that
+   * the user rejected, also when another agent proposed it.
    */
   async request(proposal: ApprovalProposal): Promise<AgentApprovalRow> {
     const { db, conversations } = this.deps;
@@ -92,6 +96,15 @@ export class AgentApprovals {
       (row) => row.state === 'pending' && row.operation === operation && row.payload === payload
     );
     if (existing) return existing;
+    // Else the reply to a delegated request lets the other role try the refused action. The outcome
+    // of an approval ends `event_turn`, so a delegated request from an event is checked too.
+    const automatic =
+      !!conversation.event_turn || !!getOpenAgentRequestByTarget(db, conversationId)?.from_event;
+    if (automatic && hasRejectedAgentApproval(db, operation, payload)) {
+      throw new Error(
+        'Nothing was done. The user rejected this exact action before, and this turn started automatically. Report it to the user. Do not do it in another way.'
+      );
+    }
     const approval = insertAgentApproval(db, {
       agentId: conversation.agent_id,
       conversationId,
