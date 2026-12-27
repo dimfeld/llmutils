@@ -780,6 +780,8 @@ The web server can run a long-lived Codex or Claude conversation, the overseer, 
 
 The overseer and project agents can also search, read, create, and edit tim plans, and list the ready ones. A project agent uses only the plans of its project. An agent can propose to delete a plan, but tim deletes it only after you approve it on the card in the conversation. See [plan tools](docs/session-tools.md#plan-tools). An agent can also propose to merge a pull request or to turn on its auto-merge. The card shows every affected PR and head, and nothing happens without your approval. See [PR merges and auto-merge](docs/session-tools.md#pr-merges-and-auto-merge).
 
+The agents can also list the inbox work, including open Boardflow items, and read the results of scheduled tasks. After an agent handles an item, it marks it as read or acknowledges it in Boardflow. Items that need your decision stay open. See [inbox and scheduled tasks](docs/session-tools.md#inbox-and-scheduled-tasks).
+
 The agents can also start **Generate**, **Run Agent**, **Generate Proof**, and **Review** for plans, with the same host policy and checks as the plan page, and follow each launch to its result. More than three starts in one turn need your approval on a card. See [plan actions](docs/session-tools.md#plan-actions).
 
 The agents can also report the status of a pull request (checks, reviews, unresolved threads, and merge state), and start a review fix or CI fix that you ask for, with the same checks as the PR page. See [PR status and PR actions](docs/session-tools.md#pr-status-and-pr-actions).

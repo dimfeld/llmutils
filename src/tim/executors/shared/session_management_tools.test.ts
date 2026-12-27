@@ -33,7 +33,9 @@ describe('session management tools', () => {
         (name) =>
           name !== 'StartTimSessions' &&
           name !== 'DelegateToTimAgent' &&
-          !/Tim(Plan|PlanAction|PrStatus|PrAction|Pr|Action|Project|Host)s?$/.test(name)
+          !/Tim(Plan|PlanAction|PrStatus|PrAction|Pr|Action|Project|Host|Inbox|InboxRead|ScheduledTask|BoardflowItem)s?$/.test(
+            name
+          )
       )
     );
     const agentNames = getSessionManagementTools('agent').map((tool) => tool.name);

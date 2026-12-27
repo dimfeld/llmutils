@@ -30,10 +30,9 @@ import { writePlanDelete } from '$tim/sync/write_router.js';
 import type { ApprovalAction } from './agent_approvals.js';
 import { createPlanFromWeb, updatePlanMetadataFromWeb } from './plan_metadata.js';
 import {
-  findProjectReference,
   listAvailableProjects,
   projectLabel,
-  resolveProjectReference,
+  resolveScopedProject,
 } from './session_tool_targets.js';
 
 /**
@@ -129,7 +128,7 @@ export class AgentPlanTools {
   }
 
   async create(args: z.infer<typeof createPlanArgumentsSchema>): Promise<string> {
-    const project = this.requireProject(args.project);
+    const project = resolveScopedProject(this.db, this.scope, args.project);
     const { project: _project, parent, dependencies, ...fields } = args;
     const { planUuid } = await createPlanFromWeb(this.db, {
       ...fields,
@@ -171,7 +170,7 @@ export class AgentPlanTools {
   resolvePlan(reference: string | number, projectReference?: string): PlanRow {
     const project =
       this.scope.kind === 'project' || projectReference
-        ? this.requireProject(projectReference)
+        ? resolveScopedProject(this.db, this.scope, projectReference)
         : null;
     if (project) return this.resolveInProject(project, reference);
 
@@ -209,27 +208,11 @@ export class AgentPlanTools {
     return plan;
   }
 
-  /** The named project. A project agent has only its own project, also without a name. */
-  private requireProject(reference: string | undefined): Project {
-    if (this.scope.kind === 'all') {
-      if (!reference) throw new Error('Give `project`.');
-      return resolveProjectReference(this.db, reference);
-    }
-    const own = getProjectById(this.db, this.scope.projectId)!;
-    // The error does not name other projects.
-    if (reference && findProjectReference(this.db, reference)?.id !== own.id) {
-      throw new Error(
-        `This session can only use the plans of its own project: ${projectLabel(own)}.`
-      );
-    }
-    return own;
-  }
-
   /** The projects of a search: the named one, or each project in the scope. */
   private selectProjects(reference: string | undefined): Project[] {
     return this.scope.kind === 'all' && !reference
       ? listAvailableProjects(this.db)
-      : [this.requireProject(reference)];
+      : [resolveScopedProject(this.db, this.scope, reference)];
   }
 }
 

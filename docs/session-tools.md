@@ -1,6 +1,6 @@
 # Session Tools
 
-With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools) and [tools for plan actions](#plan-actions), and the overseer gets [tools for projects and hosts](#project-and-host-tools).
+With the session tools, the agent of an authorized chat can start and control other chat sessions, on the server or on a runner host. The overseer and project agents also get [tools for tim plans](#plan-tools), [tools for plan actions](#plan-actions), and [inbox and scheduled task tools](#inbox-and-scheduled-tasks), and the overseer gets [tools for projects and hosts](#project-and-host-tools).
 
 ## Terms
 
@@ -17,37 +17,42 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 
 ## Tools
 
-| Tool                    | Use                                                                                                                  |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `ListTimSessionTargets` | List the hosts with their state, and the projects with their host policy and the hosts on which they can run         |
-| `StartTimSession`       | Start a child session in a project or a directory. Without both, tim uses the project of the parent                  |
-| `ListTimSessions`       | List the child sessions (`children`, the default) or each session (`all`)                                            |
-| `ReadTimSession`        | Read the state, the prompts that wait, and the last result (`result`) or the end of the transcript (`recent`)        |
-| `SendTimSessionMessage` | Send a message to the agent of a session. In a child session, it has no `sessionId`: the target is always the parent |
-| `StopTimSession`        | End a session. `force` stops the process immediately                                                                 |
-| `StartTimSessions`      | Only for the overseer and project agents: start 1 to 20 child sessions together                                      |
-| `DelegateToTimAgent`    | Only for the overseer: send a request to the agent of a project                                                      |
-| `SearchTimPlans`        | Only for agents: search plans by text and status                                                                     |
-| `GetTimPlan`            | Only for agents: read one plan, with its relationships, tasks, details, and revision                                 |
-| `ListReadyTimPlans`     | Only for agents: list the ready plans, as `tim ready` does                                                           |
-| `CreateTimPlan`         | Only for agents: create a plan                                                                                       |
-| `UpdateTimPlan`         | Only for agents: change fields of a plan                                                                             |
-| `DeleteTimPlan`         | Only for agents: propose to delete a plan                                                                            |
-| `StartTimPlanAction`    | Only for agents: start generate, agent, proof, or review for one or more plans                                       |
-| `ReadTimPrStatus`       | Only for agents: read the stored status of one pull request                                                          |
-| `StartTimPrAction`      | Only for agents: start a review fix or CI fix for one pull request                                                   |
-| `MergeTimPr`            | Only for agents: propose to merge one pull request, or to turn on its auto-merge                                     |
-| `ListTimActions`        | Only for agents: list the plan and PR action launches of the conversation                                            |
-| `ReadTimAction`         | Only for agents: read the state and result of one launch                                                             |
-| `CancelTimAction`       | Only for agents: cancel a launch that waits in the queue of managed machines                                         |
-| `ListTimProjects`       | Only for the overseer: list all projects, also archived and discovered ones                                          |
-| `CreateTimProject`      | Only for the overseer: create a project on the server or on a runner host                                            |
-| `UpdateTimProject`      | Only for the overseer: name, description, archive, unarchive, adopt                                                  |
-| `DeleteTimProject`      | Only for the overseer: propose to delete a project                                                                   |
-| `ListTimHosts`          | Only for the overseer: list the hosts and their state                                                                |
-| `AddTimHost`            | Only for the overseer: register a runner host, without its token in the result                                       |
-| `RevokeTimHost`         | Only for the overseer: propose to revoke the token of a runner host                                                  |
-| `RemoveTimHost`         | Only for the overseer: propose to remove a runner host                                                               |
+| Tool                           | Use                                                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `ListTimSessionTargets`        | List the hosts with their state, and the projects with their host policy and the hosts on which they can run         |
+| `StartTimSession`              | Start a child session in a project or a directory. Without both, tim uses the project of the parent                  |
+| `ListTimSessions`              | List the child sessions (`children`, the default) or each session (`all`)                                            |
+| `ReadTimSession`               | Read the state, the prompts that wait, and the last result (`result`) or the end of the transcript (`recent`)        |
+| `SendTimSessionMessage`        | Send a message to the agent of a session. In a child session, it has no `sessionId`: the target is always the parent |
+| `StopTimSession`               | End a session. `force` stops the process immediately                                                                 |
+| `StartTimSessions`             | Only for the overseer and project agents: start 1 to 20 child sessions together                                      |
+| `DelegateToTimAgent`           | Only for the overseer: send a request to the agent of a project                                                      |
+| `SearchTimPlans`               | Only for agents: search plans by text and status                                                                     |
+| `GetTimPlan`                   | Only for agents: read one plan, with its relationships, tasks, details, and revision                                 |
+| `ListReadyTimPlans`            | Only for agents: list the ready plans, as `tim ready` does                                                           |
+| `CreateTimPlan`                | Only for agents: create a plan                                                                                       |
+| `UpdateTimPlan`                | Only for agents: change fields of a plan                                                                             |
+| `DeleteTimPlan`                | Only for agents: propose to delete a plan                                                                            |
+| `StartTimPlanAction`           | Only for agents: start generate, agent, proof, or review for one or more plans                                       |
+| `ReadTimPrStatus`              | Only for agents: read the stored status of one pull request                                                          |
+| `StartTimPrAction`             | Only for agents: start a review fix or CI fix for one pull request                                                   |
+| `MergeTimPr`                   | Only for agents: propose to merge one pull request, or to turn on its auto-merge                                     |
+| `ListTimActions`               | Only for agents: list the plan and PR action launches of the conversation                                            |
+| `ReadTimAction`                | Only for agents: read the state and result of one launch                                                             |
+| `CancelTimAction`              | Only for agents: cancel a launch that waits in the queue of managed machines                                         |
+| `ListTimInbox`                 | Only for agents: list local inbox items and open Boardflow items                                                     |
+| `ListTimScheduledTasks`        | Only for agents: list scheduled tasks with their latest run                                                          |
+| `ReadTimScheduledTask`         | Only for agents: read one run, with its result or failure and its proposals                                          |
+| `MarkTimInboxRead`             | Only for agents: mark local inbox items as read                                                                      |
+| `AcknowledgeTimBoardflowItems` | Only for agents: acknowledge items in Boardflow                                                                      |
+| `ListTimProjects`              | Only for the overseer: list all projects, also archived and discovered ones                                          |
+| `CreateTimProject`             | Only for the overseer: create a project on the server or on a runner host                                            |
+| `UpdateTimProject`             | Only for the overseer: name, description, archive, unarchive, adopt                                                  |
+| `DeleteTimProject`             | Only for the overseer: propose to delete a project                                                                   |
+| `ListTimHosts`                 | Only for the overseer: list the hosts and their state                                                                |
+| `AddTimHost`                   | Only for the overseer: register a runner host, without its token in the result                                       |
+| `RevokeTimHost`                | Only for the overseer: propose to revoke the token of a runner host                                                  |
+| `RemoveTimHost`                | Only for the overseer: propose to remove a runner host                                                               |
 
 The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
 
@@ -63,8 +68,8 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
-- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
-- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, and the PR tools. A project agent gets this set.
+- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), the [inbox and scheduled task tools](#inbox-and-scheduled-tasks), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
+- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, and the inbox and scheduled task tools. A project agent gets this set.
 - `overseer`: the tools of `agent`, `DelegateToTimAgent`, and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
@@ -184,6 +189,16 @@ tim gives no card when the PR is not open, the stack is not supported, or the re
 
 The agent gets only this one message. It gets no message when a pending merge completes later. `ReadTimPrStatus` reads stored data, so it shows the merge only after a webhook or a refresh updates the PR.
 
+### Inbox and scheduled tasks
+
+`src/lib/server/agent_inbox_tools.ts` runs these tools. The overseer uses the items of all projects, and a project agent only the items of its project. For a project agent, an item of another project is the same as an item that does not exist. A local inbox item without a project belongs to no project agent, so only the overseer can see and mark it.
+
+- `ListTimInbox` has the optional arguments `project` and `includeRead`. It shows local items of all [kinds](../src/tim/db/inbox_item.ts), not only those of the web inbox, without dismissed items. Each line names its source, such as a PR comment, a CI failure, or a scheduled task result with its run ID. It shows the open Boardflow items, without snoozed threads, when the project that handles the Boardflow inbox is in the scope. It reads the data that tim stored, and does not poll Boardflow. A long list is cut, and says so.
+- The IDs of local items and of Boardflow items are separate, so the same number can name one item of each type.
+- `ListTimScheduledTasks` and `ReadTimScheduledTask` only read. `ReadTimScheduledTask` has `scheduledTaskId` (the latest run) or `runId`. A failed or interrupted run shows its error, for example a missing [result file](scheduled-tasks.md#result-file), and says that there is no result.
+- `MarkTimInboxRead` and `AcknowledgeTimBoardflowItems` have `ids`. They check every ID before they change anything. One ID that is unknown or outside the scope refuses the whole request. `AcknowledgeTimBoardflowItems` changes Boardflow first. When Boardflow fails, the items stay open, and the agent gets the error.
+- They send no reply, apply no proposal, and change no schedule. Listing and reading never change the read state. The instructions of the agents tell them to mark or acknowledge an item only after they handled it, and to leave an item that needs a decision of the user.
+
 ### Project and host tools
 
 Only the overseer has these tools. The server verifies on each call that the caller is the overseer. An ordinary chat with `all` access, a child, and a project agent cannot use them. `src/lib/server/agent_admin_tools.ts` runs them with the same server functions as the web interface (`project_admin.ts`, `host_admin.ts`).
@@ -290,8 +305,9 @@ Each process of an [agent conversation](agent-conversations.md) also gets an age
 - `ReadTimSession`: 20,000 characters by default, 50,000 at most.
 - `ListTimSessions`: 50 sessions, newest activity first.
 - The stored last result: 50,000 characters.
+- `ReadTimScheduledTask`: 20,000 characters.
 
-Text is cut at the start, because the end of an agent message has the conclusion. Each output that is cut says so, and gives the shown and the total count.
+The text of a session is cut at the start, because the end of an agent message has the conclusion. The [inbox and scheduled task tools](#inbox-and-scheduled-tasks) cut at the end. Thus a run with a very long result can lose its proposals, which come last. Each output that is cut says so, and gives the shown and the total count.
 
 ## Notices to the parent
 

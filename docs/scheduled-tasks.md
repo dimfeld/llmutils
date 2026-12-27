@@ -235,7 +235,7 @@ For the same reasons, the process of the run also runs the `notifications` comma
 
 For a run on a runner host, the web server sends the notification of the run and of its result command, not the host. It uses the config of the primary workspace on the server. When the project has no primary workspace there, it uses only the global config of the server.
 
-The **Inbox** page shows the undecided proposals in their own section above the items, grouped by run. Reading or dismissing the inbox item does not change the proposals. After you decide on the last proposal of a run, its inbox item is marked as read, unless the result command failed. The number on the bell counts unread inbox items, and not proposals.
+The **Inbox** page shows the undecided proposals in their own section above the items, grouped by run. Reading or dismissing the inbox item does not change the proposals. This also applies when an agent marks the item as read with the [inbox tools](session-tools.md#inbox-and-scheduled-tasks), which can show proposals but cannot decide on them. After you decide on the last proposal of a run, its inbox item is marked as read, unless the result command failed. The number on the bell counts unread inbox items, and not proposals.
 
 ## Result command
 

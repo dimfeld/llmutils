@@ -40,6 +40,11 @@ import {
   type readPrStatusArgumentsSchema,
   type startPrActionArgumentsSchema,
   type mergePrArgumentsSchema,
+  type listInboxArgumentsSchema,
+  type listScheduledTasksArgumentsSchema,
+  type readScheduledTaskArgumentsSchema,
+  type markInboxReadArgumentsSchema,
+  type acknowledgeBoardflowItemsArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 
 import {
@@ -49,6 +54,7 @@ import {
   type ProjectDeletion,
 } from './agent_admin_tools.js';
 import { checkAgentAction, MAX_UNAPPROVED_SESSIONS } from './agent_action_policy.js';
+import { AgentInboxTools } from './agent_inbox_tools.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
 import {
   cancelAgentLaunch,
@@ -75,6 +81,7 @@ import {
 import { preparePrMerge } from './agent_pr_merge.js';
 import { formatPrStatus } from './agent_pr_status.js';
 import type { AgentConversationService } from './agent_conversations.js';
+import type { BoardflowApiFactory } from './boardflow_inbox.js';
 import type { SessionData, SessionManager, SessionToolRequestEvent } from './session_manager.js';
 import { getSessionLastActivityMs } from './session_retention.js';
 import {
@@ -115,6 +122,8 @@ export interface SessionToolServiceDeps extends SessionStartDeps {
     'delegate' | 'listPendingRequests' | 'requestApproval'
   > | null;
   now?: () => number;
+  /** For the acknowledgment of Boardflow items. The default uses the stored credentials. */
+  createBoardflowApi?: BoardflowApiFactory;
 }
 
 /** What a session can do with the session tools. */
@@ -340,6 +349,24 @@ export class SessionToolService {
           this.actionOrigin(caller).conversationId,
           (args as z.infer<typeof cancelActionArgumentsSchema>).launchId
         );
+      case 'ListTimInbox':
+        return this.inboxTools(caller).list(args as z.infer<typeof listInboxArgumentsSchema>);
+      case 'ListTimScheduledTasks':
+        return this.inboxTools(caller).listScheduledTasks(
+          args as z.infer<typeof listScheduledTasksArgumentsSchema>
+        );
+      case 'ReadTimScheduledTask':
+        return this.inboxTools(caller).readScheduledTask(
+          args as z.infer<typeof readScheduledTaskArgumentsSchema>
+        );
+      case 'MarkTimInboxRead':
+        return this.inboxTools(caller).markRead(
+          args as z.infer<typeof markInboxReadArgumentsSchema>
+        );
+      case 'AcknowledgeTimBoardflowItems':
+        return this.inboxTools(caller).acknowledgeBoardflow(
+          args as z.infer<typeof acknowledgeBoardflowItemsArgumentsSchema>
+        );
       case 'ListTimProjects':
         return this.adminTools(caller).listProjects();
       case 'CreateTimProject':
@@ -379,6 +406,13 @@ export class SessionToolService {
     const { access } = caller;
     if (access.kind !== 'all' && access.kind !== 'project') throw new Error(NO_PERMISSION_ERROR);
     return new AgentPlanTools(this.deps.db, access);
+  }
+
+  /** `toolSetOf()` permits the inbox tools only for agents. */
+  private inboxTools(caller: Caller): AgentInboxTools {
+    const { access } = caller;
+    if (access.kind !== 'all' && access.kind !== 'project') throw new Error(NO_PERMISSION_ERROR);
+    return new AgentInboxTools(this.deps, access);
   }
 
   private async deletePlan(

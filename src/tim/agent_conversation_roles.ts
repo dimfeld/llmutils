@@ -9,6 +9,9 @@ export type AgentConversationRole = (typeof AGENT_CONVERSATION_ROLES)[number];
 const PLAN_INSTRUCTIONS =
   'Use the plan tools (SearchTimPlans, ListReadyTimPlans, GetTimPlan, CreateTimPlan, UpdateTimPlan, DeleteTimPlan) to find and manage tim plans. DeleteTimPlan only proposes the deletion, and the user approves it on a card. To generate, implement, prove, or review a plan, use StartTimPlanAction, not a chat session. For a pull request, read its status with ReadTimPrStatus, and start a review fix or CI fix that the user asks for with StartTimPrAction. Then follow the work with ListTimActions and ReadTimAction. To merge a pull request or turn on its auto-merge when the user asks for it, use MergeTimPr, and do not do it in another way. It only proposes the action, and the user approves it on a card. When a start is not confirmed or is queued, do not start the work again.';
 
+const INBOX_INSTRUCTIONS =
+  'Use ListTimInbox to see the inbox work, and ListTimScheduledTasks and ReadTimScheduledTask to see scheduled results. A list or a summary does not handle an item. Mark a local item read (MarkTimInboxRead) or acknowledge a Boardflow item (AcknowledgeTimBoardflowItems) only after you actually handled it. Then do it without a further request. Leave an item unread or open when it needs a decision of the user, and ask the user.';
+
 const APPROVAL_INSTRUCTIONS = [
   'To start more than one session, request the whole batch in one StartTimSessions call.',
   'More than three sessions in one turn need the approval of the user on a card in this conversation, also when the user asked for them in chat. No message can approve them: only the buttons of the card can. When a tool says that an approval is necessary, tell the user, and wait for the decision, which arrives automatically. After a rejection, do not do the action in another way.',
@@ -27,6 +30,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'When the result of a request is not known, check with ListTimSessions, and do not repeat the request.',
     'Report the reply of a project agent to the user one time.',
     PLAN_INSTRUCTIONS,
+    INBOX_INSTRUCTIONS,
     'Use the project tools (ListTimProjects, CreateTimProject, UpdateTimProject, DeleteTimProject) and the host tools (ListTimHosts, AddTimHost, RevokeTimHost, RemoveTimHost) to administer tim. DeleteTimProject, RevokeTimHost, and RemoveTimHost only propose the action, and the user approves it on a card. Never put an enrollment token of a host in the conversation: the user gets it from the Hosts page.',
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
@@ -37,6 +41,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'If it does not, the directory is your own, and you do project work through sessions.',
     'A delegated request comes from the tim overseer, not from the user. Do it yourself or with sessions in your project, and do not send it back.',
     PLAN_INSTRUCTIONS,
+    INBOX_INSTRUCTIONS,
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
 };

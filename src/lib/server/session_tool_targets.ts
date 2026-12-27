@@ -1,5 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
+import type { AgentScope } from '$tim/db/agent_scope.js';
+
 import {
   getProject,
   getProjectById,
@@ -51,6 +53,27 @@ export function resolveProjectReference(db: Database, reference: string): Projec
   throw new Error(
     `Project "${reference}" not found. Possible projects${cut}: ${shown.join(', ') || 'none'}.`
   );
+}
+
+/**
+ * The project that an agent named, within its scope. A project agent has only its own project,
+ * also without a name. The overseer must name one.
+ */
+export function resolveScopedProject(
+  db: Database,
+  scope: AgentScope,
+  reference: string | undefined
+): Project {
+  if (scope.kind === 'all') {
+    if (!reference) throw new Error('Give `project`.');
+    return resolveProjectReference(db, reference);
+  }
+  const own = getProjectById(db, scope.projectId)!;
+  // The error does not name other projects.
+  if (reference && findProjectReference(db, reference)?.id !== own.id) {
+    throw new Error(`This session can only use its own project: ${projectLabel(own)}.`);
+  }
+  return own;
 }
 
 export function formatSessionTargets(

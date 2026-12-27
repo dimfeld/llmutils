@@ -238,6 +238,16 @@ export function listRecentInboxItems(
     .all(...parameters) as InboxItemRow[];
 }
 
+/** The items with the given IDs that are not dismissed. Unknown IDs are ignored. */
+export function getInboxItemsByIds(db: Database, ids: readonly number[]): InboxItemRow[] {
+  return db
+    .prepare(
+      `SELECT * FROM inbox_item
+       WHERE dismissed_at IS NULL AND id IN (SELECT value FROM json_each(?))`
+    )
+    .all(JSON.stringify(ids)) as InboxItemRow[];
+}
+
 export function countUnreadInboxItems(db: Database, options: CountInboxItemsOptions): number {
   const conditions = ['read_at IS NULL', 'dismissed_at IS NULL'];
   const parameters: Array<number | string> = [];
