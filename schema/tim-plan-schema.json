@@ -202,7 +202,8 @@
           "description"
         ],
         "additionalProperties": {}
-      }
+      },
+      "default": []
     },
     "baseBranch": {
       "type": "string"
@@ -303,8 +304,7 @@
     }
   },
   "required": [
-    "id",
-    "tasks"
+    "id"
   ],
   "additionalProperties": {},
   "description": "tim phase file schema"

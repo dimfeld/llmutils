@@ -105,7 +105,7 @@ export const createPlanSchemas = (objectFactory: ObjectFactory = createLooseObje
     docsUpdatedAt: z.string().datetime().optional(),
     lessonsAppliedAt: z.string().datetime().optional(),
     structuralReviewAt: planTimestampSchema.optional(),
-    tasks: z.array(taskSchema),
+    tasks: z.array(taskSchema).default(() => []),
     baseBranch: z.string().optional(),
     baseCommit: z.string().optional(),
     baseChangeId: z.string().optional(),

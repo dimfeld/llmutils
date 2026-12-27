@@ -72,7 +72,8 @@ describe('setupWorkspace', () => {
     await fs.mkdir(path.join(baseDir, '.git'), { recursive: true });
 
     planFile = path.join(baseDir, 'task.plan.md');
-    await fs.writeFile(planFile, '---\nid: 10\n---\n\nPlan details\n');
+    // Most tests exercise workspace setup without valid plan data.
+    await fs.writeFile(planFile, '---\nid: 10\ntasks: null\n---\n\nPlan details\n');
 
     configDir = path.join(tempDir, 'xdg-config');
     await fs.mkdir(configDir, { recursive: true });

@@ -593,6 +593,8 @@ workspaceCleanup:
 
 When an agent runs, `tim` locks the selected workspace, materializes the plan into `.tim/plans/`, checks out or creates the plan branch, syncs edited plan data back into SQLite, and pushes actual code changes through the remote. Plan files are temporary working material; the SQLite database is the source of truth. If the plan changes elsewhere during the run, `tim` merges the two sets of changes; if they conflict, the command fails and the error gives the location of a copy of the plan file.
 
+A plan file can omit `tasks` when it has no follow-up items. An omitted `tasks` field means an empty list.
+
 For the full multi-workspace model, see [`docs/multi-workspace-workflow.md`](docs/multi-workspace-workflow.md).
 
 ## Run the Web UI

@@ -1,9 +1,34 @@
 import { describe, expect, test, vi } from 'vitest';
 import { planSchema } from './planSchema.js';
-import { generatePlanFileContent, readPlanFile } from './plans.js';
+import { generatePlanFileContent, preparePlanForWrite, readPlanFile } from './plans.js';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+
+describe('planSchema follow-up items', () => {
+  test('defaults omitted tasks to an empty array for reads and writes', async () => {
+    expect(planSchema.parse({ id: 1 }).tasks).toEqual([]);
+    expect(preparePlanForWrite({ id: 1 }).tasks).toEqual([]);
+
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-plan-no-tasks-'));
+    try {
+      const planPath = path.join(tempDir, '1.plan.md');
+      await fs.writeFile(planPath, '---\nid: 1\ntitle: No follow-ups\n---\n\nPlan details\n');
+      const plan = await readPlanFile(planPath);
+      expect(plan.tasks).toEqual([]);
+      await fs.writeFile(planPath, generatePlanFileContent(plan));
+      expect((await readPlanFile(planPath)).tasks).toEqual([]);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('preserves follow-up items and rejects invalid task values', () => {
+    const tasks = [{ title: 'Follow up', description: 'Check the result', done: false }];
+    expect(planSchema.parse({ id: 1, tasks }).tasks).toEqual(tasks);
+    expect(planSchema.safeParse({ id: 1, tasks: null }).success).toBe(false);
+  });
+});
 
 describe('planSchema tags', () => {
   test('accepts valid tag arrays', () => {
