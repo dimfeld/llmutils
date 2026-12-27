@@ -5,13 +5,14 @@ import * as z from 'zod';
 import { getServerContext } from '#lib/server/init.js';
 import { loadChatExecutorOptionsForProject } from '#lib/server/plans_browser.js';
 import type { AgentConversationService, AgentOwner } from '#lib/server/agent_conversations.js';
+import { getAgentUnreadState } from '#lib/server/agent_unread.js';
 import { listRelatedWork } from '#lib/server/related_work.js';
 import {
   getAgentConversationService,
   getRunnerHub,
   getSessionManager,
 } from '#lib/server/session_context.js';
-import type { AgentConversationState } from '#lib/types/agent_conversation.js';
+import type { AgentConversationState, AgentUnreadState } from '#lib/types/agent_conversation.js';
 import type { RelatedWork } from '#lib/types/related_work.js';
 import { agentModelChoices } from '#lib/utils/agent_model_choice.js';
 import { agentEventsSchema, type AgentEventSettings } from '$tim/agent_events.js';
@@ -23,6 +24,7 @@ import {
   getOverseerEventSettings,
   listAgentConversations,
   listNewestAgentMessages,
+  markAgentConversationRead,
   setOverseerEventSettings,
   type AgentConversationRow,
   type AgentEventAttribution,
@@ -226,6 +228,30 @@ export const getAgentConversationView = query(
           : []
       ),
     };
+  }
+);
+
+/** The unread reports of all agents. */
+export const getAgentUnread = query(async (): Promise<AgentUnreadState> => {
+  const { db } = await getServerContext();
+  return getAgentUnreadState(db);
+});
+
+/** The user saw the conversation up to `seq`. It changes no inbox state. */
+export const markAgentConversationSeen = command(
+  z.object({
+    projectId: projectIdSchema,
+    conversationId: z.string().min(1),
+    seq: z.number().int().positive(),
+  }),
+  async ({ projectId, conversationId, seq }): Promise<void> => {
+    const service = requireService();
+    await requireConversation(service, await requireOwner(projectId), conversationId);
+    const { db } = await getServerContext();
+    // The event makes all pages load the unread reports again.
+    if (markAgentConversationRead(db, conversationId, seq)) {
+      getSessionManager().emitAgentConversationUpdated(conversationId);
+    }
   }
 );
 

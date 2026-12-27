@@ -13,6 +13,11 @@
   import { setSessionManager } from '#lib/stores/session_state.svelte.js';
   import { setUIState } from '#lib/stores/ui_state.svelte.js';
   import { initSessionNotifications } from '#lib/stores/session_notifications.js';
+  import {
+    initAgentNotifications,
+    isTurnReportedByAgent,
+  } from '#lib/stores/agent_notifications.js';
+  import { getAgentUnread } from '#lib/remote/agent_conversations.remote.js';
   import { initBoardflowNotifications } from '#lib/stores/boardflow_notifications.js';
   import { requestNotificationPermission } from '#lib/utils/browser_notifications.js';
   import { clearAppBadge, setAppBadge } from '#lib/utils/pwa_badge.js';
@@ -226,7 +231,20 @@
     const cleanupBoardflowNotifications = initBoardflowNotifications(sessionManager, (url) =>
       goto(url)
     );
-    const cleanupNotifications = initSessionNotifications(sessionManager, (url) => goto(url));
+    const cleanupNotifications = initSessionNotifications(
+      sessionManager,
+      (url) => goto(url),
+      isTurnReportedByAgent
+    );
+    const cleanupAgentNotifications = initAgentNotifications(
+      sessionManager,
+      async () => {
+        const unread = getAgentUnread();
+        await unread.refresh();
+        return await unread;
+      },
+      (url) => goto(url)
+    );
     return () => {
       stopTrackingKeyboard();
       unsubscribeInbox();
@@ -235,6 +253,7 @@
       removeEventListener();
       cleanupBoardflowNotifications();
       cleanupNotifications();
+      cleanupAgentNotifications();
       clearAppBadge();
       sessionManager.disconnect();
     };

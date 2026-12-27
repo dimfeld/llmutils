@@ -134,7 +134,7 @@ export interface SessionToolServiceDeps extends SessionStartDeps {
   /** For the requests of the overseer to project agents, and for the approvals of all agents. */
   agentConversations?: Pick<
     AgentConversationService,
-    'delegate' | 'listPendingRequests' | 'requestApproval' | 'getOrCreateMain'
+    'delegate' | 'listPendingRequests' | 'requestApproval' | 'getOrCreateMain' | 'noteEscalation'
   > | null;
   /** A report for an agent conversation was stored, and waits for its delivery. */
   onAgentEvent?: () => void;

@@ -11,6 +11,7 @@
     getSidebarOrderedProjects,
     projectUrl,
   } from '#lib/stores/project.svelte.js';
+  import { findAgentUnread } from '#lib/stores/agent_unread.svelte.js';
   import { isProjectOnlyTab, tabForProjectKind } from '#lib/utils/tab_navigation.js';
 
   let {
@@ -53,26 +54,39 @@
   color: string;
   isSelected: boolean;
   title: string;
+  projectId?: number;
 })}
-  <Tooltip.Root>
-    <Tooltip.Trigger>
-      {#snippet child({ props: triggerProps })}
-        <a
-          {...triggerProps}
-          href={props.href}
-          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold shadow-xs transition-all {props.isSelected
-            ? 'ring-2 ring-blue-500 ring-offset-1 ring-offset-background'
-            : 'hover:opacity-80'}"
-          style="background-color: {props.color}; color: {getContrastTextColor(props.color)};"
-          aria-label={props.title}
-          aria-current={props.isSelected ? 'page' : undefined}
-        >
-          {props.abbrev}
-        </a>
-      {/snippet}
-    </Tooltip.Trigger>
-    <Tooltip.Content side="right" sideOffset={8}>{props.title}</Tooltip.Content>
-  </Tooltip.Root>
+  {@const unread = props.projectId === undefined ? undefined : findAgentUnread(props.projectId)}
+  <div class="relative flex shrink-0">
+    <Tooltip.Root>
+      <Tooltip.Trigger>
+        {#snippet child({ props: triggerProps })}
+          <a
+            {...triggerProps}
+            href={props.href}
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold shadow-xs transition-all {props.isSelected
+              ? 'ring-2 ring-blue-500 ring-offset-1 ring-offset-background'
+              : 'hover:opacity-80'}"
+            style="background-color: {props.color}; color: {getContrastTextColor(props.color)};"
+            aria-label={props.title}
+            aria-current={props.isSelected ? 'page' : undefined}
+          >
+            {props.abbrev}
+          </a>
+        {/snippet}
+      </Tooltip.Trigger>
+      <Tooltip.Content side="right" sideOffset={8}>{props.title}</Tooltip.Content>
+    </Tooltip.Root>
+    {#if unread}
+      <!-- A sibling of the avatar link, because links cannot nest. -->
+      <a
+        href={unread.href}
+        class="absolute -top-1 -right-1 size-3 rounded-full border-2 border-background bg-blue-500"
+        aria-label="Unread report of {unread.agentName}"
+        title="Unread report of {unread.agentName}"
+      ></a>
+    {/if}
+  </div>
 {/snippet}
 
 <Tooltip.Provider delayDuration={500}>
@@ -98,6 +112,7 @@
           color: getColor(project),
           isSelected: selectedProjectId === String(project.id),
           title: getDisplayName(project),
+          projectId: project.id,
         })}
       {/each}
 
@@ -110,6 +125,7 @@
             color: getColor(project),
             isSelected: selectedProjectId === String(project.id),
             title: getDisplayName(project),
+            projectId: project.id,
           })}
         {/each}
       {/if}

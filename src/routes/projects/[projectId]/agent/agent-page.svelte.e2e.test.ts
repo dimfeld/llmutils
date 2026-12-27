@@ -23,6 +23,7 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   getAgentRelatedWork: vi.fn(),
   saveAgentInstructions: vi.fn(),
   setOverseerEvents: vi.fn(),
+  markAgentConversationSeen: vi.fn(async () => {}),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ sessions: new Map(), onEvent: () => () => {} }),

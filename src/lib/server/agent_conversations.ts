@@ -19,6 +19,8 @@ import {
   appendAgentMessage,
   archiveAgentConversation,
   createTaskConversation,
+  escalateAgentConversationReportTurn,
+  startAgentConversationReportTurn,
   getAgentConversation,
   getAgentDefaults,
   getAgentConversationByChatId,
@@ -536,6 +538,12 @@ export class AgentConversationService {
     return this.approvals.decide(conversationId, approvalId, decision);
   }
 
+  /** The current turn of a conversation escalated an event, so it does not report to the user. */
+  noteEscalation(conversationId: string): void {
+    escalateAgentConversationReportTurn(this.deps.db, conversationId);
+    this.deps.manager.emitAgentConversationUpdated(conversationId);
+  }
+
   private approvalChanged(conversationId: string): void {
     if (!this.stopped) this.deps.manager.emitAgentConversationUpdated(conversationId);
   }
@@ -961,7 +969,7 @@ export class AgentConversationService {
           false,
           message.attribution
         );
-        this.markEventTurn(conversation, message.source, message.eventTurn);
+        this.markEventTurn(conversation, stored, message.eventTurn);
         message.onStored?.();
         return stored;
       })
@@ -974,11 +982,12 @@ export class AgentConversationService {
    */
   private markEventTurn(
     conversation: AgentConversationRow,
-    source: AgentMessageSource,
+    { source, seq }: AgentMessageRow,
     eventTurn: AgentEventTurn = source === 'event' ? 2 : 0
   ): void {
     if (source === 'event' && conversation.turn_in_progress) return;
     setAgentConversationEventTurn(this.deps.db, conversation.agent_id, conversation.id, eventTurn);
+    startAgentConversationReportTurn(this.deps.db, conversation.id, seq, eventTurn !== 0);
   }
 
   /** An event that reports a failure. It sets the failure marker of the conversation. */
@@ -1103,8 +1112,8 @@ export class AgentConversationService {
           setAgentMessageSourceRef(db, conversation.agent_id, conversation.id, sent.seq, ref);
         } else {
           const source = structured.source === 'session' ? 'event' : 'user';
-          this.append(conversation, source, structured.content, ref);
-          this.markEventTurn(conversation, source);
+          const stored = this.append(conversation, source, structured.content, ref);
+          this.markEventTurn(conversation, stored);
         }
       } else if (structured.type === 'agent_session_end') {
         if (message.triggersNotification && !structured.success && !disabled) {

@@ -788,6 +788,8 @@ The agents can also report the status of a pull request (checks, reviews, unreso
 
 The overseer can also list, create, change, and delete projects, and list, add, revoke, and remove runner hosts. A project deletion and a host revocation or removal need your approval on a card. The overseer never sees an enrollment token: after it adds a host, select **New token** on the Hosts page. See [project and host tools](docs/session-tools.md#project-and-host-tools).
 
+When an agent reports an event, a dot shows on **Overseer**, or on the **Agent** tab and the project in the sidebar, until you read the conversation. With browser notification permission, you also get one alert for each report. You can turn these alerts off for each browser. See [unread reports](docs/agent-conversations.md#unread-reports).
+
 The overseer keeps durable facts, such as your preferences and decisions, as Markdown notes on the server machine: one file for each fact and the index `MEMORY.md`. Each new process of a conversation gets the current index, and you can read or edit the files. By default they are in `~/.config/tim/agents/overseer/memory`. To use a different directory for the overseer, set it in the global config and restart the web server. The notes are then in its `memory` subdirectory, and tim does not move the earlier notes:
 
 ```yaml

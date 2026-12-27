@@ -438,6 +438,10 @@ describe('agent_conversation', () => {
     db.run('DROP TABLE agent_event_delivery');
     db.run('ALTER TABLE agent_conversation DROP COLUMN event_turn');
     db.run('ALTER TABLE agent_message DROP COLUMN attribution');
+    db.run('ALTER TABLE agent_conversation DROP COLUMN last_read_seq');
+    db.run('ALTER TABLE agent_conversation DROP COLUMN report_from_seq');
+    db.run('ALTER TABLE agent_conversation DROP COLUMN turn_escalated');
+    db.run('ALTER TABLE agent_message DROP COLUMN is_report');
     db.run('ALTER TABLE agent_identity DROP COLUMN event_settings');
     db.run('UPDATE schema_version SET version = 116');
 
@@ -466,7 +470,7 @@ describe('agent_conversation', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 126 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 127 });
     expect(db.query('SELECT * FROM project ORDER BY id').all()).toEqual(before);
     const conversation = conversationFor(getOrCreateProjectAgent(db, project.uuid));
     append(conversation, 'after upgrade');

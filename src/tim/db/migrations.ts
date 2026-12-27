@@ -3122,6 +3122,17 @@ const migrations: Migration[] = [
       ALTER TABLE agent_request ADD COLUMN from_event INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 127,
+    // Unread reports of agent conversations. A report is a response of the agent in a turn that
+    // tim started for an event. `report_from_seq` is the message that started such a turn.
+    up: `
+      ALTER TABLE agent_conversation ADD COLUMN last_read_seq INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE agent_conversation ADD COLUMN report_from_seq INTEGER;
+      ALTER TABLE agent_conversation ADD COLUMN turn_escalated INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE agent_message ADD COLUMN is_report INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

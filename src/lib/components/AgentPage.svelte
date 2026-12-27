@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AgentEventSettings } from '$tim/agent_events.js';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
 
@@ -13,6 +13,7 @@
     getAgentConversationView,
     getAgentInstructions,
     getAgentRelatedWork,
+    markAgentConversationSeen,
     saveAgentInstructions,
     setOverseerEvents,
     sendAgentConversationMessage,
@@ -20,6 +21,7 @@
     startNewAgentConversation,
     type AgentConversationView,
   } from '#lib/remote/agent_conversations.remote.js';
+  import { agentUnread } from '#lib/stores/agent_unread.svelte.js';
   import { projectUrl } from '#lib/stores/project.svelte.js';
   import { useSessionManager } from '#lib/stores/session_state.svelte.js';
   import { useUIState } from '#lib/stores/ui_state.svelte.js';
@@ -81,6 +83,32 @@
     workQuery?.current?.conversationId === workId ? workQuery?.current : undefined
   );
 
+  let unreadReports = $derived(
+    agentUnread.reports.filter((report) => report.projectId === (projectId ?? null))
+  );
+  let unread = $derived({
+    main: unreadReports.some((report) => report.kind === 'main'),
+    ids: new Set(unreadReports.map((report) => report.conversationId)),
+  });
+
+  let pageVisible = $state(true);
+
+  // The user reads a report when its history shows on a visible page. The server must know that,
+  // and the data and the visibility change without an action of the user.
+  $effect(() => {
+    if (!pageVisible || unavailable || disabled || !view) return;
+    const report = unreadReports.find((each) => each.conversationId === view.id);
+    const seq = view.messages.at(-1)?.seq;
+    if (!report || seq === undefined || seq < report.seq) return;
+    const conversationId = view.id;
+    // A command changes its own state when it starts, which must not run this effect again.
+    untrack(() =>
+      markAgentConversationSeen({ ...target, conversationId, seq }).catch((err) => {
+        console.warn('Failed to mark the conversation as read:', err);
+      })
+    );
+  });
+
   let activePrompt = $derived.by(() => {
     const session = view?.connectionId ? sessionManager.sessions.get(view.connectionId) : undefined;
     return session && !session.isReplaying ? session.activePrompts[0] : undefined;
@@ -116,8 +144,9 @@
     }
   }
 
-  onMount(() =>
-    sessionManager.onEvent((eventName, payload) => {
+  onMount(() => {
+    pageVisible = document.visibilityState === 'visible';
+    return sessionManager.onEvent((eventName, payload) => {
       // `session:list` arrives after each connection, so nothing is missed during a disconnect.
       if (eventName === 'agent-conversation:updated' || eventName === 'session:list') {
         void refresh();
@@ -131,8 +160,8 @@
         );
         if (wasIdle) void refreshWork();
       }
-    })
-  );
+    });
+  });
 
   function draftKey(conversationId: string): string {
     return `agent-conversation:${conversationId}`;
@@ -215,6 +244,10 @@
   }
 </script>
 
+<svelte:document
+  onvisibilitychange={() => (pageVisible = document.visibilityState === 'visible')}
+/>
+
 <svelte:head>
   <title>{projectId === undefined ? 'Overseer' : (view?.agentName ?? 'Agent')} - tim</title>
 </svelte:head>
@@ -264,6 +297,7 @@
           ? projectUrl('all', `sessions/${encodeURIComponent(view.connectionId)}`)
           : null}
         prompt={activePrompt ? prompt : undefined}
+        {unread}
       />
       <RelatedWorkPanel
         {work}

@@ -19,7 +19,7 @@ import type { AgentLaunchDeps } from './agent_launches.js';
 import { automationLine } from './automation_ownership.js';
 
 export interface EscalationDeps extends AgentLaunchDeps {
-  conversations: Pick<AgentConversationService, 'getOrCreateMain'>;
+  conversations: Pick<AgentConversationService, 'getOrCreateMain' | 'noteEscalation'>;
 }
 
 /**
@@ -43,6 +43,8 @@ export function escalateAgentEvent(
     throw new Error('No event with this ID was reported to this agent.');
   }
 
+  // Also for a repeated call, because the agent is told not to report the event.
+  conversations.noteEscalation(callerConversationId);
   const eventKey = `${eventId}:escalated`;
   const repeated =
     'This event was escalated already. The overseer reports it to the user. Do not report it again.';

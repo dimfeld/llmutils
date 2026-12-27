@@ -11,6 +11,7 @@ import {
   closeNotification,
   closeAllNotifications,
   getActiveNotificationTags,
+  type ShowNotificationOptions,
 } from '#lib/utils/browser_notifications.js';
 import { formatStructuredMessage } from '#lib/utils/message_formatting.js';
 import type { SessionManager } from './session_state.svelte.js';
@@ -63,9 +64,32 @@ function sessionUrl(projectId: number | null, connectionId: string): string {
   return resolve(`projects/${projectId ?? 'all'}/sessions/${encodeURIComponent(connectionId)}`);
 }
 
+/** The sessions that a browser notification told the user about, by kind. */
+const alertedSessions = new Set<string>();
+
+/**
+ * Whether the user got a session notification for this session, one time for each notification.
+ * An agent report about the same event then needs no second alert.
+ */
+export function takeSessionAlert(connectionId: string, kind: 'prompt' | 'end'): boolean {
+  return alertedSessions.delete(`${kind}:${connectionId}`);
+}
+
+function showSessionAlert(
+  connectionId: string,
+  kind: 'prompt' | 'end',
+  options: Omit<ShowNotificationOptions, 'tag'>
+): void {
+  if (showBrowserNotification({ ...options, tag: notificationTag(connectionId) })) {
+    alertedSessions.add(`${kind}:${connectionId}`);
+  }
+}
+
 export function initSessionNotifications(
   sessionManager: SessionManager,
-  navigate: (url: string) => void
+  navigate: (url: string) => void,
+  /** True when an agent report replaces the turn end notification of this chat. */
+  isReportedByAgent: (projectChatId: string) => boolean = () => false
 ): () => void {
   /** Track seen notification message IDs to avoid re-notifying on replayed messages. */
   const seenMessageIds = new Set<string>();
@@ -99,10 +123,9 @@ export function initSessionNotifications(
             closeNotification(tag);
           } else if (session && session.activePrompts.length > 0 && !document.hasFocus()) {
             // Refresh notification to reflect current oldest prompt
-            showBrowserNotification({
+            showSessionAlert(connectionId, 'prompt', {
               title: buildSessionTitle(sessionManager, connectionId, 'Prompt'),
               body: buildPromptBody(session.activePrompts[0]),
-              tag,
               onClick: () => {
                 window.focus();
                 navigate(sessionUrl(session.projectId ?? null, connectionId));
@@ -117,10 +140,9 @@ export function initSessionNotifications(
         const session = sessionManager.sessions.get(event.payload.connectionId);
         // Always show the oldest (first) prompt since that's what the UI renders
         const oldestPrompt = session?.activePrompts[0] ?? event.payload.prompt;
-        showBrowserNotification({
+        showSessionAlert(event.payload.connectionId, 'prompt', {
           title: buildSessionTitle(sessionManager, event.payload.connectionId, 'Prompt'),
           body: buildPromptBody(oldestPrompt),
-          tag: notificationTag(event.payload.connectionId),
           onClick: () => {
             window.focus();
             navigate(sessionUrl(session?.projectId ?? null, event.payload.connectionId));
@@ -137,10 +159,17 @@ export function initSessionNotifications(
         const text = extractMessageText(event.payload);
         if (!text) break;
         const session = sessionManager.sessions.get(event.payload.connectionId);
-        showBrowserNotification({
+        const chatId = session?.sessionInfo.projectChatId;
+        const { body } = event.payload.message;
+        // A failed turn has no report, so it keeps its notification.
+        const succeeded =
+          body.type === 'structured' &&
+          body.message.type === 'agent_session_end' &&
+          body.message.success;
+        if (chatId && succeeded && isReportedByAgent(chatId)) break;
+        showSessionAlert(event.payload.connectionId, 'end', {
           title: buildSessionTitle(sessionManager, event.payload.connectionId, 'Notification'),
           body: text,
-          tag: notificationTag(event.payload.connectionId),
           onClick: () => {
             window.focus();
             navigate(sessionUrl(session?.projectId ?? null, event.payload.connectionId));
@@ -155,10 +184,9 @@ export function initSessionNotifications(
         } else if (!document.hasFocus()) {
           // Refresh notification to show the current oldest prompt
           const nextPrompt = clearedSession.activePrompts[0];
-          showBrowserNotification({
+          showSessionAlert(event.payload.connectionId, 'prompt', {
             title: buildSessionTitle(sessionManager, event.payload.connectionId, 'Prompt'),
             body: buildPromptBody(nextPrompt),
-            tag: notificationTag(event.payload.connectionId),
             onClick: () => {
               window.focus();
               navigate(sessionUrl(clearedSession.projectId ?? null, event.payload.connectionId));
@@ -181,5 +209,6 @@ export function initSessionNotifications(
   return () => {
     unsubscribe();
     closeAllNotifications();
+    alertedSessions.clear();
   };
 }

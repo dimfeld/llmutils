@@ -5,6 +5,7 @@ import { render } from 'vitest-browser-svelte';
 
 import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
 import type { RelatedWork } from '#lib/types/related_work.js';
+import { agentUnread } from '#lib/stores/agent_unread.svelte.js';
 
 const listeners = new Set<(eventName: string, payload?: unknown) => void>();
 const drafts = new Map<string, { messageDraft: string }>();
@@ -25,6 +26,7 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   getAgentRelatedWork: vi.fn(),
   saveAgentInstructions: vi.fn(),
   setOverseerEvents: vi.fn(),
+  markAgentConversationSeen: vi.fn(async () => {}),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
@@ -51,6 +53,7 @@ import {
   getAgentConversationView,
   getAgentInstructions,
   getAgentRelatedWork,
+  markAgentConversationSeen,
   saveAgentInstructions,
   sendAgentConversationMessage,
   setAgentConversationDefaults,
@@ -138,6 +141,7 @@ function relatedWork(conversationId: string, title: string): RelatedWork {
 }
 
 beforeEach(() => {
+  agentUnread.reports = [];
   vi.clearAllMocks();
   drafts.clear();
   loaded.clear();
@@ -406,4 +410,39 @@ test('sends the decision about a card, and loads the conversation again', async 
     decision: 'approve',
   });
   await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+});
+
+test('marks unread conversations and reads the one whose history shows', async () => {
+  const report = (conversationId: string, kind: 'main' | 'task', seq: number) => ({
+    conversationId,
+    projectId: null,
+    kind,
+    agentName: 'Overseer',
+    href: '/overseer',
+    seq,
+    preview: 'A report.',
+    trigger: null,
+  });
+  render(Page);
+  await expect.element(page.getByText('history')).toBeVisible();
+
+  // The history does not have the report of the main conversation yet.
+  agentUnread.reports = [report('conversation-1', 'main', 2), report('task-2', 'task', 1)];
+  await expect
+    .element(page.getByRole('option', { name: '● Main conversation (unread)' }))
+    .toBeInTheDocument();
+  await expect.element(page.getByRole('option', { name: '● task-2 (unread)' })).toBeInTheDocument();
+  expect(markAgentConversationSeen).not.toHaveBeenCalled();
+
+  loaded.set('', {
+    ...view,
+    messages: [...view.messages, { ...view.messages[0], seq: 2, content: 'the report' }],
+  });
+  await expect.element(page.getByText('the report')).toBeVisible();
+  await vi.waitFor(() =>
+    expect(markAgentConversationSeen).toHaveBeenCalledExactlyOnceWith({
+      conversationId: 'conversation-1',
+      seq: 2,
+    })
+  );
 });

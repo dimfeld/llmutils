@@ -12,7 +12,7 @@ import {
   type AgentConversationRow,
 } from '$tim/db/agent_conversation.js';
 import { resolveAgentEvents } from '$tim/agent_events.js';
-import { setOverseerEventSettings } from '$tim/db/agent_conversation.js';
+import { markAgentConversationRead, setOverseerEventSettings } from '$tim/db/agent_conversation.js';
 import { insertAgentLaunch } from '$tim/db/agent_launch.js';
 import { syncBoardflowInboxItems } from '$tim/db/boardflow_inbox.js';
 import { completeCorrectRun, startCorrectRun } from '$tim/db/correct.js';
@@ -41,6 +41,7 @@ import { TestSession, type TestSessionOptions } from '../test-utils/test_session
 import { EVENT_TURN_REFUSAL } from './agent_action_policy.js';
 import { AgentConversationService } from './agent_conversations.js';
 import { AgentEventDelivery } from './agent_event_delivery.js';
+import { getAgentUnreadState } from './agent_unread.js';
 import { ChildSessionNotices } from './child_session_notices.js';
 import { processInboxSignals } from './inbox_producer.js';
 import { updatePrShepherdNotifications } from './pr_shepherd.js';
@@ -62,6 +63,8 @@ interface Launch {
 }
 
 describe('AgentEventDelivery', () => {
+  // Recent, because the inbox producer removes old items.
+  const AT = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   let tempDir: string;
   let db: Database;
   let manager: SessionManager;
@@ -254,6 +257,38 @@ describe('AgentEventDelivery', () => {
     await service.sendMessage(conversation.id, text);
     const { agent } = launches[count];
     agent.endTurn('ok');
+    return agent;
+  }
+
+  /** The process of the project agent, with one Boardflow question in its conversation. */
+  async function projectAgentWithQuestion() {
+    enableProjectAgent();
+    const agent = await runTurn(projectMain(), 'start');
+    syncBoardflowInboxItems(
+      db,
+      project.id,
+      [
+        {
+          id: 'q1',
+          reason: 'mention',
+          excerpt: 'Which option?',
+          url: 'https://board.example/t/1',
+          created_at: AT,
+          read_at: null,
+          project: null,
+          thread: { id: 't1', title: 'A thread', url: 'https://board.example/t/1' },
+          event: {
+            type: 'message.created',
+            message_id: 'm1',
+            payload: {},
+            actor: { label: 'Sam', display_name: 'Sam' },
+          },
+        } as never,
+      ],
+      { complete: true }
+    );
+    await waitUntil(() => agent.inputs.length === 1);
+    expect(agent.inputs[0].content).toContain('Event ID: boardflow:q1');
     return agent;
   }
 
@@ -560,8 +595,6 @@ describe('AgentEventDelivery', () => {
 
   describe('project events', () => {
     const PR_URL = 'https://github.com/acme/app/pull/7';
-    // Recent, because the inbox producer removes old items.
-    const AT = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     function savePr(overrides: Partial<UpsertPrStatusInput> = {}): number {
       return upsertPrStatus(db, {
         prUrl: PR_URL,
@@ -839,38 +872,6 @@ describe('AgentEventDelivery', () => {
       expect(contents[2]).toContain('1 new proposal waits for a decision');
     });
 
-    /** The process of the project agent, with one Boardflow question in its conversation. */
-    async function projectAgentWithQuestion() {
-      enableProjectAgent();
-      const agent = await runTurn(projectMain(), 'start');
-      syncBoardflowInboxItems(
-        db,
-        project.id,
-        [
-          {
-            id: 'q1',
-            reason: 'mention',
-            excerpt: 'Which option?',
-            url: 'https://board.example/t/1',
-            created_at: AT,
-            read_at: null,
-            project: null,
-            thread: { id: 't1', title: 'A thread', url: 'https://board.example/t/1' },
-            event: {
-              type: 'message.created',
-              message_id: 'm1',
-              payload: {},
-              actor: { label: 'Sam', display_name: 'Sam' },
-            },
-          } as never,
-        ],
-        { complete: true }
-      );
-      await waitUntil(() => agent.inputs.length === 1);
-      expect(agent.inputs[0].content).toContain('Event ID: boardflow:q1');
-      return agent;
-    }
-
     test('AS-4: an escalated event goes to the overseer one time, also when suppressed', async () => {
       setOverseerEventSettings(db, resolveAgentEvents({ boardflow: false }));
       const agent = await projectAgentWithQuestion();
@@ -930,6 +931,153 @@ describe('AgentEventDelivery', () => {
       await waitUntil(() => escalated().delivered_at !== null);
       await settle();
       expect(agentReports().filter((text) => text.includes('escalated an event'))).toHaveLength(1);
+    });
+  });
+
+  describe('unread reports', () => {
+    const unread = () => getAgentUnreadState(db).reports;
+
+    function ask(id: string): void {
+      recordProjectEvent(db, {
+        eventKey: id,
+        projectId: project.id,
+        category: 'boardflow',
+        objectKey: id,
+        subject: `Thread ${id}`,
+        status: 'Which option?',
+        link: 'https://board.example/t/1',
+        workHref: 'https://board.example/t/1',
+        workLabel: 'Open',
+      });
+      delivery.schedule();
+    }
+
+    /** The sleeping overseer got one event, and its turn still runs. */
+    async function overseerWithEvent(): Promise<TestSession> {
+      ask('q1');
+      await waitUntil(() => launches.length === 1);
+      return launches[0].agent;
+    }
+
+    test('a response about an event is unread after its turn, until the user reads it', async () => {
+      const agent = await overseerWithEvent();
+      agent.respond('Sam asks which option to use.');
+      await settle();
+      expect(unread()).toEqual([]);
+
+      agent.endTurn();
+      await waitUntil(() => unread().length === 1);
+      const [report] = unread();
+      expect(report).toMatchObject({
+        conversationId: overseerMain().id,
+        projectId: null,
+        kind: 'main',
+        agentName: 'Overseer',
+        href: '/overseer',
+        preview: 'Sam asks which option to use.',
+        trigger: { kind: 'update', sessionHref: null },
+      });
+      expect(getAgentUnreadState(db).reportingChatIds).toEqual([launches[0].chatId]);
+      // A second load, as after a reconnect, has the same report.
+      expect(unread()).toEqual([report]);
+
+      expect(markAgentConversationRead(db, report.conversationId, report.seq)).toBe(true);
+      expect(markAgentConversationRead(db, report.conversationId, report.seq - 1)).toBe(false);
+      expect(unread()).toEqual([]);
+    });
+
+    test('a response to the user is not a report', async () => {
+      await runTurn(overseerMain(), 'question');
+      await settle();
+
+      expect(unread()).toEqual([]);
+      expect(getAgentUnreadState(db).reportingChatIds).toEqual([]);
+    });
+
+    test('an unread report stays after a server restart and a replay', async () => {
+      const agent = await overseerWithEvent();
+      agent.endTurn('A report.');
+      await waitUntil(() => unread().length === 1);
+      const before = unread();
+
+      stopServer();
+      startServer();
+      agent.connect(manager);
+      await settle();
+
+      expect(unread()).toEqual(before);
+    });
+
+    test('a task conversation links to itself, and its report needs its event', async () => {
+      const main = overseerMain();
+      const task = service.createTask(OVERSEER);
+      await service.send(task.id, { source: 'event', content: 'A child needs input.' });
+      launches[0].agent.endTurn('The worker asks a question.');
+      await waitUntil(() => unread().length === 1);
+
+      expect(unread()[0]).toMatchObject({
+        conversationId: task.id,
+        kind: 'task',
+        href: `/overseer?conversation=${task.id}`,
+      });
+      expect(task.id).not.toBe(main.id);
+    });
+
+    test('a waiting session has its link, to match the session notification', async () => {
+      const user = userSession();
+      user.prompt('p1', 'Continue?');
+      await waitUntil(() => launches.length === 1);
+      launches[0].agent.endTurn('Your session waits.');
+      await waitUntil(() => unread().length === 1);
+
+      expect(unread()[0].trigger).toEqual({
+        kind: 'needs_input',
+        sessionHref: `/projects/all/sessions/${user.connectionId}`,
+      });
+    });
+
+    test('an escalated event is unread only for the overseer', async () => {
+      const agent = await projectAgentWithQuestion();
+      // A comment before the escalation is not a report either.
+      agent.respond('I look at the question.');
+      await agent.request('EscalateTimEvent', { eventId: 'boardflow:q1' });
+      agent.endTurn('I escalated it.');
+      await waitUntil(() => reports(overseerMain()).length === 1);
+      await waitUntil(() => launches.length === 2);
+      launches[1].agent.endTurn('You must choose an option.');
+      await waitUntil(() => unread().length > 0);
+      await settle();
+
+      expect(unread()).toEqual([
+        expect.objectContaining({ projectId: null, preview: 'You must choose an option.' }),
+      ]);
+
+      // Reading changes no inbox state.
+      markAgentConversationRead(db, unread()[0].conversationId, unread()[0].seq);
+      expect(unread()).toEqual([]);
+      expect(db.query('SELECT acknowledged_at FROM boardflow_inbox_item').get()).toEqual({
+        acknowledged_at: null,
+      });
+      expect(listRecentInboxItems(db, {}).every((item) => item.read_at === null)).toBe(true);
+    });
+
+    test('a project agent report is unread for its project, also after the inbox item is done', async () => {
+      const agent = await projectAgentWithQuestion();
+      agent.endTurn('Sam asks which option to use.');
+      await waitUntil(() => unread().length === 1);
+      db.run("UPDATE boardflow_inbox_item SET acknowledged_at = '2026-01-01T00:00:00.000Z'");
+
+      expect(unread()).toEqual([
+        expect.objectContaining({
+          projectId: project.id,
+          href: `/projects/${project.id}/agent`,
+          preview: 'Sam asks which option to use.',
+        }),
+      ]);
+
+      // A disabled agent has no page to read it on.
+      setProjectSetting(db, project.id, 'projectAgent', { enabled: false });
+      expect(unread()).toEqual([]);
     });
   });
 });

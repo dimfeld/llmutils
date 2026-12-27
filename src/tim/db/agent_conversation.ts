@@ -63,6 +63,12 @@ export interface AgentConversationRow {
   turn_in_progress: 0 | 1;
   /** 1 when tim started the last turn for an event, and no other message arrived after it. */
   event_turn: AgentEventTurn;
+  /** The newest message that the user read. */
+  last_read_seq: number;
+  /** The message that started the current or last turn, when tim started it for an event. */
+  report_from_seq: number | null;
+  /** 1 when that turn escalated an event, so its responses are not reports. */
+  turn_escalated: 0 | 1;
   /** The reason of the last failure. Null after the next message that is not a failure. */
   last_error: string | null;
   /** An archived conversation is read-only history. */
@@ -83,6 +89,8 @@ export interface AgentMessageRow {
   content: string;
   /** `AgentEventAttribution` as JSON, for a report of tim about a session. */
   attribution: string | null;
+  /** 1 for a response that tells the user about an event. It makes the conversation unread. */
+  is_report: 0 | 1;
   created_at: string;
 }
 
@@ -438,6 +446,98 @@ export function setAgentConversationEventTurn(
   );
 }
 
+/**
+ * A new turn started with the message `seq`. With `fromEvent`, the responses of the agent in this
+ * turn are reports.
+ */
+export function startAgentConversationReportTurn(
+  db: Database,
+  conversationId: string,
+  seq: number,
+  fromEvent: boolean
+): void {
+  db.prepare(
+    'UPDATE agent_conversation SET report_from_seq = ?, turn_escalated = 0 WHERE id = ?'
+  ).run(fromEvent ? seq : null, conversationId);
+}
+
+/**
+ * The turn gave an event to the overseer, who now tells the user. No response of this turn is a
+ * report, also not an earlier one.
+ */
+export function escalateAgentConversationReportTurn(db: Database, conversationId: string): void {
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE agent_message SET is_report = 0
+       WHERE conversation_id = ?1
+         AND seq > (SELECT report_from_seq FROM agent_conversation WHERE id = ?1)`
+    ).run(conversationId);
+    db.prepare('UPDATE agent_conversation SET turn_escalated = 1 WHERE id = ?').run(conversationId);
+  }).immediate();
+}
+
+/** Read progress only moves forward. Returns true when it changed. */
+export function markAgentConversationRead(
+  db: Database,
+  conversationId: string,
+  seq: number
+): boolean {
+  return (
+    db
+      .prepare(
+        'UPDATE agent_conversation SET last_read_seq = ?1 WHERE id = ?2 AND last_read_seq < ?1'
+      )
+      .run(seq, conversationId).changes > 0
+  );
+}
+
+export interface UnreadAgentReportRow {
+  conversation_id: string;
+  kind: AgentConversationRow['kind'];
+  /** Null for the overseer. */
+  project_uuid: string | null;
+  /** The newest report that the user did not read. */
+  seq: number;
+  content: string;
+  /** The attribution of the message that the report answers. */
+  trigger_attribution: string | null;
+}
+
+/**
+ * The conversations with an unread report, main conversations first. The reports of a turn count
+ * only after its end, because the turn can still escalate the event.
+ */
+export function listUnreadAgentReports(db: Database): UnreadAgentReportRow[] {
+  return db
+    .prepare<UnreadAgentReportRow, []>(
+      `SELECT c.id AS conversation_id, c.kind, a.project_uuid, m.seq, m.content,
+         (SELECT t.attribution FROM agent_message t
+          WHERE t.conversation_id = c.id AND t.seq < m.seq AND t.source != 'agent'
+          ORDER BY t.seq DESC LIMIT 1) AS trigger_attribution
+       FROM agent_conversation c
+       JOIN agent_identity a ON a.id = c.agent_id
+       JOIN agent_message m ON m.conversation_id = c.id AND m.seq = (
+         SELECT MAX(r.seq) FROM agent_message r
+         WHERE r.conversation_id = c.id AND r.is_report = 1 AND r.seq > c.last_read_seq
+           AND NOT (c.turn_in_progress = 1 AND r.seq > COALESCE(c.report_from_seq, r.seq))
+       )
+       WHERE c.archived_at IS NULL
+       ORDER BY c.kind, c.created_at, c.rowid`
+    )
+    .all();
+}
+
+/** The chats whose current or last turn started from an event. */
+export function listAgentReportingChatIds(db: Database): string[] {
+  return db
+    .prepare<{ chat_id: string }, []>(
+      `SELECT chat_id FROM agent_conversation
+       WHERE chat_id IS NOT NULL AND report_from_seq IS NOT NULL`
+    )
+    .all()
+    .map((row) => row.chat_id);
+}
+
 /** The conversations that are bound to a tim session. */
 export function listBoundAgentConversations(db: Database): AgentConversationRow[] {
   return db
@@ -463,8 +563,12 @@ export function appendAgentMessage(
       const row = db
         .prepare<AgentMessageRow, [string, string, string | null, string, string | null]>(
           `INSERT INTO agent_message
-             (conversation_id, seq, source, source_ref, content, attribution)
-           SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5
+             (conversation_id, seq, source, source_ref, content, attribution, is_report)
+           SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5,
+             ?2 = 'agent' AND EXISTS (
+               SELECT 1 FROM agent_conversation
+               WHERE id = ?1 AND report_from_seq IS NOT NULL AND turn_escalated = 0
+             )
            FROM agent_message
            WHERE conversation_id = ?1
            RETURNING *`

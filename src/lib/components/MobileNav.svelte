@@ -16,6 +16,7 @@
   import Zap from '@lucide/svelte/icons/zap';
   import { page } from '$app/state';
   import * as Sheet from '#lib/components/ui/sheet/index.js';
+  import { findAgentUnread } from '#lib/stores/agent_unread.svelte.js';
   import { projectUrl } from '#lib/stores/project.svelte.js';
   import { splitMobileTabs } from '#lib/utils/tab_navigation.js';
   import type { ProjectKind } from '$tim/db/project.js';
@@ -60,8 +61,24 @@
   let currentSlug = $derived(page.url.pathname.split('/')[3]);
   let moreIsCurrent = $derived(tabs.more.some((tab) => tab.slug === currentSlug));
 
+  // The all-projects view has no agent.
+  let agentUnreadReport = $derived(
+    projectId === 'all' ? undefined : findAgentUnread(Number(projectId))
+  );
+  let moreHasDot = $derived(tabs.more.some((tab) => hasDot(tab.slug)));
+
   function hasDot(slug: string): boolean {
-    return (slug === 'sessions' && showSessionsAttentionDot) || (slug === 'inbox' && showInboxDot);
+    return (
+      (slug === 'sessions' && showSessionsAttentionDot) ||
+      (slug === 'inbox' && showInboxDot) ||
+      (slug === 'agent' && !!agentUnreadReport)
+    );
+  }
+
+  function tabUrl(slug: string): string {
+    return slug === 'agent' && agentUnreadReport
+      ? agentUnreadReport.href
+      : projectUrl(projectId, slug);
   }
 </script>
 
@@ -73,7 +90,7 @@
     {@const Icon = ICONS[tab.slug]}
     {@const current = tab.slug === currentSlug}
     <a
-      href={projectUrl(projectId, tab.slug)}
+      href={tabUrl(tab.slug)}
       class={[
         'flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium',
         current ? 'text-foreground' : 'text-muted-foreground',
@@ -98,10 +115,14 @@
         moreIsCurrent ? 'text-foreground' : 'text-muted-foreground',
       ]}
     >
-      <span class={['rounded-full px-3.5 py-0.5', moreIsCurrent && 'bg-muted']}>
+      <span class={['relative rounded-full px-3.5 py-0.5', moreIsCurrent && 'bg-muted']}>
         <Ellipsis class="size-5" aria-hidden="true" />
+        {#if moreHasDot}
+          <span class="absolute top-0 right-2 size-2 rounded-full bg-blue-500"></span>
+        {/if}
       </span>
       <span>More</span>
+      {#if moreHasDot}<span class="sr-only">(needs attention)</span>{/if}
     </Sheet.Trigger>
     <Sheet.Content
       side="bottom"
@@ -112,7 +133,7 @@
         {#each tabs.more as tab (tab.slug)}
           {@const Icon = ICONS[tab.slug]}
           <a
-            href={projectUrl(projectId, tab.slug)}
+            href={tabUrl(tab.slug)}
             class={[
               'flex h-12 items-center gap-3 rounded-lg px-3 text-base',
               tab.slug === currentSlug && 'bg-muted font-medium',
@@ -122,6 +143,10 @@
           >
             <Icon class="size-5 text-muted-foreground" aria-hidden="true" />
             {tab.label}
+            {#if hasDot(tab.slug)}
+              <span class="size-2 rounded-full bg-blue-500" aria-hidden="true"></span>
+              <span class="sr-only">(needs attention)</span>
+            {/if}
           </a>
         {/each}
         <div class="my-2 border-t border-border"></div>

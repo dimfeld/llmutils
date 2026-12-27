@@ -7,6 +7,7 @@
   import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
   import type { AgentConversationState } from '#lib/types/agent_conversation.js';
   import type { AgentEventAttribution, AgentModelChoice } from '$tim/db/agent_conversation.js';
+  import { agentAlertsEnabled, setAgentAlertsEnabled } from '#lib/stores/agent_notifications.js';
   import { agentModelKey, agentModelLabel } from '#lib/utils/agent_model_choice.js';
   import { formatMessageTimestamp } from '#lib/utils/message_formatting.js';
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
@@ -44,6 +45,7 @@
     onShowEarlier,
     sessionHref = null,
     prompt,
+    unread = { main: false, ids: new Set() },
   }: {
     conversation: AgentConversationView;
     /** The conversation that the user selected. Null selects the main conversation. */
@@ -84,6 +86,8 @@
     sessionHref?: string | null;
     /** The open prompt of the live session, to answer it here. */
     prompt?: Snippet;
+    /** The conversations of this agent with an unread report. */
+    unread?: { main: boolean; ids: ReadonlySet<string> };
   } = $props();
 
   const STATE_LABELS: Record<AgentConversationState, string> = {
@@ -148,6 +152,11 @@
   });
   let sendError = $derived(sendErrors.get(conversationId));
   let optionsOpen = $state(false);
+  // Read again each time the panel opens.
+  let alertsEnabled = $derived.by(() => {
+    void optionsOpen;
+    return agentAlertsEnabled();
+  });
   // Outside the panel, which unmounts when it closes, so that unsaved edits stay.
   const instructions = new AgentInstructionsDraft();
   let savingDefaults = $state(false);
@@ -340,13 +349,17 @@
         onchange={(e) => onOpenConversation(e.currentTarget.value || null)}
       >
         <option value=""
-          >Main conversation{conversation.mainNeedsApproval ? ' (needs approval)' : ''}</option
+          >{unread.main ? '● ' : ''}Main conversation{conversation.mainNeedsApproval
+            ? ' (needs approval)'
+            : ''}{unread.main ? ' (unread)' : ''}</option
         >
         {#if conversation.tasks.length > 0}
           <optgroup label="Tasks">
             {#each conversation.tasks as task (task.id)}
               <option value={task.id}
-                >{task.title}{task.needsApproval ? ' (needs approval)' : ''}</option
+                >{unread.ids.has(task.id) ? '● ' : ''}{task.title}{task.needsApproval
+                  ? ' (needs approval)'
+                  : ''}{unread.ids.has(task.id) ? ' (unread)' : ''}</option
               >
             {/each}
           </optgroup>
@@ -408,6 +421,17 @@
               Save as default
             </button>
           </div>
+          <label class="flex items-center gap-2 border-t border-border pt-2">
+            <input
+              type="checkbox"
+              checked={alertsEnabled}
+              onchange={(event) => {
+                alertsEnabled = event.currentTarget.checked;
+                setAgentAlertsEnabled(alertsEnabled);
+              }}
+            />
+            Browser alerts for agent reports (this browser)
+          </label>
           <AgentInstructionsEditor
             draft={instructions}
             onLoad={onLoadInstructions}

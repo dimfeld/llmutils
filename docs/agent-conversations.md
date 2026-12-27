@@ -379,6 +379,25 @@ The page uses the remote functions in `src/lib/remote/agent_conversations.remote
 
 A report of tim about a session has its links in `agent_message.attribution`. `AgentConversation.svelte` shows such a message as `tim:` with the kind of the report, a link to the session page, and a link to the plan or PR when tim knows it. The text shows as plain text. An open prompt is answered on the session page.
 
+### Unread reports
+
+A **report** is a response of the agent in a turn that tim started for an event. `agent_message.is_report` marks it. `agent_conversation.report_from_seq` has the message that started such a turn, and is null after any other new turn. A response to the user is not a report. This is also true when an event arrives during the turn of a user message, because the event starts no turn.
+
+A conversation is unread when it has a report after `last_read_seq`. The reports of a turn count only after the turn ends. A turn that calls `EscalateTimEvent` has no reports, so only the report of the overseer is unread. The transcript of the project agent keeps the event and the responses. Archived conversations and disabled project agents are never unread.
+
+The indicators are a dot on **Overseer** in the header, on the **Agent** tab, and on the project in the sidebar, and a mark in the conversation selector. The header link, the tab, and the sidebar dot open the unread conversation. The conversation is read when its history shows on a visible page. Read progress is separate from the inbox: it changes no inbox or Boardflow state, and an acknowledgment there does not mark a report as read. No browser permission is necessary for the indicators.
+
+The root layout loads the reports with `getAgentUnread` through `initAgentNotifications` (`src/lib/stores/agent_notifications.ts`), again on `agent-conversation:updated` and `session:list`.
+
+### Browser alerts
+
+A new report gives one browser notification, unless the user views that conversation in a focused window. The reports of the first load of a page give none. The conversation ID and the message number identify a report, so a reconnect does not alert again. The user can turn the alerts off for one browser, in the panel behind the button next to **New conversation**.
+
+One event gives one alert:
+
+- When `session_notifications.ts` showed a notification for a session (a prompt, or the end of a turn), the report about that session gives no alert.
+- The process of an agent is a session too. While its turn is an event turn, the notification that the turn completed does not show, because the report alerts. A failed turn keeps its notification. With agent alerts off, all session notifications show.
+
 ## Related work
 
 Beside the conversation, the web page lists the work that the conversation started: its child chats
@@ -423,4 +442,4 @@ deleted (30 days).
 
 ## Tests
 
-`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, `agent_requests.test.ts` tests [delegation](#delegation) in the same way, and `agent_event_delivery.test.ts` tests [events](#events). `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_inbox_tools.test.ts` tests the [inbox and scheduled task tools](session-tools.md#inbox-and-scheduled-tasks), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. `src/tim/commands/agent/research_session.test.ts` tests the [research](#research) tools of both providers with fake provider processes. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.
+`src/lib/server/agent_conversations.test.ts` uses a real `SessionManager` and fake sessions, `agent_requests.test.ts` tests [delegation](#delegation) in the same way, and `agent_event_delivery.test.ts` tests [events](#events) and [unread reports](#unread-reports). `src/lib/stores/agent_notifications.test.ts` tests the [browser alerts](#browser-alerts) together with the session notifications. `agent_approvals.test.ts` tests [approvals](#approvals) with the real session tools, `agent_plan_tools.test.ts` tests the [plan tools](session-tools.md#plan-tools), `agent_inbox_tools.test.ts` tests the [inbox and scheduled task tools](session-tools.md#inbox-and-scheduled-tasks), `agent_plan_actions.test.ts` tests the [plan actions](session-tools.md#plan-actions) and the [PR tools](session-tools.md#pr-status-and-pr-actions), `agent_admin_tools.test.ts` tests the [project and host tools](session-tools.md#project-and-host-tools), and `related_work.test.ts` tests the [related work](#related-work) list. `src/tim/agent_memory.test.ts` tests the directories and the memory instructions. `src/lib/server/agent_instructions.test.ts` tests the file of the user, and `src/tim/commands/chat.test.ts` tests what a new or resumed thread gets. `src/tim/commands/agent/research_session.test.ts` tests the [research](#research) tools of both providers with fake provider processes. The remote functions, the component, and the page have tests next to their files. `src/tim/executors/claude_code_persistent.test.ts` tests the Claude adapter with a fake `claude` program. `agent_conversations.integration.test.ts` uses the real `codex` and `claude` (model `haiku`) and their logins. Run it with `SLOW_TESTS=true`. It skips a provider whose program is not installed.

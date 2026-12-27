@@ -204,6 +204,10 @@ describe('launched_chat', () => {
       db.run('DROP TABLE agent_event_delivery');
       db.run('ALTER TABLE agent_conversation DROP COLUMN event_turn');
       db.run('ALTER TABLE agent_message DROP COLUMN attribution');
+      db.run('ALTER TABLE agent_conversation DROP COLUMN last_read_seq');
+      db.run('ALTER TABLE agent_conversation DROP COLUMN report_from_seq');
+      db.run('ALTER TABLE agent_conversation DROP COLUMN turn_escalated');
+      db.run('ALTER TABLE agent_message DROP COLUMN is_report');
       db.run('ALTER TABLE agent_identity DROP COLUMN event_settings');
       db.run('UPDATE schema_version SET version = 117');
       db.close(false);
