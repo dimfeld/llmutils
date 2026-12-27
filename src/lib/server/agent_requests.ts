@@ -5,6 +5,7 @@ import {
   getReplacementAgentConversation,
   listAgentMessages,
   type AgentConversationRow,
+  type AgentEventTurn,
   type AgentEventAttribution,
 } from '$tim/db/agent_conversation.js';
 import { getNextUndeliveredAgentEvent } from '$tim/db/agent_event.js';
@@ -53,6 +54,11 @@ export interface IncomingMessage {
   senderName?: string;
   /** The links of a report of tim about a session. */
   attribution?: AgentEventAttribution;
+  /**
+   * The event mark of the turn that this message starts. Without it, a turn of an `event` message
+   * can start no work, and a turn of another message is not an event turn.
+   */
+  eventTurn?: AgentEventTurn;
   /** Runs in the transaction that stores the message in the conversation. */
   onStored?: () => void;
 }
@@ -135,6 +141,7 @@ export class AgentRequests {
           projectUuid,
           targetConversationId: task.id,
           content,
+          fromEvent: getAgentConversation(db, originConversationId)!.event_turn !== 0,
         });
       })
       .immediate();
@@ -295,10 +302,16 @@ export class AgentRequests {
         content: [
           `[Request from the tim overseer, request ID ${request.id}. The user did not write it.]`,
           'Do the work directly or with sessions. When all work for this request is complete, your last message goes to the overseer automatically, so it must be complete by itself.',
+          ...(request.from_event
+            ? [
+                'The overseer sent this request because of an automatic event. In this turn you can start at most one pr-fix or ci-fix, and only for a PR without an automatic fix owner. Else report what happened.',
+              ]
+            : []),
           '',
           request.content,
         ].join('\n'),
         senderName: OVERSEER_SENDER,
+        eventTurn: request.from_event ? 1 : 0,
       });
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err);

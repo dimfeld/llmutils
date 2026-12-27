@@ -3,7 +3,11 @@ import type * as z from 'zod/v4';
 import type { SessionToolOutcome } from '../../logging/headless_protocol.js';
 import { formatMessageAsMarkdown } from '#lib/utils/session_export.js';
 import type { ApprovalTarget, ProtectedOperation } from '$tim/db/agent_approval.js';
-import { getAgentConversationByChatId } from '$tim/db/agent_conversation.js';
+import {
+  getAgentConversationByChatId,
+  setAgentConversationEventTurn,
+} from '$tim/db/agent_conversation.js';
+import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 import { resolveAgentScope } from '$tim/db/agent_scope.js';
 import { resolveHostReference } from '$tim/db/host.js';
 import { listChildLaunchedChats, type LaunchedChatRow } from '$tim/db/launched_chat.js';
@@ -56,11 +60,14 @@ import {
 } from './agent_admin_tools.js';
 import {
   checkAgentAction,
-  EVENT_TRIGGERED_LAUNCHES_ENABLED,
+  EVENT_TURN_LIMIT_REFUSAL,
   EVENT_TURN_REFUSAL,
+  EVENT_TURN_TOOLS,
+  eventOwnerRefusal,
   MAX_UNAPPROVED_SESSIONS,
   WORK_START_TOOLS,
 } from './agent_action_policy.js';
+import { findAutomationOwner } from './automation_ownership.js';
 import { escalateAgentEvent } from './agent_event_escalation.js';
 import { AgentInboxTools } from './agent_inbox_tools.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
@@ -286,7 +293,7 @@ export class SessionToolService {
     tool: SessionManagementToolName,
     args: Record<string, unknown>
   ): Promise<string> {
-    if (!EVENT_TRIGGERED_LAUNCHES_ENABLED && WORK_START_TOOLS.has(tool)) {
+    if (WORK_START_TOOLS.has(tool) && !EVENT_TURN_TOOLS.has(tool)) {
       // Only the chat of an agent conversation has a mark.
       if (getAgentConversationByChatId(this.deps.db, caller.row.chat_id)?.event_turn) {
         throw new Error(EVENT_TURN_REFUSAL);
@@ -427,7 +434,7 @@ export class SessionToolService {
     const { db, agentConversations: conversations } = this.deps;
     if (caller.access.kind !== 'project' || !conversations) throw new Error(NO_PERMISSION_ERROR);
     const result = escalateAgentEvent(
-      { db, conversations },
+      { db, manager: this.deps.manager, hub: this.deps.hub, conversations },
       this.actionOrigin(caller).conversationId,
       args
     );
@@ -539,16 +546,43 @@ export class SessionToolService {
       return startPrAction(this.deps, request, origin);
     }
 
-    const gate = this.gateStarts(caller, [describePrActionTarget(db, request)]);
-    if (gate.needsApproval) {
-      return gate.propose('start_pr_actions', request, 'Pull requests in this request: 1.');
+    const target = describePrActionTarget(db, request);
+    // An event never gives a fix to the agent when an automation owns it.
+    if (getAgentConversationByChatId(db, caller.row.chat_id)?.event_turn) {
+      const { status } = getPrStatusByProjectAndNumber(db, project.id, prNumber)!;
+      const owner = findAutomationOwner(this.deps, status.pr_url);
+      if (owner) throw new Error(eventOwnerRefusal(owner.reason));
     }
+    const release = this.claimEventAction(caller);
     try {
-      return await startPrAction(this.deps, request, origin);
+      const gate = this.gateStarts(caller, [target]);
+      if (gate.needsApproval) {
+        return await gate.propose('start_pr_actions', request, 'Pull requests in this request: 1.');
+      }
+      try {
+        return await startPrAction(this.deps, request, origin);
+      } catch (err) {
+        gate.release(1);
+        throw err;
+      }
     } catch (err) {
-      gate.release(1);
+      release();
       throw err;
     }
+  }
+
+  /**
+   * Use the one action of a turn that tim started for an event. Throws when the turn cannot start
+   * work. Call the returned function when nothing started. In other turns this does nothing.
+   */
+  private claimEventAction(caller: Caller): () => void {
+    const { db } = this.deps;
+    const conversation = getAgentConversationByChatId(db, caller.row.chat_id);
+    if (!conversation?.event_turn) return () => {};
+    if (conversation.event_turn === 2) throw new Error(EVENT_TURN_LIMIT_REFUSAL);
+    const { agent_id: agentId, id } = conversation;
+    setAgentConversationEventTurn(db, agentId, id, 2);
+    return () => setAgentConversationEventTurn(db, agentId, id, 1);
   }
 
   private async proposePrMerge(
@@ -653,7 +687,14 @@ export class SessionToolService {
     const conversations = this.deps.agentConversations;
     const origin = getAgentConversationByChatId(this.deps.db, caller.row.chat_id);
     if (!conversations || !origin) throw new Error('Delegation is not available now.');
-    const { id } = conversations.delegate(origin.id, args.projectUuid, args.request);
+    const release = this.claimEventAction(caller);
+    let id: string;
+    try {
+      ({ id } = conversations.delegate(origin.id, args.projectUuid, args.request));
+    } catch (err) {
+      release();
+      throw err;
+    }
     const project = getProjectByUuid(this.deps.db, args.projectUuid)!;
     return [
       'The request was stored, and it goes to the project agent.',

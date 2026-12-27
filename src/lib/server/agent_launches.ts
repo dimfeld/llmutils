@@ -58,6 +58,11 @@ export type AgentLaunchRequest = Pick<
 /** A second launch of the same work is not permitted in these states. */
 const ACTIVE_STATES: ReadonlySet<AgentLaunchState> = new Set(['queued', 'unconfirmed', 'running']);
 
+/** The work of the launch did not end. */
+export function isAgentLaunchActive(row: AgentLaunchRow): boolean {
+  return ACTIVE_STATES.has(row.state);
+}
+
 /** The launches whose launch call did not return yet. */
 const dispatching = new Set<string>();
 

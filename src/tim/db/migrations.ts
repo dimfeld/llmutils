@@ -3115,6 +3115,13 @@ const migrations: Migration[] = [
       ALTER TABLE agent_identity ADD COLUMN event_settings TEXT;
     `,
   },
+  {
+    version: 126,
+    // A request that the overseer sent in a turn that tim started for an event.
+    up: `
+      ALTER TABLE agent_request ADD COLUMN from_event INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

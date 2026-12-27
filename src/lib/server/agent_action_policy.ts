@@ -50,12 +50,6 @@ export function checkAgentAction(
   return count > policy.unapprovedTargets ? 'approval' : 'allowed';
 }
 
-/**
- * Whether an agent can start work in a turn that tim started for an event. It stays off until the
- * automatic actions of agents have ownership checks.
- */
-export const EVENT_TRIGGERED_LAUNCHES_ENABLED = false;
-
 /** The session tools that start work. */
 export const WORK_START_TOOLS: ReadonlySet<SessionManagementToolName> = new Set([
   'StartTimSession',
@@ -65,5 +59,22 @@ export const WORK_START_TOOLS: ReadonlySet<SessionManagementToolName> = new Set(
   'DelegateToTimAgent',
 ]);
 
-export const EVENT_TURN_REFUSAL =
-  'Nothing was started. This turn started from an automatic event, and tim does not permit an agent to start work then. Report to the user what happened and what you propose to do. You can start work after the user answers.';
+/**
+ * The work-start tools that a turn that tim started for an event can use, one time for each turn.
+ * `StartTimPrAction` also needs a PR without an automatic fix owner.
+ */
+export const EVENT_TURN_TOOLS: ReadonlySet<SessionManagementToolName> = new Set([
+  'StartTimPrAction',
+  'DelegateToTimAgent',
+]);
+
+const REPORT_INSTEAD =
+  'Report to the user what happened and what you propose to do. You can start work after the user answers.';
+
+export const EVENT_TURN_REFUSAL = `Nothing was started. This turn started from an automatic event. Then an agent can only start one pr-fix or ci-fix with StartTimPrAction, or delegate one request with DelegateToTimAgent. ${REPORT_INSTEAD}`;
+
+export const EVENT_TURN_LIMIT_REFUSAL = `Nothing was started. This turn started from an automatic event, and it can start no more work. An agent can start one action from an event, and none from a report about work that it started. ${REPORT_INSTEAD}`;
+
+export function eventOwnerRefusal(ownerReason: string): string {
+  return `Nothing was started. ${ownerReason} Report to the user or escalate the event. Do not start this work in another way.`;
+}

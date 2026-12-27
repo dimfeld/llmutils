@@ -36,6 +36,7 @@ import {
   recordAgentConversationNativeId,
   setAgentConversationChat,
   setAgentConversationEventTurn,
+  type AgentEventTurn,
   setAgentConversationTitle,
   setAgentConversationTurnInProgress,
   setAgentDefaults,
@@ -960,7 +961,7 @@ export class AgentConversationService {
           false,
           message.attribution
         );
-        this.markEventTurn(conversation, message.source);
+        this.markEventTurn(conversation, message.source, message.eventTurn);
         message.onStored?.();
         return stored;
       })
@@ -971,10 +972,13 @@ export class AgentConversationService {
    * Whether tim started the current turn for an event. An event that arrives during a turn does not
    * change who started it, and each other message ends the mark.
    */
-  private markEventTurn(conversation: AgentConversationRow, source: AgentMessageSource): void {
-    const isEvent = source === 'event';
-    if (isEvent && conversation.turn_in_progress) return;
-    setAgentConversationEventTurn(this.deps.db, conversation.agent_id, conversation.id, isEvent);
+  private markEventTurn(
+    conversation: AgentConversationRow,
+    source: AgentMessageSource,
+    eventTurn: AgentEventTurn = source === 'event' ? 2 : 0
+  ): void {
+    if (source === 'event' && conversation.turn_in_progress) return;
+    setAgentConversationEventTurn(this.deps.db, conversation.agent_id, conversation.id, eventTurn);
   }
 
   /** An event that reports a failure. It sets the failure marker of the conversation. */

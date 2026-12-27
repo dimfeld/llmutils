@@ -175,7 +175,23 @@ A session of the user that ends while the server is down gives no report.
 
 A project agent can give an event that it got to the overseer with `EscalateTimEvent`. Project events, sessions of the user, and failed queued launches have an `Event ID` line in the notice to a project agent. Reports of work that the agent started do not have it. The overseer gets the report with the key `<event ID>:escalated`, the source link, and the status, and it is then responsible to tell the user. A repeated call does nothing. The escalation closes and acknowledges nothing, so a Boardflow question stays open. An escalation is always delivered, also when the overseer does not select the category, because the project agent chose it. The delivery and its retry are the same as for other reports.
 
-The agent cannot start work in a turn that an event started. See [turns that an event started](session-tools.md#turns-that-an-event-started).
+In a turn that an event started, the agent can start at most one action. See [automatic actions](#automatic-actions).
+
+### Automatic actions
+
+An agent can respond to an event without a request of the user. It can start one `pr-fix` or `ci-fix`, or delegate one request to a project agent. See [turns that an event started](session-tools.md#turns-that-an-event-started) for the limits of the tools.
+
+The existing automation keeps control of its work. `src/lib/server/automation_ownership.ts` finds the owner of the automatic fixes of a PR. It reads the stored state, not only the list of sessions. An owner of one PR of an open stack owns the whole stack.
+
+| Owner             | When                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Shepherd bot      | The bot is on for the project, and it watches the PR or a PR in its stack. This is also true between bot runs. A PR that is only on the Shepherd page is not owned by the bot. |
+| Draft preparation | A preparation of a PR of the stack is `requested`, `reviewing`, `fixing`, or `proving`.                                                                                        |
+| Work in progress  | A session, launch reservation, managed launch, workspace lock, running fix job, or an unfinished agent launch is on the stack.                                                 |
+
+- The reports about a PR have an `Automation:` line with the owner, or with `No automatic fix owner.` These are project events, reports about sessions of the user with a linked PR, and escalated PR events.
+- `StartTimPrAction` in an event turn checks the owner again before the start. With an owner, it refuses, and tells the agent to report or escalate.
+- All other checks of the tool also apply, such as required checks and `ciFix.ignoredChecks`. The result of the fix comes back to the conversation that started it.
 
 ## Project notes for the overseer
 

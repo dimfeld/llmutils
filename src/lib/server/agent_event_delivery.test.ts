@@ -435,7 +435,7 @@ describe('AgentEventDelivery', () => {
     expect(reports(overseerMain())).toEqual([]);
   });
 
-  test('tim refuses to start work in a turn that it started for an event', async () => {
+  test('a turn for an event can use only the PR action and delegation', async () => {
     const agent = await runTurn(overseerMain(), 'hello');
     userSession().prompt('p1', 'Continue?');
     await waitUntil(() => agent.inputs.length === 1);
@@ -444,12 +444,16 @@ describe('AgentEventDelivery', () => {
       ['StartTimSession', { prompt: 'x' }],
       ['StartTimSessions', { sessions: [{ prompt: 'x' }] }],
       ['StartTimPlanAction', { plans: [crypto.randomUUID()], action: 'generate' }],
-      ['StartTimPrAction', { prUrl: 'https://github.com/acme/app/pull/1', action: 'pr-fix' }],
-      ['DelegateToTimAgent', { projectUuid: project.uuid, request: 'x' }],
     ] as const) {
       expect(await agent.request(tool, input)).toEqual({ ok: false, text: EVENT_TURN_REFUSAL });
     }
     expect((await agent.request('ListTimSessions')).ok).toBe(true);
+    // A start that fails does not use the one action of the turn.
+    const delegate = () =>
+      agent.request('DelegateToTimAgent', { projectUuid: project.uuid, request: 'x' });
+    for (const result of [await delegate(), await delegate()]) {
+      expect(result.text).toContain('The agent of this project is disabled.');
+    }
 
     agent.endTurn('I told the user.');
     await service.sendMessage(overseerMain().id, 'Do it');

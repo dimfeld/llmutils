@@ -91,6 +91,16 @@ export function getAgentLaunch(db: Database, requestId: string): AgentLaunchRow 
     .get(requestId);
 }
 
+/** The launches of all conversations for these PRs. */
+export function listAgentLaunchesOfPrs(db: Database, prUrls: readonly string[]): AgentLaunchRow[] {
+  const placeholders = prUrls.map(() => '?').join(', ');
+  return db
+    .prepare<AgentLaunchRow, string[]>(
+      `SELECT * FROM agent_launch WHERE pr_url IN (${placeholders})`
+    )
+    .all(...prUrls);
+}
+
 /** The launches of a conversation, newest first. */
 export function listAgentLaunches(db: Database, conversationId: string): AgentLaunchRow[] {
   return db

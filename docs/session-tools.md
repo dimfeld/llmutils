@@ -340,7 +340,20 @@ A session with an older tim version ignores `source` and records a message from 
 
 ## Turns that an event started
 
-An agent cannot start work in a turn that tim started for an [event](agent-conversations.md#events): `StartTimSession`, `StartTimSessions`, `StartTimPlanAction`, `StartTimPrAction`, and `DelegateToTimAgent` refuse, and tell the agent to report to the user. The switch is `EVENT_TRIGGERED_LAUNCHES_ENABLED` in `src/lib/server/agent_action_policy.ts`. A reply to a delegated request is also an event. An event that arrives during a turn does not change who started the turn. A message of the user, a delegated request, or the outcome of an approval ends the block.
+tim starts a turn for each [event](agent-conversations.md#events) report when the conversation is idle. In such a turn, the work-start tools have these limits. The code is `WORK_START_TOOLS` and `EVENT_TURN_TOOLS` in `src/lib/server/agent_action_policy.ts`.
+
+| Tool                                                        | In a turn that an event started                                                               |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `StartTimPrAction`                                          | One time, for a PR without an [automatic fix owner](agent-conversations.md#automatic-actions) |
+| `DelegateToTimAgent`                                        | One time                                                                                      |
+| `StartTimSession`, `StartTimSessions`, `StartTimPlanAction` | Refused                                                                                       |
+
+- A turn has one action for both permitted tools together. A refused or failed start does not use the action.
+- A report about work that the agent started (a launched action, a child chat, or the reply to a delegated request) starts a turn with no action. This prevents a loop of automatic starts.
+- A repeated `StartTimPrAction` request gives the known launch and starts nothing, also without an action.
+- An event never gives an approval. The [approval cards](agent-conversations.md#approvals) and launch limits apply as in other turns.
+- A request that the overseer delegates in such a turn starts a project agent turn with the same limits. The ownership check also applies there.
+- An event that arrives during a turn does not change who started the turn. A message of the user, a delegated request from a turn of the user, or the outcome of an approval ends the limits.
 
 ## Messages between sessions
 

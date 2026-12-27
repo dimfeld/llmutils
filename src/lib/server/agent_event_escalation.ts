@@ -1,5 +1,3 @@
-import type { Database } from 'bun:sqlite';
-
 import { getProjectDisplayName } from '$common/project_display.js';
 import {
   getAgentConversation,
@@ -17,9 +15,10 @@ import { getProjectByUuid } from '$tim/db/project.js';
 import { getProjectEvent } from '$tim/db/project_event.js';
 
 import type { AgentConversationService } from './agent_conversations.js';
+import type { AgentLaunchDeps } from './agent_launches.js';
+import { automationLine } from './automation_ownership.js';
 
-export interface EscalationDeps {
-  db: Database;
+export interface EscalationDeps extends AgentLaunchDeps {
   conversations: Pick<AgentConversationService, 'getOrCreateMain'>;
 }
 
@@ -29,10 +28,11 @@ export interface EscalationDeps {
  * selection of the overseer does not apply. The source of the event does not change.
  */
 export function escalateAgentEvent(
-  { db, conversations }: EscalationDeps,
+  deps: EscalationDeps,
   callerConversationId: string,
   { eventId, reason }: { eventId: string; reason?: string }
 ): string {
+  const { db, conversations } = deps;
   const agentId = getAgentConversation(db, callerConversationId)!.agent_id;
   const projectEvent = getProjectEvent(db, eventId);
   let report: AgentEventRow | null = null;
@@ -50,6 +50,9 @@ export function escalateAgentEvent(
 
   const uuid = getAgentIdentity(db, agentId)!.project_uuid!;
   const project = getProjectByUuid(db, uuid)!;
+  // Only the events of a pull request have an automation status.
+  const prUrl = projectEvent?.object_key.startsWith('pr:') ? projectEvent.link : null;
+  const automation = prUrl ? automationLine(deps, prUrl) : null;
   const stored = addAgentEvent(db, {
     conversationId: conversations.getOrCreateMain({ role: 'overseer' }).id,
     eventKey,
@@ -61,6 +64,7 @@ export function escalateAgentEvent(
             `Subject: ${projectEvent.subject}`,
             `Link: ${projectEvent.link}`,
             `Status: ${projectEvent.status}`,
+            ...(automation ? [automation] : []),
           ]
         : [report.content.replace(`\nEvent ID: ${eventId}`, '')]),
     ].join('\n'),

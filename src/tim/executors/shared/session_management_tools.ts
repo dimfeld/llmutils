@@ -585,7 +585,7 @@ const ACTION_TOOLS: readonly SessionManagementToolDefinition[] = [
   {
     name: 'StartTimPrAction',
     description:
-      'Start a review fix (pr-fix) or CI fix (ci-fix) for one pull request that the user asked for, as the buttons of the PR page do. The host policy, the eligibility of the PR, and busy work apply. A PR that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimAction.',
+      'Start a review fix (pr-fix) or CI fix (ci-fix) for one pull request that the user asked for, as the buttons of the PR page do. In a turn that tim started for an event, you can start one such fix only for a PR without an automatic fix owner (the shepherd bot, draft preparation, or work in progress). The host policy, the eligibility of the PR, and busy work apply. A PR that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimAction.',
     schema: startPrActionArgumentsSchema,
   },
   {

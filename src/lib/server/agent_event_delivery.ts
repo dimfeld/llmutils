@@ -133,6 +133,8 @@ export class AgentEventDelivery {
             source: 'event',
             content: event.content,
             senderName: event.sender_name,
+            // A report about work that the agent started cannot start more work.
+            eventTurn: /^(launch|child):/.test(event.event_key) ? 2 : 1,
             attribution: event.attribution
               ? (JSON.parse(event.attribution) as AgentEventAttribution)
               : undefined,

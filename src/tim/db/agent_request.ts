@@ -16,6 +16,8 @@ export interface AgentRequestRow {
   target_conversation_id: string | null;
   /** The text of the request, without the header that the project agent gets. */
   content: string;
+  /** The overseer sent it in a turn that tim started for an event. */
+  from_event: 0 | 1;
   /** `open` until the outcome is known. It changes only one time. */
   state: 'open' | 'answered' | 'failed';
   /** The complete message for the origin. Null while the request is open. */
@@ -31,14 +33,15 @@ export interface InsertAgentRequestInput {
   projectUuid: string;
   targetConversationId: string;
   content: string;
+  fromEvent?: boolean;
 }
 
 export function insertAgentRequest(db: Database, input: InsertAgentRequestInput): AgentRequestRow {
   return db
-    .prepare<AgentRequestRow, [string, string, string, string, string]>(
+    .prepare<AgentRequestRow, [string, string, string, string, string, number]>(
       `INSERT INTO agent_request
-         (id, origin_conversation_id, project_uuid, target_conversation_id, content)
-       VALUES (?, ?, ?, ?, ?)
+         (id, origin_conversation_id, project_uuid, target_conversation_id, content, from_event)
+       VALUES (?, ?, ?, ?, ?, ?)
        RETURNING *`
     )
     .get(
@@ -46,7 +49,8 @@ export function insertAgentRequest(db: Database, input: InsertAgentRequestInput)
       input.originConversationId,
       input.projectUuid,
       input.targetConversationId,
-      input.content
+      input.content,
+      input.fromEvent ? 1 : 0
     )!;
 }
 

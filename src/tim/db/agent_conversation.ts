@@ -39,6 +39,12 @@ export interface AgentModelChoice {
   model: string | null;
 }
 
+/**
+ * Who started the current turn. 0: not an event. 1: an event, and the turn can start one action.
+ * 2: an event, and the turn can start no work.
+ */
+export type AgentEventTurn = 0 | 1 | 2;
+
 export interface AgentConversationRow {
   id: string;
   agent_id: string;
@@ -56,7 +62,7 @@ export interface AgentConversationRow {
   /** 1 from the delivery of a message until the turn ends. */
   turn_in_progress: 0 | 1;
   /** 1 when tim started the last turn for an event, and no other message arrived after it. */
-  event_turn: 0 | 1;
+  event_turn: AgentEventTurn;
   /** The reason of the last failure. Null after the next message that is not a failure. */
   last_error: string | null;
   /** An archived conversation is read-only history. */
@@ -423,11 +429,11 @@ export function setAgentConversationEventTurn(
   db: Database,
   agentId: string,
   conversationId: string,
-  eventTurn: boolean
+  eventTurn: AgentEventTurn
 ): void {
   requireOwnConversation(db, agentId, conversationId);
   db.prepare('UPDATE agent_conversation SET event_turn = ? WHERE id = ?').run(
-    eventTurn ? 1 : 0,
+    eventTurn,
     conversationId
   );
 }
