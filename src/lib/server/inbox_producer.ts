@@ -18,6 +18,12 @@ import {
   upsertInboxItem,
   type InboxItemKind,
 } from '../../tim/db/inbox_item.js';
+import {
+  prFeedbackKey,
+  recordPrCiState,
+  recordPrEvent,
+  type PrEventTarget,
+} from '../../tim/db/project_event.js';
 import { getPrimaryWorkspacePath } from './db_queries.js';
 import type { SessionManager } from './session_manager.js';
 
@@ -135,6 +141,71 @@ function getInboxKind(
     case 'ci_failure':
     case 'merge_queue_removed':
       return isUserAuthor(signal, status, username) ? signal.kind : null;
+  }
+}
+
+/** Store the report event of a signal that is relevant for the inbox. */
+function recordSignalEvent(
+  db: Database,
+  pr: PrEventTarget,
+  signal: InboxSignal,
+  kind: InboxItemKind,
+  status: ReturnType<typeof getPrStatusByProjectAndNumber>
+): void {
+  const summary = signal.summary ? `: ${signal.summary}` : '';
+  switch (kind) {
+    case 'ci_failure':
+      recordPrCiState(db, pr, 'failing', signal.summary, signal.eventAt);
+      return;
+    case 'pr_comment':
+    case 'review_thread_reply':
+    case 'pr_approved': {
+      const at = Date.parse(signal.eventAt);
+      const requestedChanges = status?.reviews.some(
+        (review) =>
+          review.state === 'CHANGES_REQUESTED' &&
+          review.author === signal.actor &&
+          review.submitted_at !== null &&
+          Date.parse(review.submitted_at) === at
+      );
+      const text = requestedChanges
+        ? `Changes requested by ${signal.actor}`
+        : {
+            pr_comment: `New comment by ${signal.actor}`,
+            review_thread_reply: `New review reply by ${signal.actor}`,
+            pr_approved: `Approved by ${signal.actor}`,
+          }[kind];
+      recordPrEvent(db, pr, {
+        key: prFeedbackKey(signal.actor, signal.eventAt),
+        category: 'prReviewFeedback',
+        status: `${text}${summary}`,
+      });
+      return;
+    }
+    case 'review_requested':
+      recordPrEvent(db, pr, {
+        key: `review_requested:${signal.eventAt}`,
+        category: 'inboxItems',
+        status: `${signal.actor} requested your review`,
+      });
+      return;
+    case 'pr_merged':
+      recordPrEvent(db, pr, {
+        key: 'merged',
+        category: 'inboxItems',
+        status: `Merged by ${signal.actor}`,
+      });
+      return;
+    case 'merge_queue_removed':
+      recordPrEvent(db, pr, {
+        key: `dequeued:${signal.eventAt}`,
+        category: 'inboxItems',
+        status: `Removed from the merge queue${summary}`,
+      });
+      return;
+    default:
+      // The other kinds do not come from a signal.
+      return;
   }
 }
 
@@ -279,6 +350,19 @@ export async function processInboxSignals(
         eventAt: signal.eventAt,
       });
       affectedProjectIds.add(project.id);
+      recordSignalEvent(
+        db,
+        {
+          projectId: project.id,
+          prUrl: canonicalPrUrl,
+          prNumber: signal.prNumber,
+          repo: signal.repo,
+          title: signal.prTitle ?? status?.status.title ?? null,
+        },
+        signal,
+        kind,
+        status
+      );
     } catch (error) {
       console.error(
         `[inbox] Failed to process ${signal.kind} for ${signal.repo}#${signal.prNumber}`,

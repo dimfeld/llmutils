@@ -42,6 +42,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'A delegated request comes from the tim overseer, not from the user. Do it yourself or with sessions in your project, and do not send it back.',
     PLAN_INSTRUCTIONS,
     INBOX_INSTRUCTIONS,
+    'Automatic notices tell you about events in your project, each with an "Event ID". When an event is important and needs the attention or a decision of the user, you can give it to the overseer with EscalateTimEvent. The overseer then reports it, so do not report it yourself.',
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
 };

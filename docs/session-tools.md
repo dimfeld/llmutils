@@ -27,6 +27,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `StopTimSession`               | End a session. `force` stops the process immediately                                                                 |
 | `StartTimSessions`             | Only for the overseer and project agents: start 1 to 20 child sessions together                                      |
 | `DelegateToTimAgent`           | Only for the overseer: send a request to the agent of a project                                                      |
+| `EscalateTimEvent`             | Only for project agents: [escalate](agent-conversations.md#escalation) a reported event to the overseer              |
 | `SearchTimPlans`               | Only for agents: search plans by text and status                                                                     |
 | `GetTimPlan`                   | Only for agents: read one plan, with its relationships, tasks, details, and revision                                 |
 | `ListReadyTimPlans`            | Only for agents: list the ready plans, as `tim ready` does                                                           |
@@ -69,8 +70,8 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
 - `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), the [inbox and scheduled task tools](#inbox-and-scheduled-tasks), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
-- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, and the inbox and scheduled task tools. A project agent gets this set.
-- `overseer`: the tools of `agent`, `DelegateToTimAgent`, and the project and host tools.
+- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, the inbox and scheduled task tools, and `EscalateTimEvent`. A project agent gets this set.
+- `overseer`: the tools of `agent` without `EscalateTimEvent`, `DelegateToTimAgent`, and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
 The server selects the set again for each request from the authorization of the chat. Thus an installed tool gives no permission.

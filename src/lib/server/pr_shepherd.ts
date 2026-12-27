@@ -15,18 +15,25 @@ import { constructGitHubRepositoryId } from '../../common/github/pull_requests.j
 import { loadEffectiveConfig } from '../../tim/configLoader.js';
 import { upsertInboxItem, type InboxItemKind } from '../../tim/db/inbox_item.js';
 import {
+  prFeedbackKey,
+  recordPrCiState,
+  recordPrEvent,
+  type PrEventTarget,
+} from '../../tim/db/project_event.js';
+import {
   enrollPrShepherd,
   listOpenShepherdedPrs,
   parseNotifiedFlags,
   setPrShepherdNotifiedFlags,
   type ShepherdedPr,
 } from '../../tim/db/pr_shepherd.js';
-import { getPrStatusByUrl, type PrStatusRow } from '../../tim/db/pr_status.js';
+import { getPrStatusByUrl, type PrStatusDetail, type PrStatusRow } from '../../tim/db/pr_status.js';
 import { getProject } from '../../tim/db/project.js';
 import { updateShepherdBotSnapshots } from '../../tim/shepherd_bot/triggers.js';
 import {
   evaluatePrShepherd,
   getPrShepherdNotificationFlags,
+  summarizeCheckRollup,
   type PrShepherdNotificationFlag,
 } from '../utils/pr_shepherd.js';
 import { getPrimaryWorkspacePath } from './db_queries.js';
@@ -63,6 +70,47 @@ const NOTIFICATION_SUMMARIES: Record<PrShepherdNotificationFlag, string> = {
 
 function getProjectIdForPr(db: Database, status: PrStatusRow): number | null {
   return getProject(db, constructGitHubRepositoryId(status.owner, status.repo))?.id ?? null;
+}
+
+const NOTIFICATION_EVENTS = {
+  conflicts: 'prMergeConflicts',
+  ready: 'prReadyToMerge',
+} as const satisfies Record<PrShepherdNotificationFlag, string>;
+
+function prEventTarget(status: PrStatusRow, projectId: number | null): PrEventTarget {
+  return {
+    projectId,
+    prUrl: status.pr_url,
+    prNumber: status.pr_number,
+    repo: `${status.owner}/${status.repo}`,
+    title: status.title,
+  };
+}
+
+/** Store the CI and requested changes events of the current state of a PR. */
+function recordPrStateEvents(db: Database, pr: PrEventTarget, detail: PrStatusDetail): void {
+  const checks = summarizeCheckRollup(detail.status.check_rollup_state?.toLowerCase() ?? null);
+  if (checks === 'failing' || checks === 'passing') recordPrCiState(db, pr, checks);
+  for (const review of detail.reviews) {
+    if (review.state !== 'CHANGES_REQUESTED' || !review.submitted_at) continue;
+    recordPrEvent(db, pr, {
+      key: prFeedbackKey(review.author, review.submitted_at),
+      category: 'prReviewFeedback',
+      status: `Changes requested by ${review.author}`,
+    });
+  }
+}
+
+/** A PR outside the shepherd list can also recover from a CI failure that was reported. */
+function recordCiRecoveries(db: Database, prUrls: readonly string[]): void {
+  for (const prUrl of prUrls) {
+    const detail = getPrStatusByUrl(db, prUrl);
+    if (!detail) continue;
+    const { check_rollup_state } = withRequiredCheckRollupState(db, detail).status;
+    if (summarizeCheckRollup(check_rollup_state?.toLowerCase() ?? null) !== 'passing') continue;
+    const pr = prEventTarget(detail.status, getProjectIdForPr(db, detail.status));
+    recordPrCiState(db, pr, 'passing');
+  }
 }
 
 async function resolveUsernameForPr(db: Database, status: PrStatusRow): Promise<string | null> {
@@ -143,13 +191,21 @@ export function updatePrShepherdNotifications(
         continue;
       }
 
-      const evaluation = evaluatePrShepherd(withRequiredCheckRollupState(db, detail));
+      const current = withRequiredCheckRollupState(db, detail);
+      const evaluation = evaluatePrShepherd(current);
       const flags = getPrShepherdNotificationFlags(evaluation);
       const previousFlags = new Set(parseNotifiedFlags(shepherd.notified_flags));
       const newFlags = flags.filter((flag) => !previousFlags.has(flag));
       const projectId = getProjectIdForPr(db, detail.status);
+      const pr = prEventTarget(detail.status, projectId);
+      recordPrStateEvents(db, pr, current);
 
       for (const flag of newFlags) {
+        recordPrEvent(db, pr, {
+          key: `${flag}:${detail.status.head_sha}`,
+          category: NOTIFICATION_EVENTS[flag],
+          status: NOTIFICATION_SUMMARIES[flag],
+        });
         upsertInboxItem(db, {
           projectId,
           kind: NOTIFICATION_KINDS[flag],
@@ -197,6 +253,7 @@ export async function processPrShepherdAfterIngest(
     return detail ? [detail.status.id] : [];
   });
   const prStatusIds = [...new Set([...enrolledIds, ...updatedIds])];
+  recordCiRecoveries(db, ingestResult.prsUpdated);
   if (prStatusIds.length === 0) {
     return;
   }

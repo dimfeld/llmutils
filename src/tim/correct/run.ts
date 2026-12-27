@@ -244,6 +244,7 @@ export async function executeCorrectRun(
         report: markdown,
         reportData: report,
         classes: report.classes,
+        proposalCount: results.created.size,
         ...(notice && {
           inboxItem: {
             kind: 'correct_report',

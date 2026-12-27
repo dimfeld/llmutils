@@ -3091,6 +3091,30 @@ const migrations: Migration[] = [
       ALTER TABLE agent_message ADD COLUMN attribution TEXT;
     `,
   },
+  {
+    version: 125,
+    // The transitions of project objects that agents can report (`src/tim/db/project_event.ts`),
+    // and the event selection of the overseer.
+    up: `
+      CREATE TABLE project_event (
+        event_key TEXT PRIMARY KEY,
+        project_id INTEGER REFERENCES project(id) ON DELETE CASCADE,
+        category TEXT NOT NULL,
+        object_key TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        status TEXT NOT NULL,
+        link TEXT NOT NULL,
+        work_href TEXT NOT NULL,
+        work_label TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (${SQL_NOW_ISO_UTC}),
+        routed_at TEXT,
+        delivery_id TEXT REFERENCES agent_event_delivery(id) ON DELETE SET NULL
+      );
+      CREATE INDEX project_event_pending ON project_event(created_at) WHERE routed_at IS NULL;
+      CREATE INDEX project_event_object ON project_event(object_key, category);
+      ALTER TABLE agent_identity ADD COLUMN event_settings TEXT;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

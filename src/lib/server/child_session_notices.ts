@@ -357,7 +357,7 @@ export class ChildSessionNotices {
       .transaction(
         (): boolean =>
           notice.claim() &&
-          addAgentEvent(db, {
+          !!addAgentEvent(db, {
             conversationId: target.conversationId,
             eventKey: `child:${child.id}:${notice.key}`,
             content: text(),

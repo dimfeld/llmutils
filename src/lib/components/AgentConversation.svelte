@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AgentEventSettings } from '$tim/agent_events.js';
   import { tick, type Snippet } from 'svelte';
   import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -11,6 +12,7 @@
   import { extractRemoteErrorMessage } from '#lib/utils/remote_error.js';
   import { AgentInstructionsDraft } from './agent_instructions_draft.svelte.js';
   import AgentApprovalCard from './AgentApprovalCard.svelte';
+  import AgentEventToggles from './AgentEventToggles.svelte';
   import AgentInstructionsEditor from './AgentInstructionsEditor.svelte';
   import AgentModelSelect from './AgentModelSelect.svelte';
   import MarkdownContent from './MarkdownContent.svelte';
@@ -35,6 +37,7 @@
     onStartNew,
     onCreateTask,
     onSetDefaults,
+    onSetEvents,
     onLoadInstructions,
     onSaveInstructions,
     onOpenConversation,
@@ -69,6 +72,8 @@
     onCreateTask: (choice?: AgentModelChoice) => Promise<string>;
     /** Saves the agent and model of new conversations. */
     onSetDefaults: (choice: AgentModelChoice) => Promise<void>;
+    /** Saves the events that the overseer reports. */
+    onSetEvents: (events: AgentEventSettings) => Promise<void>;
     /** The instructions of the user for the agent. */
     onLoadInstructions: () => Promise<string>;
     onSaveInstructions: (content: string) => Promise<void>;
@@ -106,6 +111,7 @@
     failed: 'Session failed',
     cancelled: 'Work cancelled',
     ended: 'Session ended',
+    update: 'Project update',
   };
 
   let conversationId = $derived(conversation.id);
@@ -272,6 +278,21 @@
     }
   }
 
+  let savingEvents = $state(false);
+  let eventsError = $state<string | null>(null);
+
+  async function saveEvents(events: AgentEventSettings): Promise<void> {
+    savingEvents = true;
+    eventsError = null;
+    try {
+      await onSetEvents(events);
+    } catch (err) {
+      eventsError = `The events were not saved: ${extractRemoteErrorMessage(err)}`;
+    } finally {
+      savingEvents = false;
+    }
+  }
+
   async function saveDefaults(choice: AgentModelChoice): Promise<void> {
     savingDefaults = true;
     createError = null;
@@ -392,6 +413,24 @@
             onLoad={onLoadInstructions}
             onSave={onSaveInstructions}
           />
+          {#if conversation.eventSettings}
+            <fieldset class="space-y-2 border-t border-border pt-2">
+              <legend class="font-medium">Events</legend>
+              <p class="text-muted-foreground">
+                The main conversation of the overseer gets a report for each selected event, of
+                projects without an enabled project agent.
+              </p>
+              <AgentEventToggles
+                idPrefix="overseer-event"
+                value={conversation.eventSettings}
+                disabled={savingEvents}
+                onchange={(events) => void saveEvents(events)}
+              />
+              {#if eventsError}
+                <p role="alert" class="text-red-700 dark:text-red-400">{eventsError}</p>
+              {/if}
+            </fieldset>
+          {/if}
         </Popover.Content>
       </Popover.Root>
     </div>

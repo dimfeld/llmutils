@@ -33,8 +33,9 @@ export const SESSION_TOOL_LIMITS = {
 
 /**
  * `manager` is the tools for sessions. `agent`, for a project agent, also has `StartTimSessions`,
- * the plan tools, and the inbox tools.
- * `overseer` is `agent` with `DelegateToTimAgent` and the project and host tools. `child` is only
+ * the plan tools, the inbox tools, and `EscalateTimEvent`.
+ * `overseer` is `agent` without `EscalateTimEvent`, with `DelegateToTimAgent` and the project and
+ * host tools. `child` is only
  * the message to the parent.
  */
 export const SESSION_TOOL_SETS = ['manager', 'child', 'agent', 'overseer'] as const;
@@ -75,6 +76,7 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'AddTimHost',
   'RevokeTimHost',
   'RemoveTimHost',
+  'EscalateTimEvent',
 ] as const;
 export type SessionManagementToolName = (typeof SESSION_MANAGEMENT_TOOL_NAMES)[number];
 
@@ -183,6 +185,23 @@ export const stopSessionArgumentsSchema = z
       .boolean()
       .optional()
       .describe('Stop the process at once. Use it only when a normal stop has no effect'),
+  })
+  .strict();
+
+export const escalateEventArgumentsSchema = z
+  .object({
+    eventId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2000)
+      .describe('The "Event ID" line of an automatic notice that this agent got'),
+    reason: z
+      .string()
+      .trim()
+      .max(2000)
+      .optional()
+      .describe('Why the user must hear about it from the overseer'),
   })
   .strict();
 
@@ -699,6 +718,17 @@ const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...ADMIN_TOOLS,
 ];
 
+/** Only for project agents. */
+const PROJECT_AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
+  ...AGENT_TOOLS,
+  {
+    name: 'EscalateTimEvent',
+    description:
+      'Escalate an important event of an automatic notice to the overseer, for example one that needs a decision of the user. The overseer then tells the user about it, so do not report it yourself. A repeated call does nothing. It does not reply to, close, or acknowledge the source item.',
+    schema: escalateEventArgumentsSchema,
+  },
+];
+
 const CHILD_TOOLS: readonly SessionManagementToolDefinition[] = [
   {
     name: 'SendTimSessionMessage',
@@ -711,7 +741,7 @@ export function getSessionManagementTools(
   toolSet: SessionToolSet
 ): readonly SessionManagementToolDefinition[] {
   if (toolSet === 'overseer') return OVERSEER_TOOLS;
-  if (toolSet === 'agent') return AGENT_TOOLS;
+  if (toolSet === 'agent') return PROJECT_AGENT_TOOLS;
   return toolSet === 'manager' ? MANAGER_TOOLS : CHILD_TOOLS;
 }
 

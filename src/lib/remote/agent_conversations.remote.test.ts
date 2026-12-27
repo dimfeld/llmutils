@@ -33,6 +33,7 @@ import {
   saveAgentInstructions,
   sendAgentConversationMessage,
   setAgentConversationDefaults,
+  setOverseerEvents,
   startNewAgentConversation,
 } from './agent_conversations.remote.js';
 
@@ -128,6 +129,16 @@ describe('agent conversation remote functions', () => {
     });
     expect(Object.keys(answered)).not.toContain('nativeId');
     expect(currentDb.query('SELECT COUNT(*) AS count FROM project').get()).toEqual({ count: 0 });
+  });
+
+  test('saves the event selection of the overseer', async () => {
+    const view = () => invokeQuery(getAgentConversationView, { messageLimit: 10 });
+    const { eventSettings } = await view();
+    expect(new Set(Object.values(eventSettings!))).toEqual(new Set([true]));
+
+    await invokeCommand(setOverseerEvents, { ...eventSettings!, prCiStatus: false });
+
+    expect((await view()).eventSettings).toEqual({ ...eventSettings, prCiStatus: false });
   });
 
   test('creates, lists, and reopens task conversations', async () => {

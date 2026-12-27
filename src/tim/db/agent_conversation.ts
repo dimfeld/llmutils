@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
 import type { TimExecutorType } from '../../common/process.js';
+import { resolveAgentEvents, type AgentEventSettings } from '../agent_events.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -27,6 +28,8 @@ export interface AgentIdentityRow {
   /** The model of new conversations. Null means the default model of the provider. */
   default_model: string | null;
   created_at: string;
+  /** The event selection of the overseer as JSON. Read it with `getOverseerEventSettings()`. */
+  event_settings: string | null;
 }
 
 /** The provider and model that a conversation runs with. */
@@ -79,7 +82,7 @@ export interface AgentMessageRow {
 
 /** What a report of tim is about, with the links that the conversation view shows. */
 export interface AgentEventAttribution {
-  kind: 'needs_input' | 'turn_ended' | 'finished' | 'failed' | 'cancelled' | 'ended';
+  kind: 'needs_input' | 'turn_ended' | 'finished' | 'failed' | 'cancelled' | 'ended' | 'update';
   sessionHref: string | null;
   /** The plan or the pull request of the session. */
   work: { href: string; label: string } | null;
@@ -117,6 +120,24 @@ export function getOrCreateGlobalAgent(db: Database): AgentIdentityRow {
       return select.get()!;
     })
     .immediate();
+}
+
+/** The events that the overseer reports. Without a stored selection, all of them. */
+export function getOverseerEventSettings(db: Database): AgentEventSettings {
+  const row = db
+    .prepare<{ event_settings: string | null }, []>(
+      "SELECT event_settings FROM agent_identity WHERE scope = 'global'"
+    )
+    .get();
+  return resolveAgentEvents(row?.event_settings ? JSON.parse(row.event_settings) : null);
+}
+
+export function setOverseerEventSettings(db: Database, events: AgentEventSettings): void {
+  const agent = getOrCreateGlobalAgent(db);
+  db.prepare('UPDATE agent_identity SET event_settings = ? WHERE id = ?').run(
+    JSON.stringify(events),
+    agent.id
+  );
 }
 
 export function getOrCreateProjectAgent(db: Database, projectUuid: string): AgentIdentityRow {

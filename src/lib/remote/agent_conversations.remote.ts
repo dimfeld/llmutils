@@ -14,13 +14,16 @@ import {
 import type { AgentConversationState } from '#lib/types/agent_conversation.js';
 import type { RelatedWork } from '#lib/types/related_work.js';
 import { agentModelChoices } from '#lib/utils/agent_model_choice.js';
+import { agentEventsSchema, type AgentEventSettings } from '$tim/agent_events.js';
 import type { ApprovalTarget, ProtectedOperation } from '$tim/db/agent_approval.js';
 import {
   AGENT_CONVERSATION_PROVIDERS,
   getAgentConversation,
   getAgentDefaults,
+  getOverseerEventSettings,
   listAgentConversations,
   listNewestAgentMessages,
+  setOverseerEventSettings,
   type AgentConversationRow,
   type AgentEventAttribution,
   type AgentMessageSource,
@@ -56,6 +59,8 @@ export interface AgentConversationView {
   settingRevision: number | null;
   /** The configured choices of agent and model. */
   modelOptions: AgentModelChoice[];
+  /** The events that the overseer reports. Null for a project agent, which has them in its setting. */
+  eventSettings: AgentEventSettings | null;
   state: AgentConversationState;
   lastError: string | null;
   /** The connection of the live session, for the prompts and the session page. */
@@ -168,6 +173,7 @@ export const getAgentConversationView = query(
       agentName: main.title,
       archived: conversation.archived_at !== null,
       choice: { provider: conversation.provider, model: conversation.model },
+      eventSettings: projectId === undefined ? getOverseerEventSettings(db) : null,
       defaults: getAgentDefaults(db, conversation.agent_id),
       settingRevision:
         projectId === undefined
@@ -260,6 +266,12 @@ export const setAgentConversationDefaults = command(
     await reportServiceError(() => service.setDefaults(owner, { provider, model }, baseRevision));
   }
 );
+
+/** The events that the overseer reports. A project agent has its events in its project setting. */
+export const setOverseerEvents = command(agentEventsSchema.required(), async (events) => {
+  const { db } = await getServerContext();
+  setOverseerEventSettings(db, events);
+});
 
 export const sendAgentConversationMessage = command(
   z.object({

@@ -403,6 +403,7 @@ function ensureSessionToolService(db: Database, config: TimConfig): boolean {
     remoteLaunchClient: getRemoteLaunchClient(),
     manager: getSessionManager(),
     onSessionStarted: (hostId) => getChildSessionNotices()?.sessionStarted(hostId),
+    onAgentEvent: () => getAgentEventDelivery()?.schedule(),
     // The agent conversation service can start after this service.
     get agentConversations() {
       return getAgentConversationService();

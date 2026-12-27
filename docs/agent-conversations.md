@@ -26,7 +26,7 @@ The project setting `projectAgent` (`src/tim/project_agent/settings.ts`) is the 
 
 - A missing or invalid value means: disabled, Codex with its default model, and every event selected.
 - A write through the web server checks the provider and model. A read does not, so a stored value stays readable.
-- `events` holds the events that the user selected. [Agent events](#events) uses `sessions` and `failedLaunches`. The other events are not sent yet.
+- `events` holds the selection of the user for each [event category](#routing). A category without a value is selected.
 - The setting is synced like the other project settings, so runners see it. It has no paths, history, or notes. Notes, conversations, and processes stay on the server.
 
 `agent_identity.default_*` is a copy of the provider and model. The service updates it when it uses the agent or finds a change. **Save as default** on the agent page writes the project setting, with the revision that the page showed, and keeps `enabled` and `events`. A conflict gives an error.
@@ -119,7 +119,7 @@ An operation that is not in the table above also needs an entry in `PROTECTED_OP
 
 ## Events
 
-tim reports session results and prompts to agent conversations. `AgentEventDelivery` (`src/lib/server/agent_event_delivery.ts`) delivers the reports.
+tim reports session results, prompts, and changes of project objects to agent conversations. `AgentEventDelivery` (`src/lib/server/agent_event_delivery.ts`) delivers the reports. No browser is necessary. A delivery changes no read or acknowledgment state.
 
 ### Store and delivery
 
@@ -129,6 +129,28 @@ The delivery uses `send()` with the source `event`, so it starts or resumes the 
 
 tim tries a delivery only when the agent is enabled, the conversation has no `last_error`, no process of it is stuck, and it is not `starting`. A conversation that is starting gets the report after its state changes, so a slow start does not make the send fail. A launch is checked only after the first local discovery. A send that fails leaves the row undelivered. It adds the normal failure event one time, and the failure stops further tries until the conversation works again: after a message of the user, or after the user starts a new conversation. A failed turn stops the deliveries in the same way. The transcript then has the report two times: the failed one and the delivered one. A report for an archived conversation goes to the one that replaced it.
 
+### Project events
+
+Producers store each transition in the table `project_event` (`src/tim/db/project_event.ts`), also producers in a CLI process. The server makes reports from the rows that wait, at least every ten seconds. The event key is the identity of the transition, not of an inbox item. Thus a webhook, a poll, and a second write of the same change give one event, and a change of an inbox item gives a new event.
+
+| Category (setting) | Source                                             | Event key                                                                                      |
+| ------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `prReadyToMerge`   | PR shepherd                                        | `pr:<url>:ready:<head SHA>`                                                                    |
+| `prMergeConflicts` | PR shepherd                                        | `pr:<url>:conflicts:<head SHA>`                                                                |
+| `prCiStatus`       | PR shepherd, inbox producer, webhook ingest        | `pr:<url>:ci:<number>:failed` or `:recovered`                                                  |
+| `prReviewFeedback` | Inbox producer, PR shepherd (requested changes)    | `pr:<url>:feedback:<author>:<time>`                                                            |
+| `inboxItems`       | Inbox producer, shepherd bot, PR draft preparation | `pr:<url>:` with `review_requested`, `merged`, `dequeued`, `shepherd_bot`, or `draft_prepared` |
+| `boardflow`        | Boardflow poll (new item), preparation (question)  | `boardflow:<item ID>`, `boardflow:question:<thread>:<hash>`                                    |
+| `scheduledTasks`   | Result, failure, or result command of a run        | `scheduled:<run ID>:<hash of the content>`                                                     |
+| `proposals`        | Scheduled task run, `tim correct` run              | `scheduled:<run ID>:proposals`, `correct:<run ID>:proposals`                                   |
+| `correctReports`   | `tim correct` interval run with a new notice       | `correct:<run ID>:report`                                                                      |
+
+- A CI failure is one event until the checks pass again. Pending checks change nothing. A later failure is a new event. A webhook failure that is older than the recorded recovery is a replay, and tim ignores it.
+- A PR that becomes ready again, or has conflicts again, on the same head commit gives no second event. A new commit does.
+- The PR shepherd reads the stored state of the shepherded PRs, so it also finds changes that only a poll saw. Comments, replies, and approvals come only from webhooks, as for the inbox.
+- The first shepherd pass after an upgrade reports a CI failure or a request for changes that exists then.
+- **Batching.** The events of one object (a PR, a Boardflow thread, or a run) that wait together for one agent become one message. It has one status line for each event. Events that arrive later are a new message.
+
 ### Routing
 
 | Work                                       | Reports                             | Conversation                                                               |
@@ -137,14 +159,21 @@ tim tries a delivery only when the agent is enabled, the conversation has no `la
 | Plan or PR action (`agent_launch`)         | Prompt, finished, failed, cancelled | The conversation that started it                                           |
 | Session that no agent and no chat started  | Prompt, finished or failed          | The main conversation of the project agent, or of the overseer (see below) |
 | Queued launch without a parent that failed | Failed                              | As for the line above                                                      |
+| Project event                              | See above                           | As for the line above. Without a project, the overseer                     |
 
 - The sessions of the overseer and of project agents give no report. A child of an ordinary chat is reported only to that chat.
 - An offline host and an `unconfirmed` launch are not failures. tim reports the state after it knows it.
 - A session counts as ended when it stays disconnected for ten seconds while the runner of its host is online.
-- For a project with an enabled agent, a session of the user goes to that agent only if `events.sessions` is selected, and a failed queued launch only if `events.failedLaunches` is. When it is not selected, nobody gets the report. These settings do not apply to work that the agent started: it always gets those reports. Without an enabled project agent, the overseer gets it. The overseer has no event settings yet.
+- **Owner.** The owner of an event is the enabled agent of its project, or else the overseer. An event without a project goes to the overseer. The report goes to the main conversation of the owner, never to a task conversation.
+- **Categories.** Each agent has a selection of [event categories](../src/tim/agent_events.ts). All are selected by default. The selection of a project agent is in the `events` of its project setting. The selection of the overseer is on the Overseer page, behind the button next to **New conversation**. It is stored in the server database. When the owner does not select a category, nobody gets the report, and the other agent does not get it. The item stays in its source, such as the inbox.
+- The selections do not apply to work that an agent started: it always gets those reports.
 - tim never answers a prompt. The report says that the user answers it in the web interface.
 
 A session of the user that ends while the server is down gives no report.
+
+### Escalation
+
+A project agent can give an event that it got to the overseer with `EscalateTimEvent`. Project events, sessions of the user, and failed queued launches have an `Event ID` line in the notice to a project agent. Reports of work that the agent started do not have it. The overseer gets the report with the key `<event ID>:escalated`, the source link, and the status, and it is then responsible to tell the user. A repeated call does nothing. The escalation closes and acknowledges nothing, so a Boardflow question stays open. An escalation is always delivered, also when the overseer does not select the category, because the project agent chose it. The delivery and its retry are the same as for other reports.
 
 The agent cannot start work in a turn that an event started. See [turns that an event started](session-tools.md#turns-that-an-event-started).
 

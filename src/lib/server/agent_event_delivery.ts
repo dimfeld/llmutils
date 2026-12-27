@@ -107,6 +107,11 @@ export class AgentEventDelivery {
 
   private deliverAll(): void {
     if (this.stopped || !this.isDiscovered) return;
+    try {
+      if (this.deps.conversations.isReady()) this.reports.routeProjectEvents();
+    } catch (err) {
+      console.error('[agent_event] Failed to route the project events', err);
+    }
     for (const conversationId of listConversationsWithUndeliveredAgentEvents(this.deps.db)) {
       void this.deliver(conversationId).catch((err) => {
         console.error('[agent_event] Failed to deliver a report', err);

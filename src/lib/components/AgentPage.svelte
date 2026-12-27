@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AgentEventSettings } from '$tim/agent_events.js';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -13,6 +14,7 @@
     getAgentInstructions,
     getAgentRelatedWork,
     saveAgentInstructions,
+    setOverseerEvents,
     sendAgentConversationMessage,
     setAgentConversationDefaults,
     startNewAgentConversation,
@@ -188,6 +190,14 @@
     }
   }
 
+  async function setEvents(events: AgentEventSettings): Promise<void> {
+    try {
+      await setOverseerEvents(events);
+    } finally {
+      await refresh();
+    }
+  }
+
   async function loadInstructions(): Promise<string> {
     const query = getAgentInstructions(target);
     // The file can have changed since an earlier load.
@@ -245,6 +255,7 @@
         onStartNew={startNew}
         onCreateTask={createTask}
         onSetDefaults={setDefaults}
+        onSetEvents={setEvents}
         onLoadInstructions={loadInstructions}
         onSaveInstructions={saveInstructions}
         onOpenConversation={(id) => void openConversation(id)}

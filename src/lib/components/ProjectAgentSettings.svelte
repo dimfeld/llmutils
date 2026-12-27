@@ -1,9 +1,10 @@
 <script lang="ts">
+  import AgentEventToggles from '#lib/components/AgentEventToggles.svelte';
   import AgentModelSelect from '#lib/components/AgentModelSelect.svelte';
   import { Label } from '#lib/components/ui/label/index.js';
   import { Switch } from '#lib/components/ui/switch/index.js';
   import type { AgentModelChoice } from '$tim/db/agent_conversation.js';
-  import { PROJECT_AGENT_EVENTS, type ProjectAgentSettings } from '$tim/project_agent/settings.js';
+  import type { ProjectAgentSettings } from '$tim/project_agent/settings.js';
 
   /** The fields of the project agent in the project settings. The page saves them. */
   let {
@@ -51,22 +52,14 @@
     <fieldset class="space-y-2">
       <legend class="text-sm font-medium text-foreground">Events</legend>
       <p class="text-sm text-muted-foreground">
-        tim stores this selection. It does not send events to the agent yet.
+        The main conversation of this agent gets a report for each selected event. An event that is
+        not selected gives no report, and the overseer does not get it.
       </p>
-      {#each PROJECT_AGENT_EVENTS as event (event.id)}
-        <div class="flex items-center justify-between gap-4">
-          <Label for="project-agent-event-{event.id}" class="text-sm text-foreground"
-            >{event.label}</Label
-          >
-          <Switch
-            id="project-agent-event-{event.id}"
-            bind:checked={
-              () => value.events[event.id],
-              (checked) => onchange({ ...value, events: { ...value.events, [event.id]: checked } })
-            }
-          />
-        </div>
-      {/each}
+      <AgentEventToggles
+        idPrefix="project-agent-event"
+        value={value.events}
+        onchange={(events) => onchange({ ...value, events })}
+      />
     </fieldset>
   </div>
 </div>

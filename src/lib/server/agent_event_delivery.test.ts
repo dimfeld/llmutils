@@ -11,7 +11,24 @@ import {
   listAgentConversations,
   type AgentConversationRow,
 } from '$tim/db/agent_conversation.js';
+import { resolveAgentEvents } from '$tim/agent_events.js';
+import { setOverseerEventSettings } from '$tim/db/agent_conversation.js';
 import { insertAgentLaunch } from '$tim/db/agent_launch.js';
+import { syncBoardflowInboxItems } from '$tim/db/boardflow_inbox.js';
+import { completeCorrectRun, startCorrectRun } from '$tim/db/correct.js';
+import { listRecentInboxItems } from '$tim/db/inbox_item.js';
+import { recordProjectEvent } from '$tim/db/project_event.js';
+import { enrollPrShepherd } from '$tim/db/pr_shepherd.js';
+import { upsertPrStatus, type UpsertPrStatusInput } from '$tim/db/pr_status.js';
+import {
+  completeScheduledTaskRun,
+  createScheduledTask,
+  failScheduledTaskRun,
+  startScheduledTaskRun,
+} from '$tim/db/scheduled_task.js';
+import { recordWorkspace } from '$tim/db/workspace.js';
+import { constructGitHubRepositoryId } from '$common/github/pull_requests.js';
+import type { InboxSignal } from '$common/github/webhook_event_handlers.js';
 import { insertLaunchedChat } from '$tim/db/launched_chat.js';
 import { enqueueManagedLaunch, refuseManagedLaunch } from '$tim/db/managed_machine.js';
 import { runMigrations } from '$tim/db/migrations.js';
@@ -25,6 +42,8 @@ import { EVENT_TURN_REFUSAL } from './agent_action_policy.js';
 import { AgentConversationService } from './agent_conversations.js';
 import { AgentEventDelivery } from './agent_event_delivery.js';
 import { ChildSessionNotices } from './child_session_notices.js';
+import { processInboxSignals } from './inbox_producer.js';
+import { updatePrShepherdNotifications } from './pr_shepherd.js';
 import { SessionManager } from './session_manager.js';
 import { SessionToolService } from './session_tools.js';
 
@@ -73,7 +92,9 @@ describe('AgentEventDelivery', () => {
     db = new Database(':memory:');
     db.run('PRAGMA foreign_keys = ON');
     runMigrations(db);
-    project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
+    project = getOrCreateProject(db, constructGitHubRepositoryId('acme', 'app'), {
+      origin: 'created',
+    });
     launches = [];
     connectionCount = 0;
     spawnError = null;
@@ -531,5 +552,380 @@ describe('AgentEventDelivery', () => {
     expect(listProjectAgentIdentities(db).flatMap((a) => listAgentConversations(db, a.id))).toEqual(
       [expect.objectContaining({ kind: 'main' })]
     );
+  });
+
+  describe('project events', () => {
+    const PR_URL = 'https://github.com/acme/app/pull/7';
+    // Recent, because the inbox producer removes old items.
+    const AT = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    function savePr(overrides: Partial<UpsertPrStatusInput> = {}): number {
+      return upsertPrStatus(db, {
+        prUrl: PR_URL,
+        owner: 'acme',
+        repo: 'app',
+        prNumber: 7,
+        author: 'me',
+        title: 'Add it',
+        state: 'open',
+        draft: false,
+        mergeable: 'MERGEABLE',
+        headSha: 'sha-1',
+        reviewDecision: 'APPROVED',
+        checkRollupState: 'pending',
+        lastFetchedAt: AT,
+        checks: [],
+        reviews: [{ author: 'reviewer', state: 'APPROVED', submittedAt: AT }],
+        ...overrides,
+      }).status.id;
+    }
+
+    function shepherd(overrides: Partial<UpsertPrStatusInput> = {}): void {
+      enrollPrShepherd(db, savePr(overrides), 'auto');
+    }
+
+    const poll = () => {
+      updatePrShepherdNotifications(db);
+    };
+
+    function webhook(...signals: Array<Partial<InboxSignal>>) {
+      recordWorkspace(db, {
+        projectId: project.id,
+        workspacePath: tempDir,
+        workspaceType: 'primary',
+      });
+      return processInboxSignals(
+        db,
+        signals.map(
+          (signal) =>
+            ({
+              kind: 'pr_comment',
+              repo: 'acme/app',
+              prNumber: 7,
+              prUrl: PR_URL,
+              prTitle: 'Add it',
+              prAuthor: 'me',
+              actor: 'reviewer',
+              eventAt: AT,
+              ...signal,
+            }) as InboxSignal
+        ),
+        { loadConfig: async () => ({}) as never, resolveUsername: async () => 'me' }
+      );
+    }
+
+    test('one batch for a webhook and a poll of the same changes', async () => {
+      shepherd({
+        checkRollupState: 'failure',
+        reviews: [{ author: 'reviewer', state: 'CHANGES_REQUESTED', submittedAt: AT }],
+      });
+      await webhook({ summary: 'Please fix' }, { kind: 'ci_failure', actor: 'test' });
+      poll();
+      await webhook({ summary: 'Please fix' });
+      poll();
+      await waitUntil(() => agentReports().length === 1);
+      await settle();
+
+      expect(rows()).toHaveLength(1);
+      const [report] = reports(overseerMain());
+      expect(report.content).toContain(`Link: ${PR_URL}`);
+      expect(report.content.match(/^Status: /gm)).toHaveLength(2);
+      expect(report.content).toContain('Status: Changes requested by reviewer: Please fix');
+      expect(report.content).toContain('Status: CI failed');
+      expect(JSON.parse(report.attribution!)).toEqual({
+        kind: 'update',
+        sessionHref: null,
+        work: { href: `/projects/${project.id}/prs/7`, label: 'Open PR' },
+      });
+      // The delivery does not handle the item.
+      expect(listRecentInboxItems(db, { projectId: project.id })).toHaveLength(2);
+    });
+
+    test('AS-1 and AS-3: readiness goes one time to the main conversation', async () => {
+      enableProjectAgent();
+      const task = service.createTask({ role: 'project', projectUuid: project.uuid });
+      await runTurn(task, 'a task');
+      shepherd();
+      poll();
+      expect(rows()).toEqual([]);
+
+      savePr({ checkRollupState: 'success' });
+      poll();
+      poll();
+      await waitUntil(() => reports(projectMain()).length === 1);
+      await settle();
+
+      expect(reports(projectMain())).toHaveLength(1);
+      expect(reports(projectMain())[0].content).toContain('Approved, checks pass');
+      expect(reports(task)).toEqual([]);
+      expect(reports(overseerMain())).toEqual([]);
+    });
+
+    test('AS-2: each failure after a recovery is reported, a disabled category is not', async () => {
+      enableProjectAgent({ prReviewFeedback: false });
+      shepherd();
+      await webhook({ summary: 'A comment' });
+      const failures = () =>
+        reports(projectMain()).filter((report) => report.content.includes('Status: CI failed'));
+      for (const [state, count] of [
+        ['failure', 1],
+        ['pending', 1],
+        ['failure', 1],
+        ['success', 2],
+        ['failure', 3],
+      ] as const) {
+        savePr({ checkRollupState: state, reviewDecision: null, reviews: [] });
+        poll();
+        await settle();
+        await waitUntil(() => reports(projectMain()).length >= count);
+      }
+
+      expect(failures()).toHaveLength(2);
+      expect(reports(projectMain()).some((report) => report.content.includes('A comment'))).toBe(
+        false
+      );
+      expect(reports(overseerMain())).toEqual([]);
+      expect(listRecentInboxItems(db, { projectId: project.id })).toHaveLength(1);
+    });
+
+    test('a replay of a failure after the recovery is not a new failure', async () => {
+      const failure = { kind: 'ci_failure', actor: 'test' } as const;
+      const failures = () =>
+        reports(overseerMain()).flatMap((r) => r.content.match(/^Status: CI failed/gm) ?? []);
+      shepherd();
+      await webhook(failure);
+      await waitUntil(() => failures().length === 1);
+      savePr({ checkRollupState: 'success' });
+      poll();
+      await settle();
+
+      await webhook(failure);
+      await settle();
+      expect(failures()).toHaveLength(1);
+
+      await webhook({ ...failure, eventAt: new Date(Date.now() + 1000).toISOString() });
+      await waitUntil(() => failures().length === 2);
+    });
+
+    test('a later comment on the same inbox item is a new report', async () => {
+      savePr();
+      await webhook({ summary: 'First' });
+      await waitUntil(() => agentReports().length === 1);
+      await webhook({ summary: 'Second', eventAt: new Date().toISOString() });
+      await waitUntil(() => reports(overseerMain()).length === 2);
+
+      expect(listRecentInboxItems(db, { projectId: project.id })).toHaveLength(1);
+    });
+
+    test('an event without a project follows the overseer selection', async () => {
+      enableProjectAgent();
+      setOverseerEventSettings(db, resolveAgentEvents({ prCiStatus: false }));
+      const url = 'https://github.com/other/repo/pull/1';
+      enrollPrShepherd(
+        db,
+        savePr({
+          prUrl: url,
+          owner: 'other',
+          repo: 'repo',
+          prNumber: 1,
+          checkRollupState: 'failure',
+          mergeable: 'CONFLICTING',
+        }),
+        'auto'
+      );
+      poll();
+      await waitUntil(() => agentReports().length === 1);
+      await settle();
+
+      expect(reports(overseerMain())).toHaveLength(1);
+      expect(reports(overseerMain())[0].content).toContain('merge conflicts');
+      expect(reports(overseerMain())[0].content).not.toContain('CI failed');
+    });
+
+    test('each scheduled run is reported, with its proposals', async () => {
+      const task = createScheduledTask(db, project.id, {
+        name: 'Daily check',
+        cron: '0 9 * * *',
+        timezone: 'UTC',
+        prompt: 'Check',
+        outputSchema: { type: 'object' },
+        proposalTypes: ['chat'],
+        notifyWhenEmpty: true,
+        resultCommand: null,
+        resultCommandMode: 'manual',
+        executor: 'claude-code',
+        model: null,
+        enabled: true,
+        nextRunAt: null,
+      });
+      const start = () => {
+        const started = startScheduledTaskRun(db, { scheduledTaskId: task.id, reason: 'manual' });
+        if (started.status !== 'started') throw new Error('A run is active');
+        return started.run;
+      };
+      for (let index = 0; index < 2; index++) {
+        const run = start();
+        failScheduledTaskRun(db, run.id, {
+          error: 'Same error',
+          inboxItem: { title: 'Daily check did not complete', summary: 'Same error' },
+        });
+      }
+      const run = start();
+      completeScheduledTaskRun(db, run.id, {
+        summary: 'Done',
+        nothingToReport: false,
+        data: null,
+        proposals: [{ type: 'chat', payload: {} as never }],
+        inboxItem: { title: 'Daily check: 1 proposal', summary: 'Done' },
+      });
+      await waitUntil(() => reports(overseerMain()).length === 3);
+      await settle();
+
+      const contents = reports(overseerMain()).map((report) => report.content);
+      expect(contents).toHaveLength(3);
+      expect(contents[2]).toContain(`/projects/${project.id}/scheduled/runs/${run.id}`);
+      expect(contents[2]).toContain('1 proposal waits for a decision');
+      expect(contents[2]).toContain('Daily check: 1 proposal: Done');
+    });
+
+    test('Boardflow items and correct reports are reported one time', async () => {
+      const item = (id: string) =>
+        ({
+          id,
+          reason: 'mention',
+          excerpt: `Question ${id}`,
+          url: 'https://board.example/t/1',
+          created_at: AT,
+          read_at: null,
+          project: null,
+          thread: { id: 't1', title: 'A thread', url: 'https://board.example/t/1' },
+          event: {
+            type: 'message.created',
+            message_id: `m-${id}`,
+            payload: {},
+            actor: { label: 'Sam', display_name: 'Sam' },
+          },
+        }) as never;
+      syncBoardflowInboxItems(db, project.id, [item('1')], { complete: true });
+      await waitUntil(() => reports(overseerMain()).length === 1);
+      syncBoardflowInboxItems(db, project.id, [item('1')], { complete: true });
+      syncBoardflowInboxItems(db, project.id, [item('1'), item('2')], { complete: true });
+      await waitUntil(() => reports(overseerMain()).length === 2);
+
+      const runId = startCorrectRun(db, {
+        projectId: project.id,
+        reason: 'interval',
+        since: new Date(AT),
+      } as never)!;
+      completeCorrectRun(db, runId, {
+        summary: '1 class',
+        report: 'report',
+        reportData: {},
+        classes: [],
+        proposalCount: 1,
+        inboxItem: { kind: 'correct_report', projectId: project.id, prTitle: 'Mistakes' },
+      });
+      await waitUntil(() => reports(overseerMain()).length === 3);
+      await settle();
+
+      const contents = reports(overseerMain()).map((report) => report.content);
+      expect(contents).toHaveLength(3);
+      expect(contents[0]).toContain('mention by Sam: Question 1');
+      expect(contents[0]).toContain('Link: https://board.example/t/1');
+      expect(contents[1]).toContain('Question 2');
+      expect(contents[2]).toContain('1 new proposal waits for a decision');
+    });
+
+    /** The process of the project agent, with one Boardflow question in its conversation. */
+    async function projectAgentWithQuestion() {
+      enableProjectAgent();
+      const agent = await runTurn(projectMain(), 'start');
+      syncBoardflowInboxItems(
+        db,
+        project.id,
+        [
+          {
+            id: 'q1',
+            reason: 'mention',
+            excerpt: 'Which option?',
+            url: 'https://board.example/t/1',
+            created_at: AT,
+            read_at: null,
+            project: null,
+            thread: { id: 't1', title: 'A thread', url: 'https://board.example/t/1' },
+            event: {
+              type: 'message.created',
+              message_id: 'm1',
+              payload: {},
+              actor: { label: 'Sam', display_name: 'Sam' },
+            },
+          } as never,
+        ],
+        { complete: true }
+      );
+      await waitUntil(() => agent.inputs.length === 1);
+      expect(agent.inputs[0].content).toContain('Event ID: boardflow:q1');
+      return agent;
+    }
+
+    test('AS-4: an escalated event goes to the overseer one time, also when suppressed', async () => {
+      setOverseerEventSettings(db, resolveAgentEvents({ boardflow: false }));
+      const agent = await projectAgentWithQuestion();
+
+      // The turn started from an event, and escalation starts no work.
+      const first = await agent.request('EscalateTimEvent', {
+        eventId: 'boardflow:q1',
+        reason: 'The user must choose.',
+      });
+      const second = await agent.request('EscalateTimEvent', { eventId: 'boardflow:q1' });
+      await waitUntil(() => reports(overseerMain()).length === 1);
+      await settle();
+
+      expect(first).toEqual({ ok: true, text: expect.stringContaining('Escalated.') });
+      expect(second).toEqual({ ok: true, text: expect.stringContaining('escalated already') });
+      expect(reports(overseerMain())).toHaveLength(1);
+      const [{ content }] = reports(overseerMain());
+      expect(content).toContain('Link: https://board.example/t/1');
+      expect(content).toContain('Which option?');
+      expect(content).toContain('The user must choose.');
+      expect(db.query('SELECT acknowledged_at FROM boardflow_inbox_item').get()).toEqual({
+        acknowledged_at: null,
+      });
+    });
+
+    test('a project agent can escalate only an event that it got', async () => {
+      const agent = await projectAgentWithQuestion();
+      recordProjectEvent(db, {
+        eventKey: 'other',
+        projectId: null,
+        category: 'boardflow',
+        objectKey: 'other',
+        subject: 'Other',
+        status: 'Other',
+        link: 'https://board.example/t/2',
+        workHref: 'https://board.example/t/2',
+        workLabel: 'Open',
+      });
+      await waitUntil(() => reports(overseerMain()).length === 1);
+
+      for (const eventId of ['other', 'events:other', 'unknown']) {
+        expect((await agent.request('EscalateTimEvent', { eventId })).ok).toBe(false);
+      }
+    });
+
+    test('a failed send of an escalated event is tried again', async () => {
+      const agent = await projectAgentWithQuestion();
+      spawnError = 'No binary';
+      await agent.request('EscalateTimEvent', { eventId: 'boardflow:q1' });
+      const main = overseerMain();
+      await waitUntil(() => getAgentConversation(db, main.id)!.last_error !== null);
+      const escalated = () => rows().find((row) => row.event_key === 'boardflow:q1:escalated')!;
+      expect(escalated().delivered_at).toBeNull();
+
+      spawnError = null;
+      await service.sendMessage(main.id, 'try again');
+      await waitUntil(() => escalated().delivered_at !== null);
+      await settle();
+      expect(agentReports().filter((text) => text.includes('escalated an event'))).toHaveLength(1);
+    });
   });
 });

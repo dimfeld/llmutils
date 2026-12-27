@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 
 import type { ScheduledTaskOutput } from '../scheduled_tasks/output.js';
 import type { Proposal, ProposalPayload, ProposalType } from '../scheduled_tasks/proposals.js';
+import { getScheduledTaskRunPath } from '../scheduled_tasks/run_path.js';
 import { scheduledTaskResultDedupeKey, upsertInboxItem } from './inbox_item.js';
+import { recordProjectEvent } from './project_event.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -457,12 +460,45 @@ export interface ScheduledTaskInboxItemInput {
   summary: string | null;
 }
 
+/** A report event of a run. `key` identifies the change among the events of the run. */
+function recordRunEvent(
+  db: Database,
+  run: Pick<ScheduledTaskRunRow, 'id' | 'project_id'>,
+  event: {
+    key: string;
+    category: 'scheduledTasks' | 'proposals';
+    subject: string;
+    status: string;
+  }
+): void {
+  const href = getScheduledTaskRunPath(run.project_id, run.id);
+  recordProjectEvent(db, {
+    eventKey: `scheduled:${run.id}:${event.key}`,
+    projectId: run.project_id,
+    category: event.category,
+    objectKey: `scheduled:${run.id}`,
+    subject: event.subject,
+    status: event.status,
+    link: href,
+    workHref: href,
+    workLabel: 'Open result',
+  });
+}
+
 /** Make the inbox item of a run, or show it again as unread when it exists. */
 export function upsertScheduledTaskInboxItem(
   db: Database,
   run: Pick<ScheduledTaskRunRow, 'id' | 'project_id'>,
   item: ScheduledTaskInboxItemInput
 ): void {
+  const status = item.summary ? `${item.title}: ${item.summary}` : item.title;
+  recordRunEvent(db, run, {
+    // The same content again is the same event.
+    key: createHash('sha256').update(status).digest('hex').slice(0, 16),
+    category: 'scheduledTasks',
+    subject: item.title,
+    status,
+  });
   upsertInboxItem(db, {
     projectId: run.project_id,
     kind: 'scheduled_task_result',
@@ -546,6 +582,16 @@ export function completeScheduledTaskRun(
       );
       for (const proposal of input.proposals) {
         insert.run(run.id, run.project_id, proposal.type, JSON.stringify(proposal.payload));
+      }
+      const count = input.proposals.length;
+      if (count > 0) {
+        const text = `${count} ${count === 1 ? 'proposal waits' : 'proposals wait'} for a decision`;
+        recordRunEvent(db, run, {
+          key: 'proposals',
+          category: 'proposals',
+          subject: `Scheduled task run ${run.id}`,
+          status: text,
+        });
       }
     }
   );

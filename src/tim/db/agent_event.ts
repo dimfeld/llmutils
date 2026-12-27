@@ -29,25 +29,37 @@ export interface AgentEventInput {
   attribution: AgentEventAttribution;
 }
 
-/** Store a report. Returns false when the transition has a report already. */
-export function addAgentEvent(db: Database, event: AgentEventInput): boolean {
-  return (
-    db
-      .prepare(
-        `INSERT INTO agent_event_delivery
-           (id, conversation_id, event_key, content, sender_name, attribution)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(event_key) DO NOTHING`
-      )
-      .run(
-        crypto.randomUUID(),
-        event.conversationId,
-        event.eventKey,
-        event.content,
-        event.senderName,
-        JSON.stringify(event.attribution)
-      ).changes > 0
-  );
+/** Store a report. Returns its ID, or null when the transition has a report already. */
+export function addAgentEvent(db: Database, event: AgentEventInput): string | null {
+  const id = crypto.randomUUID();
+  const { changes } = db
+    .prepare(
+      `INSERT INTO agent_event_delivery
+         (id, conversation_id, event_key, content, sender_name, attribution)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(event_key) DO NOTHING`
+    )
+    .run(
+      id,
+      event.conversationId,
+      event.eventKey,
+      event.content,
+      event.senderName,
+      JSON.stringify(event.attribution)
+    );
+  return changes > 0 ? id : null;
+}
+
+export function getAgentEventByKey(db: Database, eventKey: string): AgentEventRow | null {
+  return db
+    .prepare<AgentEventRow, [string]>('SELECT * FROM agent_event_delivery WHERE event_key = ?')
+    .get(eventKey);
+}
+
+export function getAgentEvent(db: Database, id: string): AgentEventRow | null {
+  return db
+    .prepare<AgentEventRow, [string]>('SELECT * FROM agent_event_delivery WHERE id = ?')
+    .get(id);
 }
 
 export function hasAgentEvent(db: Database, eventKey: string): boolean {

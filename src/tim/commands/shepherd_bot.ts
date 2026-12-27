@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 
 import { isTunnelActive } from '../../logging/tunnel_client.js';
@@ -6,6 +7,7 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import { getDatabase } from '../db/database.js';
 import { retryOnSqliteBusy } from '../db/sqlite_retry.js';
 import { upsertInboxItem } from '../db/inbox_item.js';
+import { recordPrEvent } from '../db/project_event.js';
 import { reconcileDeadJobs } from '../db/job.js';
 import { isProcessAlive } from '../db/workspace_lock.js';
 import {
@@ -158,6 +160,22 @@ function recordShepherdBotActions(
         actor: 'tim',
         summary: action.message,
       });
+      recordPrEvent(
+        db,
+        {
+          projectId: run.project_id,
+          prUrl: target.pr_url,
+          prNumber: target.pr_number,
+          repo: `${target.owner}/${target.repo}`,
+          title: target.title,
+        },
+        {
+          // The same notification about the same commit is one event.
+          key: `shepherd_bot:${target.head_sha}:${createHash('sha256').update(action.message).digest('hex').slice(0, 16)}`,
+          category: 'inboxItems',
+          status: `Shepherd bot: ${action.message}`,
+        }
+      );
       insertShepherdBotAction(db, { ...common, status: 'done' });
       continue;
     }

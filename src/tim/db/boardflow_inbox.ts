@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 
 import type { BoardflowInboxItem, BoardflowInboxReason } from '../../common/boardflow/api.js';
@@ -6,6 +7,7 @@ import {
   boardflowPullRequestLabel,
   parseBoardflowReviewRequest,
 } from '../../common/boardflow/review_request.js';
+import { recordProjectEvent } from './project_event.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -269,6 +271,18 @@ export function syncBoardflowInboxItems(
             item.read_at
           );
           wakeThread.run(threadRow.id);
+          const what = detail ?? item.excerpt;
+          recordProjectEvent(db, {
+            eventKey: `boardflow:${item.id}`,
+            projectId,
+            category: 'boardflow',
+            objectKey: `boardflow:${boardflowInboxThreadKey(item)}`,
+            subject: `Boardflow: ${title}`,
+            status: `${item.reason.replaceAll('_', ' ')} by ${actorLabel}${what ? `: ${what}` : ''}`,
+            link: item.url,
+            workHref: item.url,
+            workLabel: 'Open in Boardflow',
+          });
           newItems += 1;
           changed = true;
           touchedThreads.add(threadRow.id);
@@ -832,25 +846,47 @@ export function completeBoardflowInboxPreparation(
   threadRowId: number,
   result: BoardflowInboxPreparationResult
 ): boolean {
-  return (
-    db
-      .prepare(
-        `UPDATE boardflow_inbox_thread SET prep_status = 'ready', prep_pid = NULL,
-           prepared_item_id = prep_item_id, result_item_id = prep_item_id, prep_error = NULL,
-           prep_unseen = 1, prep_notify = 1, snoozed_until = NULL,
-           summary = ?, question = ?, draft_reply = ?, context_notes = ?, needs_reply = ?,
-           updated_at = ${SQL_NOW_ISO_UTC}
-         WHERE id = ? AND prep_status = 'running'`
-      )
-      .run(
-        result.summary,
-        result.question,
-        result.draftReply,
-        result.contextNotes,
-        result.needsReply ? 1 : 0,
-        threadRowId
-      ).changes > 0
-  );
+  return db
+    .transaction((): boolean => {
+      const { changes } = db
+        .prepare(
+          `UPDATE boardflow_inbox_thread SET prep_status = 'ready', prep_pid = NULL,
+             prepared_item_id = prep_item_id, result_item_id = prep_item_id, prep_error = NULL,
+             prep_unseen = 1, prep_notify = 1, snoozed_until = NULL,
+             summary = ?, question = ?, draft_reply = ?, context_notes = ?, needs_reply = ?,
+             updated_at = ${SQL_NOW_ISO_UTC}
+           WHERE id = ? AND prep_status = 'running'`
+        )
+        .run(
+          result.summary,
+          result.question,
+          result.draftReply,
+          result.contextNotes,
+          result.needsReply ? 1 : 0,
+          threadRowId
+        );
+      if (changes === 0) return false;
+      if (result.question) recordQuestionEvent(db, threadRowId, result.question);
+      return true;
+    })
+    .immediate();
+}
+
+/** The preparation of a thread needs an answer of the user. */
+function recordQuestionEvent(db: Database, threadRowId: number, question: string): void {
+  const thread = getBoardflowInboxThread(db, threadRowId)!;
+  const hash = createHash('sha256').update(question).digest('hex').slice(0, 16);
+  recordProjectEvent(db, {
+    eventKey: `boardflow:question:${thread.thread_key}:${hash}`,
+    projectId: thread.project_id,
+    category: 'boardflow',
+    objectKey: `boardflow:${thread.thread_key}`,
+    subject: `Boardflow: ${thread.title}`,
+    status: `Question for you: ${question}`,
+    link: thread.url,
+    workHref: thread.url,
+    workLabel: 'Open in Boardflow',
+  });
 }
 
 /**

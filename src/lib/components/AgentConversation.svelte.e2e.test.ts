@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 
+import { resolveAgentEvents } from '$tim/agent_events.js';
 import type {
   AgentApprovalView,
   AgentConversationView,
@@ -19,6 +20,7 @@ function conversation(overrides: Partial<AgentConversationView> = {}): AgentConv
     archived: false,
     choice: { provider: 'codex', model: null },
     defaults: { provider: 'codex', model: null },
+    eventSettings: null,
     modelOptions: [
       { provider: 'codex', model: null },
       { provider: 'claude', model: null },
@@ -52,6 +54,7 @@ const callbacks = {
   onStartNew: vi.fn(async (): Promise<string> => 'conversation-2'),
   onCreateTask: vi.fn(async (): Promise<string> => 'task-new'),
   onSetDefaults: vi.fn(async (): Promise<void> => {}),
+  onSetEvents: vi.fn(async (): Promise<void> => {}),
   onOpenConversation: vi.fn(),
   onShowEarlier: vi.fn(),
   onLoadInstructions: vi.fn(async (): Promise<string> => ''),
@@ -151,6 +154,18 @@ describe('AgentConversation', () => {
     show(conversation({ state }));
 
     await expect.element(page.getByTestId('conversation-state')).toHaveTextContent(label);
+  });
+
+  test('saves the event selection of the overseer', async () => {
+    const eventSettings = resolveAgentEvents(null);
+    show(conversation({ eventSettings }));
+
+    await page.getByRole('button', { name: 'Agent, model, and instructions' }).click();
+    await page.getByRole('switch', { name: 'PR merge conflicts' }).click();
+
+    await expect
+      .poll(() => callbacks.onSetEvents)
+      .toHaveBeenCalledWith({ ...eventSettings, prMergeConflicts: false });
   });
 
   test('shows an empty state and the earlier messages button', async () => {

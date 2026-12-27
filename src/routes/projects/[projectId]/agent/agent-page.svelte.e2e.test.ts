@@ -22,6 +22,7 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
   getAgentInstructions: vi.fn(),
   getAgentRelatedWork: vi.fn(),
   saveAgentInstructions: vi.fn(),
+  setOverseerEvents: vi.fn(),
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({ sessions: new Map(), onEvent: () => () => {} }),
@@ -54,6 +55,7 @@ function projectView(projectId: number): AgentConversationView {
     choice: { provider: 'codex', model: null },
     defaults: { provider: 'codex', model: null },
     settingRevision: 4,
+    eventSettings: null,
     modelOptions: [{ provider: 'codex', model: null }],
     state: 'idle',
     lastError: null,

@@ -19,6 +19,7 @@ import {
   type deleteProjectArgumentsSchema,
   type hostTargetArgumentsSchema,
   type updateProjectArgumentsSchema,
+  type escalateEventArgumentsSchema,
   type delegateArgumentsSchema,
   type deletePlanArgumentsSchema,
   type getPlanArgumentsSchema,
@@ -60,6 +61,7 @@ import {
   MAX_UNAPPROVED_SESSIONS,
   WORK_START_TOOLS,
 } from './agent_action_policy.js';
+import { escalateAgentEvent } from './agent_event_escalation.js';
 import { AgentInboxTools } from './agent_inbox_tools.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
 import {
@@ -125,8 +127,10 @@ export interface SessionToolServiceDeps extends SessionStartDeps {
   /** For the requests of the overseer to project agents, and for the approvals of all agents. */
   agentConversations?: Pick<
     AgentConversationService,
-    'delegate' | 'listPendingRequests' | 'requestApproval'
+    'delegate' | 'listPendingRequests' | 'requestApproval' | 'getOrCreateMain'
   > | null;
+  /** A report for an agent conversation was stored, and waits for its delivery. */
+  onAgentEvent?: () => void;
   now?: () => number;
   /** For the acknowledgment of Boardflow items. The default uses the stored credentials. */
   createBoardflowApi?: BoardflowApiFactory;
@@ -410,7 +414,25 @@ export class SessionToolService {
           'remove_host',
           args as z.infer<typeof hostTargetArgumentsSchema>
         );
+      case 'EscalateTimEvent':
+        return this.escalateEvent(caller, args as z.infer<typeof escalateEventArgumentsSchema>);
     }
+  }
+
+  /** `toolSetOf()` permits this tool only for project agents. */
+  private escalateEvent(
+    caller: Caller,
+    args: z.infer<typeof escalateEventArgumentsSchema>
+  ): string {
+    const { db, agentConversations: conversations } = this.deps;
+    if (caller.access.kind !== 'project' || !conversations) throw new Error(NO_PERMISSION_ERROR);
+    const result = escalateAgentEvent(
+      { db, conversations },
+      this.actionOrigin(caller).conversationId,
+      args
+    );
+    this.deps.onAgentEvent?.();
+    return result;
   }
 
   /** `toolSetOf()` permits the plan tools only for agents. */

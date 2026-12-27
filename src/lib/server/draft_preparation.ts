@@ -6,6 +6,7 @@ import { AUTO_REVIEW_MARKER } from '$common/github/review_guide_comment_marker.j
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import type { TimConfig } from '$tim/configSchema.js';
 import { upsertInboxItem } from '$tim/db/inbox_item.js';
+import { recordPrEvent } from '$tim/db/project_event.js';
 import { getHost } from '$tim/db/host.js';
 import {
   getJobById,
@@ -578,6 +579,22 @@ export class DraftPreparationRunner {
     this.db
       .transaction((): void => {
         this.update(preparation, patch);
+        const summary = describeResult(this.db, preparation, patch.error, proofFailures);
+        recordPrEvent(
+          this.db,
+          {
+            projectId: preparation.project_id,
+            prUrl: preparation.pr_url,
+            prNumber: status.pr_number,
+            repo: `${status.owner}/${status.repo}`,
+            title: status.title,
+          },
+          {
+            key: `draft_prepared:${status.head_sha}:${summary}`,
+            category: 'inboxItems',
+            status: summary,
+          }
+        );
         upsertInboxItem(this.db, {
           projectId: preparation.project_id,
           kind: 'pr_draft_prepared',
@@ -586,7 +603,7 @@ export class DraftPreparationRunner {
           repo: `${status.owner}/${status.repo}`,
           prTitle: status.title,
           actor: 'tim',
-          summary: describeResult(this.db, preparation, patch.error, proofFailures),
+          summary,
         });
       })
       .immediate();

@@ -10,6 +10,7 @@ import {
 import type { FindingSeverity } from '../correct/comment_parsers.js';
 import type { FindingOutcome, FindingOutcomeSource, FindingReply } from '../correct/outcome.js';
 import { upsertInboxItem, type UpsertInboxItemInput } from './inbox_item.js';
+import { recordProjectEvent } from './project_event.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 
 /**
@@ -185,6 +186,41 @@ export interface CompleteCorrectRunInput {
   classes: ReadonlyArray<{ classId: number; kind: CorrectClassKind }>;
   /** Tells the user about the report. It is stored only together with the report. */
   inboxItem?: UpsertInboxItemInput;
+  /** The new proposals of the run. */
+  proposalCount?: number;
+}
+
+/** The report events of a run that tells the user about its report. */
+function recordCorrectReportEvents(
+  db: Database,
+  runId: number,
+  item: UpsertInboxItemInput,
+  proposalCount: number
+): void {
+  const projectId = item.projectId!;
+  const href = `/projects/${projectId}/corrections`;
+  const common = {
+    projectId,
+    objectKey: `correct:${runId}`,
+    subject: item.prTitle ?? 'Repeated review mistakes',
+    link: href,
+    workHref: href,
+    workLabel: 'Open corrections',
+  } as const;
+  recordProjectEvent(db, {
+    ...common,
+    eventKey: `correct:${runId}:report`,
+    category: 'correctReports',
+    status: item.summary ?? 'A new report is available',
+  });
+  if (proposalCount > 0) {
+    recordProjectEvent(db, {
+      ...common,
+      eventKey: `correct:${runId}:proposals`,
+      category: 'proposals',
+      status: `${proposalCount} new ${proposalCount === 1 ? 'proposal waits' : 'proposals wait'} for a decision`,
+    });
+  }
 }
 
 /**
@@ -216,6 +252,7 @@ export function completeCorrectRun(
       }
       if (input.inboxItem) {
         upsertInboxItem(db, input.inboxItem);
+        recordCorrectReportEvents(db, runId, input.inboxItem, input.proposalCount ?? 0);
       }
       return true;
     })
