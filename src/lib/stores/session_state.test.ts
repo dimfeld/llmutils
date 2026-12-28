@@ -118,6 +118,34 @@ describe('getSessionGroupKey', () => {
 });
 
 describe('SessionManager.sessionGroups', () => {
+  test('hides overseer sessions by default and can show them', () => {
+    const manager = new SessionManager();
+    manager.sessions.set(
+      'overseer',
+      createSession({
+        connectionId: 'overseer',
+        sessionInfo: { command: 'chat', agentConversation: 'overseer' },
+      })
+    );
+    manager.sessions.set(
+      'project',
+      createSession({
+        connectionId: 'project',
+        sessionInfo: { command: 'chat', agentConversation: 'project' },
+      })
+    );
+    expect(
+      manager.sessionGroups.flatMap((group) =>
+        group.sessions.map((session) => session.connectionId)
+      )
+    ).toEqual(['project']);
+    manager.showOverseerSessions = true;
+    expect(
+      manager.sessionGroups.flatMap((group) =>
+        group.sessions.map((session) => session.connectionId)
+      )
+    ).toContain('overseer');
+  });
   test('puts equal paths on two hosts in two groups, and one remote across hosts in one', () => {
     const manager = new SessionManager();
     const add = (connectionId: string, groupKey: string, hostId: string | null): void => {

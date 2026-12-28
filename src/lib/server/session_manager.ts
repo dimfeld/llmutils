@@ -710,6 +710,7 @@ export class SessionManager {
           linkedPrNumber: message.linkedPrNumber,
           linkedPrTitle: message.linkedPrTitle,
           projectChatId: message.projectChatId,
+          agentConversation: message.agentConversation,
           chatKind: message.chatKind,
           returnTo: message.returnTo,
           workspacePath: message.workspacePath,

@@ -107,11 +107,15 @@ export class SessionManager {
 
   private eventCallbacks: SessionEventCallback[] = [];
 
+  showOverseerSessions = $state(false);
+
   sessionGroups = $derived.by(() => {
     // Using plain Map here since this is a local computation variable, not reactive state
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const groupMap = new Map<string, { projectId: number | null; sessions: SessionData[] }>();
     for (const session of this.sessions.values()) {
+      if (!this.showOverseerSessions && session.sessionInfo.agentConversation === 'overseer')
+        continue;
       const groupKey = getSessionGroupKey(session.projectId, session.groupKey);
       const existing = groupMap.get(groupKey);
       if (existing) {

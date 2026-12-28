@@ -5,6 +5,7 @@ export interface ShortcutCallbacks {
   openCommandBar?: (allProjects: boolean) => void;
   /** Called with 1-based index: 1 = all projects, 2+ = projects[index-2] */
   navigateProject?: (projectIndex: number) => boolean | void;
+  navigateOverseer?: () => void;
 }
 
 /** Returns true if the event is Cmd+E (the End Session shortcut on the session detail page). */
@@ -169,8 +170,23 @@ const TAB_DIGIT_MAX = 9;
  * - Ctrl+/ → focusSearch (suppressed in typing targets)
  * - Ctrl+1..9 → navigateTab (always active; resolver decides validity)
  * - Ctrl+Shift+1 → all projects, Ctrl+Shift+2..9 → project by index (always active)
+ * - Alt+Shift+O → open the overseer
  */
 export function handleGlobalShortcuts(event: KeyboardEvent, callbacks: ShortcutCallbacks): void {
+  if (
+    event.code === 'KeyO' &&
+    event.altKey &&
+    event.shiftKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.defaultPrevented &&
+    !event.repeat &&
+    callbacks.navigateOverseer
+  ) {
+    event.preventDefault();
+    callbacks.navigateOverseer();
+    return;
+  }
   if (event.code === 'KeyK' && (event.metaKey || event.ctrlKey) && !event.altKey) {
     if (!callbacks.openCommandBar) return;
 

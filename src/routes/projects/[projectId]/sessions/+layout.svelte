@@ -43,6 +43,13 @@
   >
     <div class="flex items-center gap-2">
       <h3 class="text-sm font-semibold text-foreground">Sessions</h3>
+      <button
+        class="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:py-2"
+        onclick={() => (sessionManager.showOverseerSessions = !sessionManager.showOverseerSessions)}
+        aria-pressed={sessionManager.showOverseerSessions}
+      >
+        {sessionManager.showOverseerSessions ? 'Hide Overseer' : 'Show Overseer'}
+      </button>
       {#if hasInactiveSessions}
         <button
           class="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:py-2"

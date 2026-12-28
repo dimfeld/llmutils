@@ -12,7 +12,7 @@
   href={unread?.href ?? '/overseer'}
   class={['app-bar-button relative text-sm font-medium', current && 'bg-muted text-foreground']}
   aria-current={current ? 'page' : undefined}
-  title={unread ? 'Overseer (unread report)' : 'Overseer'}
+  title={unread ? 'Overseer (unread report, Alt+Shift+O)' : 'Overseer (Alt+Shift+O)'}
 >
   <Bot class="size-4" aria-hidden="true" />
   <span class="max-md:sr-only">Overseer</span>

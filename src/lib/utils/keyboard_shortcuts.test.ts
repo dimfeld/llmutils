@@ -163,6 +163,15 @@ describe('isTypingTarget', () => {
 });
 
 describe('handleGlobalShortcuts', () => {
+  test('opens the overseer with Alt+Shift+O', () => {
+    const navigateOverseer = vi.fn();
+    const event = makeKeyEvent('KeyO', { altKey: true, shiftKey: true }, { tagName: 'TEXTAREA' });
+    handleGlobalShortcuts(event, { navigateOverseer });
+    expect(navigateOverseer).toHaveBeenCalledOnce();
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    handleGlobalShortcuts(makeKeyEvent('KeyO', { ctrlKey: true }), { navigateOverseer });
+    expect(navigateOverseer).toHaveBeenCalledOnce();
+  });
   test('Cmd+K calls openCommandBar with current-project scope', () => {
     const openCommandBar = vi.fn();
     const event = makeKeyEvent('KeyK', { metaKey: true });

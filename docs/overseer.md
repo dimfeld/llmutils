@@ -1,5 +1,7 @@
 # Overseer and Project Agents
 
+Press Alt+Shift+O to open the Overseer. The sessions list hides Overseer sessions by default. Select **Show Overseer** to see them.
+
 The tim web server can run long-lived Codex or Claude agents that manage your work. This guide tells you what they do and what their limits are. For the details of the implementation, see [agent conversations](agent-conversations.md) and [session tools](session-tools.md).
 
 ## The two roles

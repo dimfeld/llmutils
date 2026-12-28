@@ -160,6 +160,7 @@ export interface HeadlessSessionInfo {
   linkedPrNumber?: number;
   linkedPrTitle?: string;
   projectChatId?: string;
+  agentConversation?: 'overseer' | 'project';
   /** Set with `projectChatId`: a trunk (or PR branch) chat, or a chat in a plain directory. */
   chatKind?: 'trunk' | 'directory';
   returnTo?: string;

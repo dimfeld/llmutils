@@ -776,7 +776,7 @@ The server also needs a [GitHub App](docs/runner.md#github-access) for the repos
 
 ### Overseer agent
 
-For a guide to both roles, their defaults, limits, recovery, and troubleshooting, see [`docs/overseer.md`](docs/overseer.md).
+For a guide to both roles, their defaults, limits, recovery, and troubleshooting, see [`docs/overseer.md`](docs/overseer.md). Press Alt+Shift+O to open the Overseer from any page. The sessions list hides Overseer sessions by default; select **Show Overseer** to see them.
 
 The web server can run a long-lived Codex or Claude conversation, the overseer, which works outside any project and manages sessions. It can read, message, and stop the chat sessions of all projects. It can send a request to a [project agent](docs/agent-conversations.md#delegation), which gives one reply to the conversation that asked, and it can read the notes of the project agents. The permission checks cover only the tim tools: the shell commands of an agent have the permissions of the server account (see [session tools](docs/session-tools.md#authorization)). Open **Overseer** in the header (`/overseer`) to talk to it. No project is necessary. The overseer starts when it gets a message, stops after 30 idle minutes, and resumes the same thread later, also after a server restart. The history stays in the database. Beside each agent conversation, a [related work list](docs/agent-conversations.md#related-work) shows the sessions and actions that it started, with their state, result, and link. If the overseer cannot resume, the page shows the error and you can start a new conversation. The earlier conversations stay readable.
 

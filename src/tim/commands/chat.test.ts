@@ -254,6 +254,11 @@ describe('handleChatCommand', () => {
       async (executor, executorName, resumeThread) => {
         await handleChatCommand('hello', { ...options, executor, resumeThread }, {});
 
+        expect(runWithHeadlessAdapterIfEnabled).toHaveBeenCalledWith(
+          expect.objectContaining({
+            sessionInfo: expect.objectContaining({ agentConversation: 'overseer' }),
+          })
+        );
         expect(getGitRoot).not.toHaveBeenCalled();
         expect(vi.mocked(buildExecutorAndLog).mock.calls[0]?.[0]).toBe(executorName);
         expect(vi.mocked(buildExecutorAndLog).mock.calls[0]?.[1]).toMatchObject({

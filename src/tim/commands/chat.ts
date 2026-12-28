@@ -378,6 +378,7 @@ export async function handleChatCommand(
             // A directory chat shows its directory, also when it is inside a repository.
             ...(directoryChat ? { workspacePath: process.cwd() } : {}),
             ...(customTitle ? { customTitle } : {}),
+            ...(options.agentConversation ? { agentConversation: options.agentConversation } : {}),
           }
         : undefined,
     callback: async () => {

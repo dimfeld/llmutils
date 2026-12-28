@@ -35,6 +35,7 @@
   import { getBoardflowInboxDot } from '#lib/remote/boardflow_inbox.remote.js';
   import RateLimitIndicator from '#lib/components/RateLimitIndicator.svelte';
   import OverseerLink from '#lib/components/OverseerLink.svelte';
+  import { findAgentUnread } from '#lib/stores/agent_unread.svelte.js';
   import NewChatButton from '#lib/components/NewChatButton.svelte';
   import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
   import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -131,6 +132,9 @@
 
   function handleShortcuts(event: KeyboardEvent) {
     handleGlobalShortcuts(event, {
+      navigateOverseer() {
+        void goto(findAgentUnread(null)?.href ?? '/overseer');
+      },
       focusSearch() {
         const input = document.querySelector<HTMLElement>('[data-search-input]');
         if (input) {
