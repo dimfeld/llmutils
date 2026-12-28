@@ -510,8 +510,13 @@ describe('PrDecideAction', () => {
     }).unmount;
   }
 
-  test('starts a session for the PR, with the items of the PRs below it', async () => {
-    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(2) });
+  test('closes immediately with a decision and stays on the page when the session starts', async () => {
+    let finishStart!: (result: { status: string; prUrl: string }) => void;
+    mocks.startPrDecide.mockReturnValue(
+      new Promise((resolve) => {
+        finishStart = resolve;
+      })
+    );
     state.stacks = [makeStack()];
     renderAction(2);
     await expect.element(decide).toHaveTextContent('Decide 2 (from root)');
@@ -519,6 +524,7 @@ describe('PrDecideAction', () => {
     await expect.element(dialog).toHaveTextContent('Choose the limit');
     await decisionText.fill('lgtm');
     await startSession.click();
+    await expect.element(dialog).not.toBeInTheDocument();
     await expect
       .poll(() => mocks.startPrDecide.mock.calls)
       .toEqual([
@@ -532,8 +538,11 @@ describe('PrDecideAction', () => {
         ],
       ]);
 
+    finishStart({ status: 'started', prUrl: prUrl(2) });
     state.activeSession = { prUrl: prUrl(2), connectionId: 'conn-1', command: 'pr-decide' };
-    await expect.poll(() => mocks.goto.mock.calls).toEqual([['/projects/7/sessions/conn-1']]);
+    await expect.element(page.getByRole('link', { name: 'Session Active' })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.goto).not.toHaveBeenCalled();
   });
 
   test('shows only for a PR with decisions in its scope, and refreshes after a session', async () => {

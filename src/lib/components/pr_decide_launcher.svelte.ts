@@ -38,7 +38,7 @@ export class PrDecideLauncher {
   itemNumbers = $state.raw<ReadonlyMap<number, number>>(new Map());
   /** The text for the session. It stays when the start fails, or when the user closes the dialog. */
   text = $state('');
-  launch = $state.raw<{ prUrl: string; started: boolean } | null>(null);
+  launch = $state.raw<{ prUrl: string; started: boolean; navigate: boolean } | null>(null);
   /** Why the last start failed. */
   message = $state<string | null>(null);
   /** The session that the server reported when it refused a start. */
@@ -75,8 +75,11 @@ export class PrDecideLauncher {
         'pr-decide'
       );
       if (connectionId) {
+        const navigate = this.launch.navigate;
         this.#clearLaunch();
-        void goto(`/projects/${projectId}/sessions/${encodeURIComponent(connectionId)}`);
+        if (navigate) {
+          void goto(`/projects/${projectId}/sessions/${encodeURIComponent(connectionId)}`);
+        }
       }
     });
 
@@ -114,7 +117,7 @@ export class PrDecideLauncher {
     this.dialogOpen = true;
   }
 
-  /** Start the session, with the text when there is one. The dialog closes only on success. */
+  /** Start the session. Close immediately when the user provided a decision. */
   async start(): Promise<void> {
     const stack = this.#getStack();
     const pr = this.target;
@@ -123,7 +126,8 @@ export class PrDecideLauncher {
     if (host.problem !== null || host.unsupportedReason !== null || launch.blocked) return;
     const message = this.text.trim() || undefined;
     this.#clearMessage();
-    this.launch = { prUrl: pr.prUrl, started: false };
+    this.launch = { prUrl: pr.prUrl, started: false, navigate: !message };
+    if (message) this.dialogOpen = false;
     const result = await launch.run('Decide session', () =>
       startPrDecide({
         projectId: stack.projectId,
@@ -134,11 +138,13 @@ export class PrDecideLauncher {
       })
     );
     if (!result || result.status === 'unknown') {
+      if (message && this.launch) this.dialogOpen = true;
       this.#clearLaunch();
       this.message = launch.errorMessage;
       return;
     }
     if (result.status === 'already_running') {
+      if (message && this.launch) this.dialogOpen = true;
       this.#clearLaunch();
       this.message = 'A session is already running in this stack';
       this.blockingConnectionId = result.connectionId ?? null;
@@ -146,7 +152,7 @@ export class PrDecideLauncher {
     }
     // The component was removed during the request.
     if (!this.launch) return;
-    this.launch = { prUrl: pr.prUrl, started: true };
+    this.launch = { prUrl: pr.prUrl, started: true, navigate: !message };
     this.#launchTimer = setTimeout(() => this.#clearLaunch(), LAUNCH_TIMEOUT_MS);
     this.text = '';
     this.dialogOpen = false;
