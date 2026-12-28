@@ -114,8 +114,7 @@ export class SessionManager {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const groupMap = new Map<string, { projectId: number | null; sessions: SessionData[] }>();
     for (const session of this.sessions.values()) {
-      if (!this.showOverseerSessions && session.sessionInfo.agentConversation === 'overseer')
-        continue;
+      if (!this.isSessionVisible(session)) continue;
       const groupKey = getSessionGroupKey(session.projectId, session.groupKey);
       const existing = groupMap.get(groupKey);
       if (existing) {
@@ -219,6 +218,23 @@ export class SessionManager {
     }
 
     return this.unreadNotifications.get(session.connectionId) === true;
+  }
+
+  isSessionVisible(session: SessionData): boolean {
+    return this.showOverseerSessions || session.sessionInfo.agentConversation !== 'overseer';
+  }
+
+  hasVisibleSessionAttention(projectId: number | null): boolean {
+    for (const session of this.sessions.values()) {
+      if (
+        (projectId === null || session.projectId === projectId) &&
+        this.isSessionVisible(session) &&
+        this.hasSessionAttention(session)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   hasActiveSessionForPr(

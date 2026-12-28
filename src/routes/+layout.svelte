@@ -92,21 +92,9 @@
     sessionManager.setProjects(data.projects);
   });
 
-  let showSessionsAttentionDot = $derived.by(() => {
-    const currentProjectId = projectId === 'all' ? null : Number(projectId);
-
-    for (const session of sessionManager.sessions.values()) {
-      if (currentProjectId !== null && session.projectId !== currentProjectId) {
-        continue;
-      }
-
-      if (sessionManager.hasSessionAttention(session)) {
-        return true;
-      }
-    }
-
-    return false;
-  });
+  let showSessionsAttentionDot = $derived(
+    sessionManager.hasVisibleSessionAttention(projectId === 'all' ? null : Number(projectId))
+  );
 
   // A dot on the Inbox tab when the Boardflow inbox has items that the user did not see.
   let boardflowDotQuery = $derived(

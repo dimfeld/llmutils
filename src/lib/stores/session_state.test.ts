@@ -509,6 +509,44 @@ describe('SessionManager transcript streams', () => {
 });
 
 describe('SessionManager.needsAttention', () => {
+  test('the Sessions tab counts only visible sessions in its project', () => {
+    const manager = new SessionManager();
+    manager['handleSseEvent'](
+      'session:new',
+      JSON.stringify({
+        session: createSession({
+          connectionId: 'overseer',
+          status: 'notification',
+          sessionInfo: { command: 'chat', agentConversation: 'overseer' },
+        }),
+      })
+    );
+
+    expect(manager.hasVisibleSessionAttention(null)).toBe(false);
+    manager.showOverseerSessions = true;
+    expect(manager.hasVisibleSessionAttention(null)).toBe(true);
+    expect(manager.hasVisibleSessionAttention(1)).toBe(false);
+    manager.showOverseerSessions = false;
+    manager.sessions.set(
+      'project',
+      createSession({
+        connectionId: 'project',
+        projectId: 1,
+        sessionInfo: { command: 'chat', agentConversation: 'project' },
+        activePrompts: [
+          { requestId: 'prompt-1', promptType: 'confirm', promptConfig: { message: 'Continue?' } },
+        ],
+      })
+    );
+    expect(manager.hasVisibleSessionAttention(null)).toBe(true);
+    expect(manager.hasVisibleSessionAttention(1)).toBe(true);
+    expect(manager.hasVisibleSessionAttention(2)).toBe(false);
+    manager.sessions.delete('project');
+    manager.acknowledgeSessionAttention('overseer');
+    manager.showOverseerSessions = true;
+    expect(manager.hasVisibleSessionAttention(null)).toBe(false);
+  });
+
   test('returns false when there are no sessions', () => {
     const manager = new SessionManager();
 
