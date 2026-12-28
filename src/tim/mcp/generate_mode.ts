@@ -66,6 +66,8 @@ export interface GenerateModeRegistrationContext {
   referenceArtifactPaths?: string[];
 }
 
+const sanitizationGuidance = `When the plan may include sanitizing, redacting, or filtering logs, telemetry, or similar records, discuss the decision with the user before making it a requirement. Ask what data the records can contain, whether it is sensitive or synthetic, where it goes, and whether the destination needs the original data. Do not assume sanitization is necessary or desirable. Record the agreed scope and behavior in the plan, including when no sanitization is needed. If the user cannot be reached and the requirements do not resolve the decision, record it as an open question rather than inventing a sanitization requirement.`;
+
 // Much of this interview guidance is adapted from Matt Pocock's grill-me and grill-with-docs skills.
 const questionText = `Ask concise, high-impact questions that will help you improve the plan's implementation details. When several questions are useful and can be answered independently, ask a batch of about four or five questions at a time and number each question clearly. Use one continuous, monotonically increasing sequence for the entire interview: for example, number the first batch 1–5 and the next batch 6–10, never restarting at 1. Interview your human partner directly and conversationally, waiting for their reply after each batch, until you reach a shared understanding of every important aspect of the plan. Do not use AskUserQuestion, approval-question flows, or similar questionnaire-style tools for this phase; ask the user in natural language and wait for their reply. As you figure things out, update the details in the plan file if necessary. Ask as many questions as you need to figure things out, since it improves the implementation quality.
 
@@ -73,6 +75,7 @@ const questionText = `Ask concise, high-impact questions that will help you impr
 - **Sharpen fuzzy language.** When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account' — do you mean the Customer or the User? Those are different things."
 - **Discuss concrete scenarios.** When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and force the user to be precise about the boundaries between concepts.
 - **Cross-reference with code.** When the user states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible — which is right?"
+- **Discuss record sanitization.** ${sanitizationGuidance}
 - **Update the plan inline.** When a term is resolved, update the plan right there and any corresponding documentation, if applicable. Don't batch these up — capture them as they happen.
 
 Walk each branch of the design tree and resolve decision dependencies one-by-one before you finalize the plan. Every time you think you are done asking questions, review the plan file again to see if there are any more questions you might need to ask. If anything is underspecified, make sure you ask about it instead of assuming the answer.`;
@@ -678,9 +681,9 @@ export async function loadGeneratePrompt(
     {
       title: 'Plan Details',
       summary: 'write the implementation plan details to the plan file',
-      body: generatePlanDetailsInstructions({
+      body: `${generatePlanDetailsInstructions({
         withBlockingSubissues: false,
-      }),
+      })}\n\n${sanitizationGuidance}`,
     },
     ...(allowMultiplePlans ? [buildPlanSplitStep(parentPlanLabel, linearGuidance)] : []),
     buildFinalizePlanStep(parentPlanLabel, allowMultiplePlans),

@@ -206,6 +206,20 @@ describe('tim MCP generate mode helpers', () => {
     }
   });
 
+  test.each([
+    { name: 'research', load: loadResearchPrompt },
+    { name: 'simple', load: loadGeneratePrompt },
+    { name: 'questions', load: loadQuestionsPrompt },
+  ])('$name planning discusses record sanitization with the user', async ({ load }) => {
+    const prompt = await load({ plan: basePlan.id }, context);
+    const text = prompt.messages[0]?.content.text ?? '';
+    expect(text).toContain('discuss the decision with the user before making it a requirement');
+    expect(text).toContain('whether it is sensitive or synthetic');
+    expect(text).toContain('whether the destination needs the original data');
+    expect(text).toContain('including when no sanitization is needed');
+    expect(text).toContain('record it as an open question');
+  });
+
   test('loadResearchPrompt returns plan context with research template', async () => {
     const prompt = await loadResearchPrompt({ plan: basePlan.id }, context);
     const message = prompt.messages[0]?.content;

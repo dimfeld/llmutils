@@ -34,6 +34,8 @@ Older plans have a `## Manual Testing Runbooks` section instead. When a plan has
 
 `tim generate` does not write structured tasks. The planner writes research, an `## Implementation Guide` with an ordered list of steps and an acceptance criteria checklist, and an `## Acceptance Scenarios` section. The prompts are in `src/tim/mcp/generate_mode.ts` (research flow and simple flow). The last planning step ("Finalize the Plan") checks the implementation guide and runs `tim set <id> --planned`. When the planner splits the plan, the planner writes each child plan and runs `tim set <child-id> --planned` for it. The planning prompts do not ask for subagents, because each new subagent must load its context again and this uses much quota.
 
+When sanitization of logs, telemetry, or similar records may be part of the work, the planner discusses the data and its destination with the user before adding a requirement. The plan records the decision, including a decision to keep the original data. If the requirements do not resolve the decision and the user cannot be reached, it stays an open question.
+
 After the executor run, `tim generate` merges the edits of the plan file into the database, and decides the result from the merged plan:
 
 - The plan is planned (`isPlanPlanned`): success.
