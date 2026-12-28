@@ -61,6 +61,13 @@ must give the real sequence of events, the result for the user, the probability,
 and the added complexity, in simple words. This keeps reviews from blocking work
 on problems that exist only in theory.
 
+The orchestrator's Review Iteration Policy includes a short form of the same rule,
+`ORCHESTRATOR_HYPOTHETICAL_RISK_GUIDANCE`, next to the severity gate. It does not
+add code for findings with a product less than 5, also in the end-of-loop pass that
+fixes straightforward non-blocking findings. It accepts guard code for an unlikely
+race condition or security edge case only when the finding gives a real sequence of
+events and the benefit is larger than the added complexity.
+
 ## Severity decision
 
 For findings from ordinary reviews inside the iteration loop, severity is a default signal, not a fixed gate. The orchestrator decides whether a finding blocks completion from its actual impact, evidence, scope, and plan context. Normally critical and major findings block, and minor and info findings do not; the orchestrator can override either default when it gives a concrete reason.

@@ -7,6 +7,7 @@ import {
   wrapWithOrchestrationTdd,
 } from './orchestrator_prompt.ts';
 import { buildAdvisorRemediationGuidance, structuralPassApplies } from './review_guidance.ts';
+import { ORCHESTRATOR_HYPOTHETICAL_RISK_GUIDANCE } from '../../review_severity.ts';
 
 it.each([false, true])(
   'protects the acceptance scenarios in each orchestrator (agent messaging: %s)',
@@ -873,6 +874,14 @@ describe('orchestrator_prompt review iteration policy (plan 394 task 8)', () => 
           "reviewer's JSON output already carries a `severity` field per issue"
         );
         expect(out).toContain('use `CRITICAL`/`MAJOR` as a default blocking signal');
+      }
+    });
+
+    it('tells the orchestrator not to fix or block on hypothetical risks', () => {
+      for (const batchMode of [false, true]) {
+        const out = call(batchMode);
+        expect(out.split(ORCHESTRATOR_HYPOTHETICAL_RISK_GUIDANCE)).toHaveLength(2);
+        expect(out).toContain('If the scores multiplied give less than 5, do not add code for it');
       }
     });
 

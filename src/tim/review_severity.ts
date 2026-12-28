@@ -109,3 +109,9 @@ Do not block work on problems that exist only in theory.
   - How much complexity the guard code adds.
 - If you cannot give a real sequence of events, do not report the finding as blocking.
 - Do not make the scope of a fix larger to guard against problems that exist only in theory. Suggest the smallest change that fixes the real problem.`;
+
+/**
+ * A short form of {@link REVIEW_HYPOTHETICAL_RISK_GUIDANCE} for the orchestrator's severity gate,
+ * written as one list item so it fits among the Review Iteration Policy bullets.
+ */
+export const ORCHESTRATOR_HYPOTHETICAL_RISK_GUIDANCE: string = `- Do not let problems that exist only in theory block work or widen scope. Score each finding from 1 to 10 for how often it would occur and how bad the result would be. If the scores multiplied give less than 5, do not add code for it, also in the end-of-loop non-blocking pass; record it as non-blocking. Accept a fix for an unlikely race condition or security edge case only when the finding gives a real sequence of events that the current code allows and its benefit is larger than the complexity that the guard code adds. Keep such a fix as small as possible.`;
