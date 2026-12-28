@@ -12,7 +12,6 @@ import {
   getCachedProofCurrency,
   type ProofComparisonTarget,
 } from '$tim/proof/comparison_target.js';
-import type { LinkedPlanSummary, PrStatusRow } from '$tim/db/pr_status.js';
 import { loadProofDisplayWithCurrency, loadProofSummary } from '$tim/proof/display.js';
 import { toManualCheckInfo, type ManualCheckInfo } from '$tim/proof/manual_checks.js';
 import type { StoredProofResult } from '$tim/proof/results_schema.js';
@@ -93,45 +92,6 @@ export async function loadListProofStatus(
   } finally {
     clearTimeout(timer);
   }
-}
-
-interface ProofListRow {
-  status: Pick<PrStatusRow, 'pr_url' | 'state'>;
-  linkedPlans: LinkedPlanSummary[];
-}
-
-/**
- * Gives each open PR of a list the proof summary of its linked plans with the valid manual checks
- * and the currency for the PR head. The comparisons use the cache, so only a new head or a new
- * result does Git work. A comparison that takes longer than `timeoutMs` continues in the
- * background and fills the cache: the row keeps the stored summary until the next load.
- */
-export async function withListProofStatus<T extends ProofListRow>(
-  db: Database,
-  prs: readonly T[],
-  timeoutMs: number = LIST_PROOF_TIMEOUT_MS
-): Promise<T[]> {
-  return await Promise.all(
-    prs.map(async (pr): Promise<T> => {
-      if (pr.status.state !== 'open') {
-        return pr;
-      }
-      const linkedPlans = await Promise.all(
-        pr.linkedPlans.map(async (plan): Promise<LinkedPlanSummary> => {
-          if (plan.proof?.kind !== 'result') {
-            return plan;
-          }
-          const proof = await loadListProofStatus(
-            db,
-            { planUuid: plan.planUuid, prUrl: pr.status.pr_url },
-            timeoutMs
-          );
-          return proof ? { ...plan, proof } : plan;
-        })
-      );
-      return { ...pr, linkedPlans };
-    })
-  );
 }
 
 export type ProofChanges =

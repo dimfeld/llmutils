@@ -30,7 +30,6 @@ import { loadIgnoredCheckPatterns } from '#lib/server/ci_ignored_checks.js';
 import { withRequiredCheckRollupStates } from '#lib/server/required_check_rollup.js';
 import { emitPrUpdatesForIngestResult } from '#lib/server/pr_event_utils.js';
 import { evaluatePrShepherd, type PrShepherdEvaluation } from '#lib/utils/pr_shepherd.js';
-import { withListProofStatus } from '#lib/server/proof_currency.js';
 import { projectSupportsManualDraftPreparation } from '#lib/server/draft_preparation.js';
 import { canPrepareDraft } from '$tim/draft_preparation/request.js';
 import { getSessionManager } from '#lib/server/session_context.js';
@@ -766,7 +765,7 @@ export const getShepherdPrs = query(
       linkedPlans: linkedPlans.get(pr.status.pr_url) ?? [],
     }));
     return {
-      authored: await withListProofStatus(db, sorted),
+      authored: sorted,
       recentlyMerged: sortByMergedAtDesc(recentlyMerged),
     };
   }

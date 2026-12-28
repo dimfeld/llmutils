@@ -16,15 +16,13 @@ import {
   findProofComparisonTarget,
   loadProofChanges,
   loadProofStatus,
-  withListProofStatus,
+  loadListProofStatus,
   type ProofComparisonTarget,
 } from './proof_currency.js';
 import { loadCachedProofSummary } from '$tim/proof/display.js';
 import { setPrShepherdBotEnabled } from '$tim/db/pr_shepherd.js';
 import { getPrStatusByUrl } from '$tim/db/pr_status.js';
 import { loadShepherdBotContext, withCurrentProof } from '$tim/shepherd_bot/prompt.js';
-import type { LinkedPlanSummary } from '$tim/db/pr_status.js';
-import { summarizeProofRun } from '$tim/proof/summary.js';
 import type { ProofCurrency } from '$tim/proof/currency.js';
 import { computeTipsPatchMap } from '$tim/proof/epic_tips.js';
 
@@ -227,46 +225,29 @@ test('the currency is cached by run and head, and a new head computes it again',
   });
 });
 
-describe('withListProofStatus', () => {
-  function row(state: string): {
-    status: { pr_url: string; state: string };
-    linkedPlans: LinkedPlanSummary[];
-  } {
-    const proof = summarizeProofRun({
-      runId: 'stored',
-      result: { scenarios: [] },
-      createdAt: '2026-12-17T00:00:00.000Z',
-    });
-    return {
-      status: { pr_url: PR_URL, state },
-      linkedPlans: [{ planUuid: PLAN_UUID, planId: 1, title: 'Plan', proof }],
-    };
-  }
+describe('loadListProofStatus', () => {
+  const target = { planUuid: PLAN_UUID, prUrl: PR_URL };
 
-  test('adds the currency for the PR head to the rows of open PRs, and the bot can read it', async () => {
+  test('adds the currency for the PR head and makes it available to the bot', async () => {
     await storeCheckedFeature();
     const head = await git('rev-parse', 'HEAD');
     setPrHead(head);
     expect(loadCachedProofSummary(db, PLAN_UUID, head)?.currency).toBeUndefined();
 
-    const [open, merged] = await withListProofStatus(db, [row('open'), row('merged')]);
-    expect(open.linkedPlans[0].proof).toMatchObject({
+    expect(await loadListProofStatus(db, target)).toMatchObject({
       kind: 'result',
       currency: { state: 'current' },
     });
-    expect(merged.linkedPlans[0].proof).not.toHaveProperty('currency');
     // The bot prompt reads the computed currency without Git work.
     expect(loadCachedProofSummary(db, PLAN_UUID, head)?.currency).toMatchObject({
       state: 'current',
     });
   });
 
-  test('keeps the stored summary when the comparison is slower than the limit', async () => {
+  test('returns null when the comparison is slower than the limit', async () => {
     await storeCheckedFeature();
     setPrHead(await git('rev-parse', 'HEAD'));
-    const [open] = await withListProofStatus(db, [row('open')], 0);
-    expect(open.linkedPlans[0].proof).toMatchObject({ runId: 'stored' });
-    expect(open.linkedPlans[0].proof).not.toHaveProperty('currency');
+    expect(await loadListProofStatus(db, target, 0)).toBeNull();
   });
 });
 

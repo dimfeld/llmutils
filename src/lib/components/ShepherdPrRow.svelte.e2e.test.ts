@@ -5,7 +5,13 @@ import { render } from 'vitest-browser-svelte';
 import type { PrDraftPreparationSummary, ShepherdOpenPr } from '#lib/remote/project_prs.remote.js';
 import type { ProofResultSummary } from '$tim/proof/summary.js';
 
-const mocks = vi.hoisted(() => ({ prepareDraftPr: vi.fn(), retryPrDraftPreparation: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getProofStatus: vi.fn(),
+  prepareDraftPr: vi.fn(),
+  retryPrDraftPreparation: vi.fn(),
+}));
+
+vi.mock('#lib/remote/proof_currency.remote.js', () => ({ getProofStatus: mocks.getProofStatus }));
 
 vi.mock(
   '#lib/remote/launch_state.remote.js',
@@ -76,6 +82,7 @@ describe('ShepherdPrRow draft preparation', () => {
   const draftBadge = page.getByText('Draft', { exact: true });
 
   beforeEach(() => {
+    mocks.getProofStatus.mockReset().mockReturnValue({ current: null });
     mocks.retryPrDraftPreparation.mockReset();
   });
 
@@ -133,21 +140,29 @@ describe('ShepherdPrRow draft preparation', () => {
   });
 
   test('shows the proof result, its age, its currency, and the open gaps', async () => {
-    render(ShepherdPrRow, {
-      pr: makePr(preparation('proving'), {
-        kind: 'result',
-        runId: 'run-1',
-        overall: 'accepted_by_hand',
-        counts: { pass: 1, fail: 1, not_verified: 2, outdated: 0 },
-        createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-        fixSessions: 0,
-        fixableFailures: 0,
-        manualChecks: 1,
-        openFailures: 0,
-        openGaps: 2,
-        currency: { state: 'stale', changedFiles: ['src/a.ts'], baseMoved: 0, reason: '' },
-      }),
-    });
+    const compared: ProofResultSummary = {
+      kind: 'result',
+      runId: 'run-1',
+      overall: 'accepted_by_hand',
+      counts: { pass: 1, fail: 1, not_verified: 2, outdated: 0 },
+      createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      fixSessions: 0,
+      fixableFailures: 0,
+      manualChecks: 1,
+      openFailures: 0,
+      openGaps: 2,
+      currency: { state: 'stale', changedFiles: ['src/a.ts'], baseMoved: 0, reason: '' },
+    };
+    const refresh = vi.fn();
+    mocks.getProofStatus.mockReturnValue({ current: compared, refresh });
+    const pr = makePr(preparation('proving'), { ...compared, currency: undefined, openGaps: 3 });
+    const target = document.createElement('ul');
+    target.style.marginTop = '200vh';
+    document.body.append(target);
+    const { rerender } = render(ShepherdPrRow, { target, props: { pr } });
+    await expect.element(page.getByTestId('shepherd-proof')).toHaveTextContent('3 open gaps');
+    expect(mocks.getProofStatus).not.toHaveBeenCalled();
+    target.style.marginTop = '0';
 
     await expect.element(page.getByText('Running proof', { exact: true })).toBeVisible();
     const proof = page.getByTestId('shepherd-proof');
@@ -157,6 +172,10 @@ describe('ShepherdPrRow draft preparation', () => {
     await expect.element(proof).toHaveTextContent('2 hours ago');
     await expect.element(proof).toHaveTextContent('2 open gaps');
     await expect.element(page.getByTestId('proof-stale-files')).toHaveTextContent('(1 changed)');
+    expect(refresh).not.toHaveBeenCalled();
+    await rerender({ pr: { ...pr, linkedPlans: [...pr.linkedPlans] } });
+    expect(refresh).toHaveBeenCalledOnce();
+    target.remove();
   });
 
   test('shows no proof line for a PR without a proof result', async () => {

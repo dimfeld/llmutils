@@ -11,6 +11,7 @@
   import PrMergeQueueBadge from './PrMergeQueueBadge.svelte';
   import PrAutoMergeBadge from './PrAutoMergeBadge.svelte';
   import StackMergeDialog from './StackMergeDialog.svelte';
+  import { getProofStatus } from '#lib/remote/proof_currency.remote.js';
   import ProofSummaryLine from './proof/ProofSummaryLine.svelte';
   import type {
     ShepherdOpenPr,
@@ -102,6 +103,37 @@
       plan.proof?.kind === 'result' ? [{ plan, proof: plan.proof }] : []
     )
   );
+
+  let nearViewport = $state(false);
+
+  function observeProofRow(node: Element): () => void {
+    const observer = new IntersectionObserver(
+      ([entry]): void => {
+        nearViewport = entry.isIntersecting;
+      },
+      { rootMargin: '400px' }
+    );
+    observer.observe(node);
+    return (): void => observer.disconnect();
+  }
+
+  // The query key stays the same when a refresh brings in a new PR head or manual checks.
+  let previousPlans: Set<string> | undefined;
+  $effect((): void => {
+    if (!nearViewport) {
+      previousPlans = undefined;
+      return;
+    }
+    const visiblePlans = new Set<string>();
+    for (const { plan } of proofPlans) {
+      const planUuid = plan.planUuid;
+      visiblePlans.add(planUuid);
+      if (previousPlans?.has(planUuid)) {
+        void getProofStatus({ planUuid, prUrl: pr.status.pr_url }).refresh();
+      }
+    }
+    previousPlans = visiblePlans;
+  });
 
   /** The row shows an action that starts a process on a host. */
   let hasHostActions = $derived(
@@ -408,6 +440,7 @@
 </script>
 
 <li
+  {@attach proofPlans.length ? observeProofRow : undefined}
   class="flex flex-col gap-1.5 py-2.5 pr-3 {shepherded ? '' : 'opacity-70'}"
   style="padding-left: {depth > 0 ? 2 : 0.75}rem"
 >
@@ -543,7 +576,11 @@
     </div>
   {/if}
 
-  {#each proofPlans as { plan, proof } (plan.planUuid)}
+  {#each proofPlans as { plan, proof: stored } (plan.planUuid)}
+    {@const status = nearViewport
+      ? getProofStatus({ planUuid: plan.planUuid, prUrl: pr.status.pr_url })
+      : null}
+    {@const proof = status?.current ?? stored}
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 pl-1" data-testid="shepherd-proof">
       <ProofSummaryLine
         summary={proof}
