@@ -27,7 +27,8 @@
   const sessionManager = useSessionManager();
 
   // `current` and not `await`: the page must not wait for this button, or fail because of it.
-  let stacks = $derived(getStackDecisions({ projectId }).current ?? []);
+  let query = $derived(getStackDecisions({ projectId }));
+  let stacks = $derived(query.current ?? []);
   let stack = $derived(stacks.find((entry) => entry.prs.some((pr) => pr.prUrl === prUrl)) ?? null);
   let pr = $derived(stack?.prs.find((entry) => entry.prUrl === prUrl) ?? null);
   const launcher = new PrDecideLauncher(() => stack);
@@ -38,7 +39,7 @@
         isPrFixSessionChange(eventName, event) ||
         (eventName === 'pr:updated' && shouldRefreshProjectPrs(event, projectId))
       ) {
-        void getStackDecisions({ projectId }).refresh();
+        void query.refresh().catch(() => {});
       }
     })
   );

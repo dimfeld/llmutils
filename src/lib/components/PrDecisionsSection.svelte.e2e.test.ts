@@ -33,12 +33,17 @@ vi.mock('#lib/remote/pr_decisions.remote.js', async () => {
   const { prDecisionsTestState } = await import('./pr_decisions_test_state.svelte.js');
   // Like a SvelteKit query: refresh() loads the data again.
   const query = (read: () => unknown) => () => {
-    void prDecisionsTestState.version;
-    const value = read();
-    return Object.assign(Promise.resolve(value), {
-      current: value,
-      refresh: () => {
-        prDecisionsTestState.version += 1;
+    return Object.defineProperties(Promise.resolve(read()), {
+      current: {
+        get: () => {
+          void prDecisionsTestState.version;
+          return read();
+        },
+      },
+      refresh: {
+        value: async () => {
+          prDecisionsTestState.version += 1;
+        },
       },
     });
   };
