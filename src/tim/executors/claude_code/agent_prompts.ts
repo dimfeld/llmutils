@@ -1,6 +1,10 @@
 import type { AgentDefinition } from './agent_generator.ts';
 import { progressSectionGuidance } from '../shared/orchestrator_prompt.ts';
-import { REVIEW_DUPLICATION_GUIDANCE, REVIEW_SEVERITY_GUIDANCE } from '../../review_severity.js';
+import {
+  REVIEW_DUPLICATION_GUIDANCE,
+  REVIEW_HYPOTHETICAL_RISK_GUIDANCE,
+  REVIEW_SEVERITY_GUIDANCE,
+} from '../../review_severity.js';
 import type { SubagentPromptContext } from '../../subagents/types.js';
 
 const contextTaskFocus = `The "Context and Task" section contains the whole plan. Your instructions say which part of the plan, or which follow-up items, your assignment covers. Focus on that scope, and use the rest of the plan as context. The instructions may not repeat every detail from the plan, so check the plan for the details of your scope.`;
@@ -91,7 +95,7 @@ When reviewing changes that were made due to review feedback, be sure that the f
 }
 
 export function buildReviewerCriticalIssuesGuidance(): string {
-  return `${REVIEW_SEVERITY_GUIDANCE}\n\n${REVIEW_DUPLICATION_GUIDANCE}\n\n## Critical Issues to Flag:
+  return `${REVIEW_SEVERITY_GUIDANCE}\n\n${REVIEW_DUPLICATION_GUIDANCE}\n\n${REVIEW_HYPOTHETICAL_RISK_GUIDANCE}\n\n## Critical Issues to Flag:
 
 Functionality that is implemented but does not meet requirements is always blocking, even if it appears to work. Label such a mismatch \`critical\` when the change is broken or dangerous as-is, and \`major\` otherwise. Never label a requirements mismatch \`minor\` or \`info\`.
 

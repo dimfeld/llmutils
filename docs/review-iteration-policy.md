@@ -52,6 +52,15 @@ findings to `major`, and do not downgrade correctness problems to `minor`
 because the fix is small. Fix effort is not part of severity; only impact is.
 Pre-existing issues are always `info`, so they are automatically non-blocking.
 
+The reviewer prompts also include `REVIEW_HYPOTHETICAL_RISK_GUIDANCE` from the same
+file. The reviewer scores each possible bug from 1 to 10 for frequency and for
+impact. When the product of the two scores is less than 5, the finding is
+non-blocking and the reviewer does not ask for a code change. Before the reviewer
+asks for guard code against an unlikely race condition or security edge case, it
+must give the real sequence of events, the result for the user, the probability,
+and the added complexity, in simple words. This keeps reviews from blocking work
+on problems that exist only in theory.
+
 ## Severity decision
 
 For findings from ordinary reviews inside the iteration loop, severity is a default signal, not a fixed gate. The orchestrator decides whether a finding blocks completion from its actual impact, evidence, scope, and plan context. Normally critical and major findings block, and minor and info findings do not; the orchestrator can override either default when it gives a concrete reason.

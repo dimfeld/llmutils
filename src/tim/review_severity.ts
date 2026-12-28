@@ -95,3 +95,17 @@ ${REVIEW_SEVERITY_RUBRIC}`;
 export const REVIEW_DUPLICATION_GUIDANCE: string = `## Repeated Defect Classes
 
 When the same defect class appears at multiple locations, report it as ONE finding rather than N separate findings. State the shared root cause and list every location in the issue \`content\`, using the wording "this pattern appears at: <file:line list>". Set \`file\` and \`line\` to the primary instance; the other locations belong in the issue \`content\`.`;
+
+export const REVIEW_HYPOTHETICAL_RISK_GUIDANCE: string = `## Hypothetical Race Conditions and Edge Cases
+
+Do not block work on problems that exist only in theory.
+
+- For each possible bug, give it two scores from 1 to 10: how often it would occur in real use, and how bad the result would be. Put both scores in the finding \`content\`.
+- If the two scores multiplied give less than 5, the finding is non-blocking. Use \`minor\` or \`info\` severity and do not ask for a code change. A finding of this type is only a record of the risk.
+- Before you ask for extra code to guard against a race condition or a security edge case that is unlikely or hypothetical, write these items in the finding, in simple words that a 10-year-old can understand:
+  - The exact sequence of events that causes the problem. Use only events that the code allows today. Do not use events that need a different caller, deployment, or future change.
+  - What goes wrong for the user when it occurs.
+  - How probable it is.
+  - How much complexity the guard code adds.
+- If you cannot give a real sequence of events, do not report the finding as blocking.
+- Do not make the scope of a fix larger to guard against problems that exist only in theory. Suggest the smallest change that fixes the real problem.`;

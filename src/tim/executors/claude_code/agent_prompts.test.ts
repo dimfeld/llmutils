@@ -9,7 +9,11 @@ import {
   buildReviewerCriticalIssuesGuidance,
   FAILED_PROTOCOL_INSTRUCTIONS,
 } from './agent_prompts.ts';
-import { REVIEW_DUPLICATION_GUIDANCE, REVIEW_SEVERITY_GUIDANCE } from '../../review_severity.js';
+import {
+  REVIEW_DUPLICATION_GUIDANCE,
+  REVIEW_HYPOTHETICAL_RISK_GUIDANCE,
+  REVIEW_SEVERITY_GUIDANCE,
+} from '../../review_severity.js';
 
 function countOccurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
@@ -155,6 +159,14 @@ describe('agent_prompts failure protocol integration', () => {
     expect(countOccurrences(guidance, REVIEW_SEVERITY_GUIDANCE)).toBe(1);
     expect(countOccurrences(guidance, REVIEW_DUPLICATION_GUIDANCE)).toBe(1);
     expect(guidance).toContain('## Critical Issues to Flag:');
+  });
+
+  it('buildReviewerCriticalIssuesGuidance includes the hypothetical risk guidance once', () => {
+    const guidance = buildReviewerCriticalIssuesGuidance();
+
+    expect(countOccurrences(guidance, REVIEW_HYPOTHETICAL_RISK_GUIDANCE)).toBe(1);
+    expect(guidance).toContain('## Hypothetical Race Conditions and Edge Cases');
+    expect(guidance).toContain('If the two scores multiplied give less than 5');
   });
 
   it('keeps reviewer-owned guidance independent of contextContent', () => {

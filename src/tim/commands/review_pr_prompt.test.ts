@@ -10,7 +10,11 @@ import {
   type PlanReviewMetadata,
   type ReviewGuideDiffReference,
 } from './review_pr_prompt.js';
-import { REVIEW_SEVERITY_GUIDANCE, REVIEW_DUPLICATION_GUIDANCE } from '../review_severity.js';
+import {
+  REVIEW_SEVERITY_GUIDANCE,
+  REVIEW_DUPLICATION_GUIDANCE,
+  REVIEW_HYPOTHETICAL_RISK_GUIDANCE,
+} from '../review_severity.js';
 
 function countOccurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
@@ -251,6 +255,7 @@ describe('review_pr_prompt', () => {
 
     expect(countOccurrences(prompt, REVIEW_SEVERITY_GUIDANCE)).toBe(1);
     expect(countOccurrences(prompt, REVIEW_DUPLICATION_GUIDANCE)).toBe(1);
+    expect(countOccurrences(prompt, REVIEW_HYPOTHETICAL_RISK_GUIDANCE)).toBe(1);
   });
 
   test('buildStandaloneSimplificationReviewPrompt focuses only on simplification issues', () => {
