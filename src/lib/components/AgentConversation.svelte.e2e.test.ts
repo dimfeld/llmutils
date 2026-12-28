@@ -85,12 +85,12 @@ function show(view: AgentConversationView, sessionHref: string | null = null) {
 }
 
 describe('AgentConversation', () => {
-  test('a report of tim about a session has a label and links', async () => {
+  test('event details and links expand from a compact summary', async () => {
     show(
       conversation({
         messages: [
           {
-            ...message(1, 'event', 'The session needs input. <b>not markup</b>'),
+            ...message(1, 'event', 'The session needs input.\n<b>not markup</b>'),
             attribution: {
               kind: 'needs_input',
               sessionHref: '/projects/all/sessions/s1',
@@ -103,7 +103,11 @@ describe('AgentConversation', () => {
     );
 
     await expect.element(page.getByText('tim: Session needs input')).toBeVisible();
-    await expect.element(page.getByText('<b>not markup</b>')).toBeVisible();
+    const details = document.querySelector('li[data-source="event"] details')!;
+    expect(details.open).toBe(false);
+    await page.getByText('tim: Session needs input').click();
+    expect(details.open).toBe(true);
+    expect(details.querySelector('div')?.textContent).toContain('<b>not markup</b>');
     await expect
       .element(page.getByRole('link', { name: 'Open session' }))
       .toHaveAttribute('href', '/projects/all/sessions/s1');
@@ -111,6 +115,8 @@ describe('AgentConversation', () => {
       .element(page.getByRole('link', { name: 'Open plan' }))
       .toHaveAttribute('href', '/projects/1/plans/p1');
     await expect.element(page.getByText('Event', { exact: true })).toBeVisible();
+    await page.getByText('tim: Session needs input').click();
+    expect(details.open).toBe(false);
   });
 
   beforeEach(() => {

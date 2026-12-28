@@ -111,6 +111,8 @@ A delegated request has no time limit. It stays open while the project agent wai
 
 The agents get reports about sessions, PRs, the inbox, Boardflow, and scheduled tasks. A sleeping agent wakes up. An event of a project goes to its agent when it is enabled, and else to the overseer. You select the categories of the overseer on its page, and those of a project agent in the project settings. A project agent can escalate an event to the overseer. See [events](agent-conversations.md#events).
 
+In the conversation, an event starts as one line. Select the line to show the full event and its links. Select it again to hide the details.
+
 From an event, an agent can start at most one PR fix or CI fix, or delegate one request. It starts no fix when the shepherd bot, draft preparation, or other work already owns the PR. A report never answers a prompt. See [automatic actions](agent-conversations.md#automatic-actions).
 
 ## Notifications

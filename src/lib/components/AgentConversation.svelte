@@ -2,6 +2,7 @@
   import type { AgentEventSettings } from '$tim/agent_events.js';
   import { tick, type Snippet } from 'svelte';
   import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
   import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
@@ -508,52 +509,96 @@
                 ]}
                 data-source={message.source}
               >
-                <div class="mb-0.5 flex gap-2 text-xs">
-                  <span class="font-medium text-foreground">
-                    {message.attribution
-                      ? `tim: ${REPORT_LABELS[message.attribution.kind]}`
-                      : originLabel(message.source)}
-                  </span>
-                  <time class="text-muted-foreground tabular-nums" datetime={message.createdAt}>
-                    {formatMessageTimestamp(message.createdAt)}
-                  </time>
-                  {#if message.attribution?.sessionHref}
-                    <a
-                      href={message.attribution.sessionHref}
-                      class="text-primary underline-offset-2 hover:underline"
+                {#if message.source === 'event'}
+                  <details class="group/event w-full min-w-0 text-sm text-muted-foreground">
+                    <summary
+                      class="flex min-w-0 cursor-pointer items-center gap-2 overflow-hidden text-xs hover:text-foreground"
                     >
-                      Open session
-                    </a>
-                  {/if}
-                  {#if message.attribution?.work}
-                    <a
-                      href={message.attribution.work.href}
-                      class="text-primary underline-offset-2 hover:underline"
-                    >
-                      {message.attribution.work.label}
-                    </a>
-                  {/if}
-                </div>
-                {#if message.source === 'agent'}
-                  <div class="w-full min-w-0 text-[0.9375rem] leading-relaxed">
-                    <MarkdownContent
-                      content={message.content}
-                      class="chat-markdown"
-                      openExternalLinksInNewTab
-                    />
-                  </div>
-                {:else if message.source === 'user'}
-                  <div
-                    class="max-w-[min(85%,42rem)] min-w-0 rounded-2xl rounded-tr-md bg-primary/10 px-4 py-2.5 text-[0.9375rem] leading-relaxed whitespace-pre-wrap dark:bg-primary/35"
-                  >
-                    {message.content}
-                  </div>
+                      <ChevronRight
+                        class="size-3.5 shrink-0 transition-transform group-open/event:rotate-90"
+                        aria-hidden="true"
+                      />
+                      <span class="shrink-0 font-medium text-foreground">
+                        {message.attribution
+                          ? `tim: ${REPORT_LABELS[message.attribution.kind]}`
+                          : originLabel(message.source)}
+                      </span>
+                      <time class="shrink-0 tabular-nums" datetime={message.createdAt}>
+                        {formatMessageTimestamp(message.createdAt)}
+                      </time>
+                      <span class="min-w-0 truncate"
+                        >{message.content.replace(/\s+/g, ' ').trim()}</span
+                      >
+                    </summary>
+                    <div class="mt-1 border-l-2 border-border pl-3 whitespace-pre-wrap">
+                      {message.content}
+                    </div>
+                    {#if message.attribution?.sessionHref || message.attribution?.work}
+                      <div class="mt-1 flex gap-2 pl-3 text-xs">
+                        {#if message.attribution?.sessionHref}
+                          <a
+                            href={message.attribution.sessionHref}
+                            class="text-primary underline-offset-2 hover:underline">Open session</a
+                          >
+                        {/if}
+                        {#if message.attribution?.work}
+                          <a
+                            href={message.attribution.work.href}
+                            class="text-primary underline-offset-2 hover:underline"
+                            >{message.attribution.work.label}</a
+                          >
+                        {/if}
+                      </div>
+                    {/if}
+                  </details>
                 {:else}
-                  <div
-                    class="w-full min-w-0 border-l-2 border-border pl-3 text-sm whitespace-pre-wrap text-muted-foreground"
-                  >
-                    {message.content}
+                  <div class="mb-0.5 flex gap-2 text-xs">
+                    <span class="font-medium text-foreground">
+                      {message.attribution
+                        ? `tim: ${REPORT_LABELS[message.attribution.kind]}`
+                        : originLabel(message.source)}
+                    </span>
+                    <time class="text-muted-foreground tabular-nums" datetime={message.createdAt}>
+                      {formatMessageTimestamp(message.createdAt)}
+                    </time>
+                    {#if message.attribution?.sessionHref}
+                      <a
+                        href={message.attribution.sessionHref}
+                        class="text-primary underline-offset-2 hover:underline"
+                      >
+                        Open session
+                      </a>
+                    {/if}
+                    {#if message.attribution?.work}
+                      <a
+                        href={message.attribution.work.href}
+                        class="text-primary underline-offset-2 hover:underline"
+                      >
+                        {message.attribution.work.label}
+                      </a>
+                    {/if}
                   </div>
+                  {#if message.source === 'agent'}
+                    <div class="w-full min-w-0 text-[0.9375rem] leading-relaxed">
+                      <MarkdownContent
+                        content={message.content}
+                        class="chat-markdown"
+                        openExternalLinksInNewTab
+                      />
+                    </div>
+                  {:else if message.source === 'user'}
+                    <div
+                      class="max-w-[min(85%,42rem)] min-w-0 rounded-2xl rounded-tr-md bg-primary/10 px-4 py-2.5 text-[0.9375rem] leading-relaxed whitespace-pre-wrap dark:bg-primary/35"
+                    >
+                      {message.content}
+                    </div>
+                  {:else}
+                    <div
+                      class="w-full min-w-0 border-l-2 border-border pl-3 text-sm whitespace-pre-wrap text-muted-foreground"
+                    >
+                      {message.content}
+                    </div>
+                  {/if}
                 {/if}
               </li>
             {/each}
