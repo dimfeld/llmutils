@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { getGitRoot, remoteBranchExists } from '../../common/git.js';
+import { getGitRoot, remoteBranchExists, trackJjSessionBookmarks } from '../../common/git.js';
 import { commitAll } from '../../common/process.js';
 import { getLoggerAdapter } from '../../logging/adapter.js';
 import { HeadlessAdapter } from '../../logging/headless_adapter.js';
@@ -495,6 +495,14 @@ export async function handleChatCommand(
 
           if (currentPlanData) {
             await updateWorkspaceDescriptionFromPlan(currentBaseDir, currentPlanData);
+          }
+        }
+
+        if (!workspaceMode && !options.trunk && !directoryChat) {
+          try {
+            await trackJjSessionBookmarks(currentBaseDir);
+          } catch (err) {
+            warn(`Failed to track stack bookmarks in ${currentBaseDir}: ${err as Error}`);
           }
         }
 

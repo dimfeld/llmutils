@@ -178,6 +178,8 @@ In a Jujutsu workspace, setup checks `jj diff` after each `jj new` and removes f
 
 All workspace sync uses origin as the intermediary — branches are always pushed to and pulled from origin rather than directly between workspaces.
 
+Before a session starts in a jj workspace, tim fetches origin and tracks the remote bookmarks on the current bookmark's ancestor and descendant commits. This includes plan agents, chats, and other commands that prepare a workspace. A chat in the current directory does the same. Tim skips this step when there is no origin or the current bookmark is trunk; tracking all descendants of trunk would include unrelated branches. If tracking fails, tim reports a warning and starts the session.
+
 Automatic workspace sync is skipped on trunk or when neither the current branch/bookmark nor
 the stored workspace branch is available. Commands such as `tim chat` can still run in that
 workspace. Changes stay local unless you commit or push them separately.

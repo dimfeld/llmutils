@@ -17,6 +17,7 @@ import {
   isBranchBehindRemoteBase,
   fetchRemoteBranch,
   trackJjStackBookmarks,
+  trackJjSessionBookmarks,
   remoteBranchExists,
   remoteBranchExistsGit,
   remoteBranchExistsJj,
@@ -796,6 +797,12 @@ describe('Git Utilities', () => {
       expect(mergeBase).toBeNull();
     });
 
+    it('skips session bookmark tracking when origin is absent', async () => {
+      if (!(await isJjAvailable())) return;
+      await initJjColocatedRepository(tempDir);
+      await expect(trackJjSessionBookmarks(tempDir)).resolves.toBeUndefined();
+    });
+
     it('tracks origin bookmarks on the PR stack after a partial fetch', async () => {
       if (!(await isJjAvailable())) {
         return;
@@ -825,10 +832,10 @@ describe('Git Utilities', () => {
         'exact:never-track',
       ]);
       await runJj(workspace, ['git', 'fetch', '--remote', 'origin', '--branch', 'feature/head']);
+      await runJj(workspace, ['bookmark', 'track', 'feature/head', '--remote', 'origin']);
       await runJj(workspace, ['new', 'feature/head@origin']);
 
-      await trackJjStackBookmarks(workspace, 'feature/head');
-      await trackJjStackBookmarks(workspace, 'feature/head');
+      await trackJjSessionBookmarks(workspace);
 
       const tracked = await runJjOutput(workspace, [
         'bookmark',
@@ -840,6 +847,20 @@ describe('Git Utilities', () => {
         'if(remote, name ++ "\\n")',
       ]);
       expect(tracked.split('\n').sort()).toEqual(['feature/child', 'feature/head', 'main']);
+      await trackJjStackBookmarks(workspace, 'feature/head');
+
+      await runJj(workspace, ['new', 'main@origin']);
+      await trackJjSessionBookmarks(workspace);
+      const afterTrunk = await runJjOutput(workspace, [
+        'bookmark',
+        'list',
+        '--remote',
+        'origin',
+        '--tracked',
+        '-T',
+        'if(remote, name ++ "\\n")',
+      ]);
+      expect(afterTrunk.split('\n').sort()).toEqual(['feature/child', 'feature/head', 'main']);
     }, 15_000);
 
     it('reports existing remote JJ bookmarks', async () => {

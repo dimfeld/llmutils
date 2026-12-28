@@ -11,6 +11,7 @@ import {
   getWorkingCopyStatus,
   remoteBranchExists,
   stashUncommittedGitChanges,
+  trackJjSessionBookmarks,
 } from '../../common/git.js';
 import { logSpawn } from '../../common/process.js';
 import { error, log, sendStructured, warn } from '../../logging.js';
@@ -669,6 +670,11 @@ export async function setupWorkspace(
         }
 
         baseDir = workspace.path;
+        try {
+          await trackJjSessionBookmarks(baseDir);
+        } catch (err) {
+          warn(`Failed to track stack bookmarks in ${baseDir}: ${err as Error}`);
+        }
         sendStructured({
           type: 'workspace_info',
           timestamp: timestamp(),
@@ -723,6 +729,12 @@ export async function setupWorkspace(
       baseBranchSource: branchContext.baseBranchSource,
       trunkBranch,
     });
+  }
+
+  try {
+    await trackJjSessionBookmarks(baseDir);
+  } catch (err) {
+    warn(`Failed to track stack bookmarks in ${baseDir}: ${err as Error}`);
   }
 
   return {

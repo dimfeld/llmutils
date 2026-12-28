@@ -112,6 +112,7 @@ describe('setupWorkspace', () => {
   test('uses auto-workspace selector and points new workspaces at the workspace plan path', async () => {
     const autoWorkspacePath = path.join(tempDir, 'workspace-auto');
     await fs.mkdir(autoWorkspacePath, { recursive: true });
+    const trackStack = vi.spyOn(git, 'trackJjSessionBookmarks').mockResolvedValue(undefined);
 
     const selectWorkspaceSpy = vi
       .spyOn(WorkspaceAutoSelector.prototype, 'selectWorkspace')
@@ -155,6 +156,7 @@ describe('setupWorkspace', () => {
       fallbackToTrunkOnMissingBase: false,
     });
     expect(result.baseDir).toBe(autoWorkspacePath);
+    expect(trackStack).toHaveBeenCalledWith(autoWorkspacePath);
     expect(result.workspaceTaskId).toBe('task-auto');
     expect(result.isNewWorkspace).toBe(true);
 
@@ -3015,9 +3017,11 @@ describe('setupWorkspace', () => {
   });
 
   test('locks current working directory when no workspace options are provided', async () => {
+    const trackStack = vi.spyOn(git, 'trackJjSessionBookmarks').mockResolvedValue(undefined);
     const result = await setupWorkspace({}, baseDir, planFile, config, 'tim generate');
 
     expect(result.baseDir).toBe(baseDir);
+    expect(trackStack).toHaveBeenCalledWith(baseDir);
     expect(result.planFile).toBe(planFile);
 
     const lock = await WorkspaceLock.getLockInfo(baseDir);

@@ -21,6 +21,7 @@ vi.mock('../plan_repo_root.js', () => ({
 vi.mock('../../common/git.js', () => ({
   getGitRoot: vi.fn(),
   remoteBranchExists: vi.fn(async () => true),
+  trackJjSessionBookmarks: vi.fn(async () => {}),
 }));
 
 vi.mock('../utils/pr_context_gathering.js', () => ({
@@ -105,7 +106,7 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { runWithHeadlessAdapterIfEnabled } from '../headless.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
-import { getGitRoot, remoteBranchExists } from '../../common/git.js';
+import { getGitRoot, remoteBranchExists, trackJjSessionBookmarks } from '../../common/git.js';
 import { checkoutPrBranch } from '../utils/pr_context_gathering.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
 import { commitAll } from '../../common/process.js';
@@ -207,6 +208,7 @@ describe('handleChatCommand', () => {
   test('defaults to claude-code executor and enables terminal input', async () => {
     await handleChatCommand('Help me debug this', {}, {});
 
+    expect(trackJjSessionBookmarks).toHaveBeenCalledWith(originalCwd);
     expect(vi.mocked(buildExecutorAndLog)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(buildExecutorAndLog).mock.calls[0][0]).toBe('claude-code');
     expect(vi.mocked(buildExecutorAndLog).mock.calls[0][1]).toMatchObject({

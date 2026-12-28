@@ -757,6 +757,16 @@ export async function trackJjStackBookmarks(gitRoot: string, branchName?: string
   }
 }
 
+/** Track the current bookmark's stack before a session starts. */
+export async function trackJjSessionBookmarks(gitRoot: string): Promise<void> {
+  if (!(await getUsingJj(gitRoot))) return;
+  const origin = await $`git remote get-url origin`.cwd(gitRoot).quiet().nothrow();
+  if (origin.exitCode !== 0) return;
+  const branch = await getCurrentJujutsuBranch(gitRoot);
+  if (!branch || branch === (await getTrunkBranch(gitRoot))) return;
+  await trackJjStackBookmarks(gitRoot, branch);
+}
+
 /** Check if a branch exists on the remote. Throws on transport/auth errors. */
 export async function remoteBranchExistsGit(gitRoot: string, branchName: string): Promise<boolean> {
   const result = await $`git ls-remote --exit-code --heads origin ${branchName}`
