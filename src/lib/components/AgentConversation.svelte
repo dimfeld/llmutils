@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { AgentEventSettings } from '$tim/agent_events.js';
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
   import type { AgentConversationView } from '#lib/remote/agent_conversations.remote.js';
@@ -120,6 +121,13 @@
   };
 
   let conversationId = $derived(conversation.id);
+  let latestMessageSeq = $derived(conversation.messages.at(-1)?.seq);
+  let lastSeenMessageSeq = $state<number>();
+  let followLatest = $derived.by((): boolean => {
+    void conversationId;
+    return true;
+  });
+  let scrollContainer: HTMLDivElement | undefined = $state();
   // A different conversation has its own draft, also when the text of the two is the same.
   let content = $derived.by(() => {
     void conversationId;
@@ -193,22 +201,32 @@
     }
   }
 
-  /** Follow new messages only while the user is at the bottom. */
-  function keepAtBottom(node: HTMLDivElement): () => void {
-    let atBottom = true;
-    const onScroll = (): void => {
-      atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 50;
-    };
+  function handleScroll(event: Event & { currentTarget: HTMLDivElement }): void {
+    const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+    const atBottom = scrollHeight - scrollTop - clientHeight < 50;
+    if (followLatest && !atBottom) lastSeenMessageSeq = latestMessageSeq;
+    followLatest = atBottom;
+  }
+
+  function scrollToLatest(): void {
+    followLatest = true;
+    if (scrollContainer) scrollContainer.scrollTop = scrollContainer.scrollHeight;
+  }
+
+  // Follow the newest message even when it replaces an older message of the same height.
+  $effect(() => {
+    void latestMessageSeq;
+    const node = scrollContainer;
+    if (node && untrack(() => followLatest)) node.scrollTop = node.scrollHeight;
+  });
+
+  function observeTranscriptSize(node: HTMLDivElement): () => void {
     const observer = new ResizeObserver(() => {
-      if (atBottom) node.scrollTop = node.scrollHeight;
+      if (followLatest) node.scrollTop = node.scrollHeight;
     });
     observer.observe(node);
     if (node.firstElementChild) observer.observe(node.firstElementChild);
-    node.addEventListener('scroll', onScroll);
-    return () => {
-      observer.disconnect();
-      node.removeEventListener('scroll', onScroll);
-    };
+    return () => observer.disconnect();
   }
 
   function updateDraft(value: string): void {
@@ -224,7 +242,10 @@
     try {
       await onSend(id, content);
       onDraftChange(id, '');
-      if (conversationId === id) content = '';
+      if (conversationId === id) {
+        content = '';
+        if (!unavailable) scrollToLatest();
+      }
     } catch (err) {
       sendErrors.set(id, extractRemoteErrorMessage(err));
     } finally {
@@ -473,139 +494,155 @@
         : 'This conversation is not available. Select a different one.'}
     </p>
   {:else}
-    {#key conversation.id}
-      <!-- The focus lets a keyboard user scroll the history. -->
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div
-        class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
-        tabindex="0"
-        role="region"
-        aria-label="Messages"
-        {@attach keepAtBottom}
-      >
-        <div class="mx-auto w-full max-w-4xl px-4 py-4">
-          {#if conversation.hasEarlier}
-            <div class="mb-3 flex justify-center">
-              <button
-                type="button"
-                class="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                onclick={onShowEarlier}
-              >
-                Show earlier messages
-              </button>
-            </div>
-          {/if}
-          {#if conversation.messages.length === 0}
-            <p class="py-8 text-center text-sm text-muted-foreground">
-              No messages yet. Send a message to start the conversation.
-            </p>
-          {/if}
-          <ol class="flex flex-col gap-3">
-            {#each conversation.messages as message (message.seq)}
-              <li
-                class={[
-                  'flex min-w-0 flex-col [overflow-wrap:anywhere]',
-                  message.source === 'user' && 'items-end',
-                ]}
-                data-source={message.source}
-              >
-                {#if message.source === 'event'}
-                  <details class="group/event w-full min-w-0 text-sm text-muted-foreground">
-                    <summary
-                      class="flex min-w-0 cursor-pointer items-center gap-2 overflow-hidden text-xs hover:text-foreground"
-                    >
-                      <ChevronRight
-                        class="size-3.5 shrink-0 transition-transform group-open/event:rotate-90"
-                        aria-hidden="true"
-                      />
-                      <span class="shrink-0 font-medium text-foreground">
+    <div class="relative flex min-h-0 flex-1 flex-col">
+      {#key conversation.id}
+        <!-- The focus lets a keyboard user scroll the history. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div
+          class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+          tabindex="0"
+          role="region"
+          aria-label="Messages"
+          bind:this={scrollContainer}
+          style:overflow-anchor={followLatest ? 'none' : undefined}
+          onscroll={handleScroll}
+          {@attach observeTranscriptSize}
+        >
+          <div class="mx-auto w-full max-w-4xl px-4 py-4">
+            {#if conversation.hasEarlier}
+              <div class="mb-3 flex justify-center">
+                <button
+                  type="button"
+                  class="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onclick={onShowEarlier}
+                >
+                  Show earlier messages
+                </button>
+              </div>
+            {/if}
+            {#if conversation.messages.length === 0}
+              <p class="py-8 text-center text-sm text-muted-foreground">
+                No messages yet. Send a message to start the conversation.
+              </p>
+            {/if}
+            <ol class="flex flex-col gap-3">
+              {#each conversation.messages as message (message.seq)}
+                <li
+                  class={[
+                    'flex min-w-0 flex-col [overflow-wrap:anywhere]',
+                    message.source === 'user' && 'items-end',
+                  ]}
+                  data-source={message.source}
+                >
+                  {#if message.source === 'event'}
+                    <details class="group/event w-full min-w-0 text-sm text-muted-foreground">
+                      <summary
+                        class="flex min-w-0 cursor-pointer items-center gap-2 overflow-hidden text-xs hover:text-foreground"
+                      >
+                        <ChevronRight
+                          class="size-3.5 shrink-0 transition-transform group-open/event:rotate-90"
+                          aria-hidden="true"
+                        />
+                        <span class="shrink-0 font-medium text-foreground">
+                          {message.attribution
+                            ? `tim: ${REPORT_LABELS[message.attribution.kind]}`
+                            : originLabel(message.source)}
+                        </span>
+                        <time class="shrink-0 tabular-nums" datetime={message.createdAt}>
+                          {formatMessageTimestamp(message.createdAt)}
+                        </time>
+                        <span class="min-w-0 truncate"
+                          >{message.content.replace(/\s+/g, ' ').trim()}</span
+                        >
+                      </summary>
+                      <div class="mt-1 border-l-2 border-border pl-3 whitespace-pre-wrap">
+                        {message.content}
+                      </div>
+                      {#if message.attribution?.sessionHref || message.attribution?.work}
+                        <div class="mt-1 flex gap-2 pl-3 text-xs">
+                          {#if message.attribution?.sessionHref}
+                            <a
+                              href={message.attribution.sessionHref}
+                              class="text-primary underline-offset-2 hover:underline"
+                              >Open session</a
+                            >
+                          {/if}
+                          {#if message.attribution?.work}
+                            <a
+                              href={message.attribution.work.href}
+                              class="text-primary underline-offset-2 hover:underline"
+                              >{message.attribution.work.label}</a
+                            >
+                          {/if}
+                        </div>
+                      {/if}
+                    </details>
+                  {:else}
+                    <div class="mb-0.5 flex gap-2 text-xs">
+                      <span class="font-medium text-foreground">
                         {message.attribution
                           ? `tim: ${REPORT_LABELS[message.attribution.kind]}`
                           : originLabel(message.source)}
                       </span>
-                      <time class="shrink-0 tabular-nums" datetime={message.createdAt}>
+                      <time class="text-muted-foreground tabular-nums" datetime={message.createdAt}>
                         {formatMessageTimestamp(message.createdAt)}
                       </time>
-                      <span class="min-w-0 truncate"
-                        >{message.content.replace(/\s+/g, ' ').trim()}</span
-                      >
-                    </summary>
-                    <div class="mt-1 border-l-2 border-border pl-3 whitespace-pre-wrap">
-                      {message.content}
+                      {#if message.attribution?.sessionHref}
+                        <a
+                          href={message.attribution.sessionHref}
+                          class="text-primary underline-offset-2 hover:underline"
+                        >
+                          Open session
+                        </a>
+                      {/if}
+                      {#if message.attribution?.work}
+                        <a
+                          href={message.attribution.work.href}
+                          class="text-primary underline-offset-2 hover:underline"
+                        >
+                          {message.attribution.work.label}
+                        </a>
+                      {/if}
                     </div>
-                    {#if message.attribution?.sessionHref || message.attribution?.work}
-                      <div class="mt-1 flex gap-2 pl-3 text-xs">
-                        {#if message.attribution?.sessionHref}
-                          <a
-                            href={message.attribution.sessionHref}
-                            class="text-primary underline-offset-2 hover:underline">Open session</a
-                          >
-                        {/if}
-                        {#if message.attribution?.work}
-                          <a
-                            href={message.attribution.work.href}
-                            class="text-primary underline-offset-2 hover:underline"
-                            >{message.attribution.work.label}</a
-                          >
-                        {/if}
+                    {#if message.source === 'agent'}
+                      <div class="w-full min-w-0 text-[0.9375rem] leading-relaxed">
+                        <MarkdownContent
+                          content={message.content}
+                          class="chat-markdown"
+                          openExternalLinksInNewTab
+                        />
+                      </div>
+                    {:else if message.source === 'user'}
+                      <div
+                        class="max-w-[min(85%,42rem)] min-w-0 rounded-2xl rounded-tr-md bg-primary/10 px-4 py-2.5 text-[0.9375rem] leading-relaxed whitespace-pre-wrap dark:bg-primary/35"
+                      >
+                        {message.content}
+                      </div>
+                    {:else}
+                      <div
+                        class="w-full min-w-0 border-l-2 border-border pl-3 text-sm whitespace-pre-wrap text-muted-foreground"
+                      >
+                        {message.content}
                       </div>
                     {/if}
-                  </details>
-                {:else}
-                  <div class="mb-0.5 flex gap-2 text-xs">
-                    <span class="font-medium text-foreground">
-                      {message.attribution
-                        ? `tim: ${REPORT_LABELS[message.attribution.kind]}`
-                        : originLabel(message.source)}
-                    </span>
-                    <time class="text-muted-foreground tabular-nums" datetime={message.createdAt}>
-                      {formatMessageTimestamp(message.createdAt)}
-                    </time>
-                    {#if message.attribution?.sessionHref}
-                      <a
-                        href={message.attribution.sessionHref}
-                        class="text-primary underline-offset-2 hover:underline"
-                      >
-                        Open session
-                      </a>
-                    {/if}
-                    {#if message.attribution?.work}
-                      <a
-                        href={message.attribution.work.href}
-                        class="text-primary underline-offset-2 hover:underline"
-                      >
-                        {message.attribution.work.label}
-                      </a>
-                    {/if}
-                  </div>
-                  {#if message.source === 'agent'}
-                    <div class="w-full min-w-0 text-[0.9375rem] leading-relaxed">
-                      <MarkdownContent
-                        content={message.content}
-                        class="chat-markdown"
-                        openExternalLinksInNewTab
-                      />
-                    </div>
-                  {:else if message.source === 'user'}
-                    <div
-                      class="max-w-[min(85%,42rem)] min-w-0 rounded-2xl rounded-tr-md bg-primary/10 px-4 py-2.5 text-[0.9375rem] leading-relaxed whitespace-pre-wrap dark:bg-primary/35"
-                    >
-                      {message.content}
-                    </div>
-                  {:else}
-                    <div
-                      class="w-full min-w-0 border-l-2 border-border pl-3 text-sm whitespace-pre-wrap text-muted-foreground"
-                    >
-                      {message.content}
-                    </div>
                   {/if}
-                {/if}
-              </li>
-            {/each}
-          </ol>
+                </li>
+              {/each}
+            </ol>
+          </div>
         </div>
-      </div>
-    {/key}
+      {/key}
+      {#if !followLatest && latestMessageSeq !== undefined}
+        <button
+          type="button"
+          class="absolute bottom-3 left-1/2 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-xs font-medium text-popover-foreground shadow-md hover:bg-muted pointer-coarse:h-11 pointer-coarse:px-4"
+          onclick={scrollToLatest}
+        >
+          <ArrowDownIcon class="size-4" aria-hidden="true" />
+          {latestMessageSeq !== lastSeenMessageSeq ? 'New messages' : 'Jump to latest'}
+        </button>
+      {/if}
+    </div>
 
     {#if conversation.archived}
       <div

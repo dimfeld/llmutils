@@ -185,6 +185,47 @@ test('refreshes after an update and after a reconnect', async () => {
   expect(refresh).toHaveBeenCalledTimes(2);
 });
 
+test('follows the latest message until the user scrolls up and can jump back', async () => {
+  const messages = Array.from({ length: 30 }, (_, index) => ({
+    ...view.messages[0],
+    seq: index + 1,
+    content: `Message ${index + 1}`,
+  }));
+  loaded.set('', { ...view, messages });
+  render(Page);
+
+  const region = page.getByRole('region', { name: 'Messages' });
+  await expect.element(region).toBeVisible();
+  const transcript = region.element() as HTMLDivElement;
+  // The page test has no app shell to limit the height of the transcript.
+  transcript.style.cssText += '; height: 150px; flex: none; overflow-y: auto;';
+  const atBottom = (): boolean =>
+    transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 1;
+  await expect.poll(atBottom).toBe(true);
+  expect(transcript.scrollTop).toBeGreaterThan(0);
+
+  const append = (seq: number): void => {
+    messages.shift();
+    messages.push({ ...view.messages[0], seq, content: `Message ${seq}` });
+    loaded.set('', { ...view, messages: [...messages] });
+  };
+
+  append(31);
+  await expect.element(page.getByText('Message 31', { exact: true })).toBeVisible();
+  await expect.poll(atBottom).toBe(true);
+
+  transcript.scrollTop = 0;
+  await expect.element(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible();
+  append(32);
+  const jump = page.getByRole('button', { name: 'New messages' });
+  await expect.element(jump).toBeVisible();
+  expect(transcript.scrollTop).toBe(0);
+
+  await jump.click();
+  await expect.poll(atBottom).toBe(true);
+  await expect.element(jump).not.toBeInTheDocument();
+});
+
 test('refreshes the related work for session events', async () => {
   loadedWork.set('conversation-1', relatedWork('conversation-1', 'child chat'));
   render(Page);

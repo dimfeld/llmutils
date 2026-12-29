@@ -1695,7 +1695,9 @@ When you revoke or remove a host in the web interface, the server closes the con
 
 ## Run the runner as a service
 
-The service must have a `PATH` that finds `tim`, `git`, and `jj`. A service does not read your shell profile.
+The web server and the runner use the same session launcher. A session and its workspace setup commands inherit `PATH` from the process that launches them on that host. A workspace `.env` file or a setup command's environment settings can override that value.
+
+launchd and systemd do not read your shell startup files. Set the service's `PATH` to include the directories for `tim`, `git`, `jj`, and the tools your projects use. If workspace setup cannot find `pnpm`, run `command -v pnpm` in a terminal on the runner host. Add the directory from that output to the service's `PATH` and restart the service. If `pnpm` uses Node.js, also add the directory for `node`.
 
 ### macOS (launchd)
 

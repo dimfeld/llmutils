@@ -20,6 +20,8 @@ Both roles can read and change plans, start and follow sessions, plan actions, a
 
 Each agent has one main conversation and any number of task conversations (**New conversation**). Each conversation has its own history, provider thread, and process. All conversations of one agent share its memory and instructions. You cannot rename, close, or delete a conversation.
 
+The conversation follows new messages while you are near the bottom. Scroll up to stay in the history. Select **Jump to latest** or **New messages** to resume following.
+
 ## Enable a project agent
 
 Open **Settings** of the project and turn on **Project Agent**. There you can also select the default agent and model and the [event categories](agent-conversations.md#routing). The values are in the project setting `projectAgent`:
@@ -56,6 +58,8 @@ The overseer and the project agents run on the **web server machine**, never on 
   ```bash
   tim project host-policy my-project required laptop
   ```
+
+- On a runner host, workspace setup uses the runner's `PATH`. If a setup command cannot find a tool, check the runner service's environment. See [Run the runner as a service](runner.md#run-the-runner-as-a-service).
 
 ## Memory and instructions
 
