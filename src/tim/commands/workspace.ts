@@ -26,7 +26,8 @@ import {
   prepareExistingWorkspace,
   runWorkspaceUpdateCommands,
 } from '../workspace/workspace_manager.js';
-import { deleteWorkspace, recordWorkspace } from '../db/workspace.js';
+import { deleteWorkspace, getWorkspaceByPath, recordWorkspace } from '../db/workspace.js';
+import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
 import { getDatabase } from '../db/database.js';
 import {
   formatWorkspacePath,
@@ -78,6 +79,27 @@ import { getLegacyAwareSearchDir } from '../path_resolver.js';
 import { ensureProjectForWorkspace } from '../plan_server/project.js';
 
 const PRIMARY_REMOTE_NAME = 'primary';
+
+function setWorkspacePrimary<T>(workspacePath: string, write: () => T): T {
+  const db = getDatabase();
+  const result = db
+    .transaction((): { value: T; removed: string[] } => {
+      const value = write();
+      const workspace = getWorkspaceByPath(db, workspacePath);
+      if (!workspace) throw new Error(`Workspace not found: ${workspacePath}`);
+      const removed = db
+        .prepare(`UPDATE workspace SET workspace_type = 0, updated_at = ${SQL_NOW_ISO_UTC}
+        WHERE project_id = ? AND workspace_type = 1 AND workspace_path != ?
+        RETURNING workspace_path`)
+        .all(workspace.project_id, workspacePath) as { workspace_path: string }[];
+      return { value, removed: removed.map((row) => row.workspace_path) };
+    })
+    .immediate();
+  for (const removed of result.removed) {
+    log(`Removed primary designation from workspace: ${removed}`);
+  }
+  return result.value;
+}
 
 export type WorkspaceListFormat = 'table' | 'tsv' | 'json';
 
@@ -1040,7 +1062,10 @@ export async function handleWorkspaceAddCommand(
 
       // Apply workspace type to the reused workspace if specified
       if (workspaceType) {
-        patchWorkspaceInfo(reuseResult.workspacePath!, { workspaceType });
+        const applyType = (): WorkspaceInfo =>
+          patchWorkspaceInfo(reuseResult.workspacePath!, { workspaceType });
+        if (workspaceType === 'primary') setWorkspacePrimary(reuseResult.workspacePath!, applyType);
+        else applyType();
       }
     } else {
       if (options.reuse) {
@@ -1069,7 +1094,9 @@ export async function handleWorkspaceAddCommand(
         ...(options.fromBranch && { fromBranch: options.fromBranch }),
         ...(planData && { planData }),
         ...(options.targetDir && { targetDir: options.targetDir }),
-        ...(workspaceType && { workspaceType }),
+        ...(workspaceType && {
+          workspaceType: workspaceType === 'primary' ? 'standard' : workspaceType,
+        }),
       }
     );
 
@@ -1078,6 +1105,11 @@ export async function handleWorkspaceAddCommand(
     }
 
     workspace = createdWorkspace;
+    if (workspaceType === 'primary') {
+      setWorkspacePrimary(workspace.path, () =>
+        patchWorkspaceInfo(workspace!.path, { workspaceType: 'primary' })
+      );
+    }
   }
 
   // Import issue into workspace if --issue was provided
@@ -2002,7 +2034,10 @@ export async function handleWorkspaceUpdateCommand(
   }
 
   // Apply the patch
-  const updated = patchWorkspaceInfo(workspacePath, patch);
+  const updated =
+    workspaceType === 'primary'
+      ? setWorkspacePrimary(workspacePath, () => patchWorkspaceInfo(workspacePath, patch))
+      : patchWorkspaceInfo(workspacePath, patch);
 
   // Display result
   log(chalk.green('Workspace metadata updated'));
@@ -2056,14 +2091,17 @@ export async function handleWorkspaceRegisterCommand(
 
   const taskId = options.name ?? generateAlphanumericId();
 
-  const row = recordWorkspace(db, {
-    projectId: project.id,
-    taskId,
-    workspacePath,
-    branch,
-    name: options.name ?? null,
-    workspaceType: workspaceType ?? 'standard',
-  });
+  const register = () =>
+    recordWorkspace(db, {
+      projectId: project.id,
+      taskId,
+      workspacePath,
+      branch,
+      name: options.name ?? null,
+      workspaceType: workspaceType ?? 'standard',
+    });
+  const row =
+    workspaceType === 'primary' ? setWorkspacePrimary(workspacePath, register) : register();
 
   log(chalk.green('✓ Workspace registered'));
   log(`  Path: ${workspacePath}`);

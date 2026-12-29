@@ -50,6 +50,7 @@ import {
 import { getGitRoot } from '../../common/git.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import { getRepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { log } from '../../logging.js';
 
 let tempDir: string;
 let tasksDir: string;
@@ -361,6 +362,34 @@ describe('workspace update command', () => {
 
     const data = await readTrackingData();
     expect(data[workspaceDir].workspaceType).toBe('primary');
+  });
+
+  test('replaces all other primary workspaces in the same project', async () => {
+    const target = path.join(tempDir, 'target');
+    const old = path.join(tempDir, 'old');
+    const other = path.join(tempDir, 'other');
+    await fs.mkdir(target);
+    await writeTrackingData({
+      [target]: { taskId: 'target', workspacePath: target },
+      [old]: { taskId: 'old', workspacePath: old, workspaceType: 'primary' },
+      [other]: {
+        taskId: 'other',
+        workspacePath: other,
+        workspaceType: 'primary',
+        repositoryId: 'other-repo',
+      },
+    });
+    const { handleWorkspaceUpdateCommand } = await import('./workspace.js');
+    const command = { parent: { parent: { opts: () => ({}) } } } as any;
+    await handleWorkspaceUpdateCommand(target, { primary: true }, command);
+    const data = await readTrackingData();
+    expect(data[target].workspaceType).toBe('primary');
+    expect(data[old].workspaceType).toBe('standard');
+    expect(data[other].workspaceType).toBe('primary');
+    expect(log).toHaveBeenCalledWith(`Removed primary designation from workspace: ${old}`);
+    vi.mocked(log).mockClear();
+    await handleWorkspaceUpdateCommand(target, { primary: true }, command);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Removed primary designation'));
   });
 
   test('removes primary designation when --no-primary is used', async () => {

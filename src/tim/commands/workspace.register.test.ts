@@ -14,6 +14,7 @@ import { findWorkspacesByProjectId } from '../db/workspace.js';
 import { attachPlanServer } from '../plan_server/mode.js';
 import { refreshPlanData } from '../plan_server/refresh.js';
 import { handleWorkspaceRegisterCommand } from './workspace.js';
+import { log } from '../../logging.js';
 
 vi.mock('../../logging.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../logging.js')>();
@@ -93,6 +94,22 @@ describe('tim workspace register', () => {
         .map((workspace) => workspace.workspace_path)
         .toSorted()
     ).toEqual([repoDir, secondDir]);
+  });
+
+  test('registering a primary replaces the existing primary', async () => {
+    await handleWorkspaceRegisterCommand(repoDir, { primary: true }, {} as Command);
+    const secondDir = path.join(tempRoot, 'second-primary');
+    await fs.mkdir(secondDir);
+    await $`git init -b main`.cwd(secondDir).quiet();
+    await $`git remote add origin https://github.com/example/register-repo.git`
+      .cwd(secondDir)
+      .quiet();
+    await handleWorkspaceRegisterCommand(secondDir, { primary: true }, {} as Command);
+    const [project] = listProjects(getDatabase());
+    const rows = findWorkspacesByProjectId(getDatabase(), project.id);
+    expect(rows.find((row) => row.workspace_path === repoDir)?.workspace_type).toBe(0);
+    expect(rows.find((row) => row.workspace_path === secondDir)?.workspace_type).toBe(1);
+    expect(log).toHaveBeenCalledWith(`Removed primary designation from workspace: ${repoDir}`);
   });
 
   describe('on a remote host', () => {

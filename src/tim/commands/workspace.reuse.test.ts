@@ -466,6 +466,11 @@ describe.skipIf(!process.env.SLOW_TESTS)('workspace add --reuse and --try-reuse'
   test('workspace add --primary persists workspaceType on a newly created workspace', async () => {
     const { handleWorkspaceAddCommand } = await import('./workspace.js');
 
+    const previous = path.join(clonesDir, 'previous-primary');
+    await writeTrackingData({
+      [previous]: { taskId: 'previous', workspacePath: previous, workspaceType: 'primary' },
+    });
+
     await handleWorkspaceAddCommand(undefined, { id: 'primary-created', primary: true }, {
       parent: {
         parent: {
@@ -481,6 +486,7 @@ describe.skipIf(!process.env.SLOW_TESTS)('workspace add --reuse and --try-reuse'
 
     expect(createdWorkspace).toBeDefined();
     expect(createdWorkspace?.workspaceType).toBe('primary');
+    expect(data[previous].workspaceType).toBe('standard');
   });
 
   test('workspace add rejects conflicting --primary and --auto flags', async () => {

@@ -551,6 +551,8 @@ tim workspace register --primary
 tim workspace list
 ```
 
+Use `tim workspace update --primary` to change the primary workspace. The `add`, `register`, and `update` commands change any other primary workspace for the project on this host to a standard workspace and report its path.
+
 Create or register execution workspaces as needed:
 
 ```bash
