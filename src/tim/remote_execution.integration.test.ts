@@ -171,10 +171,10 @@ describe('remote execution with real runner and CLI processes', () => {
     });
   }
 
-  /** Launches again while the session of the last step still closes. */
+  /** Launches again while the session of the last step sends results and closes. */
   async function launchWhenFree(type: PlanAction['type']): Promise<ActionLaunchResult> {
     let result = await launch(type);
-    for (let i = 0; i < 100 && result.status === 'already_running'; i++) {
+    for (let i = 0; i < 600 && result.status === 'already_running'; i++) {
       await Bun.sleep(100);
       result = await launch(type);
     }
