@@ -12,6 +12,8 @@ import { startAgentMulti } from '#lib/remote/plan_actions.remote.js';
 import PlanDetailComponent from './PlanDetail.svelte';
 import RunChildrenPanel from './RunChildrenPanel.svelte';
 
+const mockSessions = vi.hoisted(() => new Map());
+
 vi.mock(
   '#lib/remote/launch_state.remote.js',
   () => import('#lib/test-utils/launch_state_mock.svelte.js')
@@ -58,7 +60,7 @@ vi.mock('./CopyButton.svelte', () => ({
 
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
-    sessions: new Map(),
+    sessions: mockSessions,
     onEvent: vi.fn(() => () => {}),
   }),
 }));
@@ -167,7 +169,32 @@ function checkboxFor(planId: number): HTMLInputElement {
 describe('RunChildrenPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSessions.clear();
     mockInvalidateAll.mockResolvedValue();
+  });
+
+  test('allows queueing children while an agent-multi session is active', async () => {
+    mockSessions.set('session-1', {
+      connectionId: 'session-1',
+      status: 'running',
+      sessionInfo: { planUuid: 'epic-uuid', command: 'agent-multi' },
+    });
+    mockStartAgentMulti.mockResolvedValue({ status: 'queued', planId: 350, planIds: [101] });
+    render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({ children: [child('child-a', 101)] }),
+        projectId: '123',
+        autoRunEnabled: true,
+      },
+    });
+    await page.getByRole('checkbox', { name: 'Select plan #101' }).click();
+    await page.getByRole('button', { name: 'Run selected' }).click();
+    await vi.waitFor(() =>
+      expect(mockStartAgentMulti).toHaveBeenCalledWith({
+        epicPlanUuid: 'epic-uuid',
+        childUuids: ['child-a'],
+      })
+    );
   });
 
   test('renders eligible children with row details', async () => {

@@ -1065,6 +1065,52 @@ describe('plan remote actions', () => {
   });
 
   describe('startAgentMulti', () => {
+    test('queues selected children while the epic and a child have active sessions', async () => {
+      const epicUuid = crypto.randomUUID();
+      const childAUuid = crypto.randomUUID();
+      const childBUuid = crypto.randomUUID();
+      seedPlan({ uuid: epicUuid, planId: 2300, epic: true });
+      for (const [uuid, planId] of [
+        [childAUuid, 2301],
+        [childBUuid, 2302],
+      ] as const) {
+        seedPlan({
+          uuid,
+          planId,
+          parentUuid: epicUuid,
+          tasks: [{ title: 'Task', description: 'Pending', done: false }],
+        });
+      }
+      setProjectSetting(currentDb, projectId, AUTO_RUN_SETTING_KEY, {
+        enabled: true,
+        maxConcurrent: 1,
+      });
+      for (const [connectionId, planUuid, command, planId] of [
+        ['epic-session', epicUuid, 'agent-multi', 2300],
+        ['child-session', childAUuid, 'agent', 2301],
+      ] as const) {
+        currentManager.handleWebSocketConnect(connectionId, () => {});
+        currentManager.handleWebSocketMessage(connectionId, {
+          type: 'session_info',
+          command,
+          interactive: false,
+          planId,
+          planUuid,
+          workspacePath: '/tmp/primary-workspace',
+        });
+      }
+
+      await expect(
+        invokeCommand(startAgentMulti, {
+          epicPlanUuid: epicUuid,
+          childUuids: [childAUuid, childBUuid],
+        })
+      ).resolves.toEqual({ status: 'queued', planId: 2300, planIds: [2301, 2302] });
+      expect(getPlanByUuid(currentDb, childAUuid)?.status).toBe('queued');
+      expect(getPlanByUuid(currentDb, childBUuid)?.status).toBe('queued');
+      expect(spawnAgentMultiProcessMock).not.toHaveBeenCalled();
+    });
+
     test('rejects unknown epic plan UUIDs', async () => {
       await expect(
         invokeCommand(startAgentMulti, {

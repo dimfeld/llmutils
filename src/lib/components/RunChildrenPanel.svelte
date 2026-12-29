@@ -1,6 +1,7 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
   import { refreshAll } from '$app/navigation';
+  import { toast } from 'svelte-sonner';
 
   import type {
     ChildExternalDependencyInfo,
@@ -27,6 +28,7 @@
     children,
     externalPlanStatusByUuid,
     tab = 'plans',
+    autoRunEnabled = false,
     onLaunched,
   }: {
     epicPlanUuid: string;
@@ -34,6 +36,7 @@
     children: ChildPlanSummary[];
     externalPlanStatusByUuid: Record<string, ChildExternalDependencyInfo>;
     tab?: string;
+    autoRunEnabled?: boolean;
     onLaunched?: (result: { connectionId?: string; status?: string }) => void;
   } = $props();
 
@@ -137,6 +140,8 @@
         startAgentMulti({ epicPlanUuid, childUuids: validSelectedUuids, ...host.request })
       );
       if (!result) return;
+      if (result.status === 'queued')
+        toast.success('Selected plans queued for automatic execution');
       await refreshAll();
       onLaunched?.(result);
     } finally {
@@ -185,8 +190,7 @@
       disabled={validSelectedUuids.length === 0 ||
         starting ||
         launch.blocked ||
-        host.problem !== null ||
-        host.unsupportedReason !== null}
+        (!autoRunEnabled && (host.problem !== null || host.unsupportedReason !== null))}
       size="xs"
     >
       {#if starting}

@@ -38,7 +38,12 @@ import {
   isEpicWithoutOpenFollowUpItems,
   isWorkComplete,
 } from '$tim/plans/plan_state_utils.js';
-import { getProjectUuidForId, writePlanSetStatus } from '$tim/sync/write_router.js';
+import {
+  addPlanSetScalarToBatch,
+  beginSyncBatch,
+  getProjectUuidForId,
+  writePlanSetStatus,
+} from '$tim/sync/write_router.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 
 // Strict, so that an action cannot drop a provider and start on a host.
@@ -165,8 +170,32 @@ async function loadAgentMultiSelection(
 export const startAgentMulti = command(
   startAgentMultiSchema,
   async ({ epicPlanUuid, childUuids, hostId }) => {
-    const { db } = await getServerContext();
+    const { db, config } = await getServerContext();
     let selection = await loadAgentMultiSelection(db, epicPlanUuid, childUuids);
+
+    const autoRun = parseAutoRunSetting(
+      getProjectSetting(db, selection.epic.projectId, AUTO_RUN_SETTING_KEY)
+    );
+    if (autoRun?.enabled) {
+      const batch = await beginSyncBatch(db, config);
+      const projectUuid = getProjectUuidForId(db, selection.epic.projectId);
+      for (const child of selection.children) {
+        const row = getPlanByUuid(db, child.uuid);
+        if (!row) error(404, `Child plan ${child.planId} not found`);
+        addPlanSetScalarToBatch(batch, projectUuid, {
+          planUuid: child.uuid,
+          field: 'status',
+          value: 'queued',
+          baseRevision: row.revision,
+        });
+      }
+      await batch.commit();
+      return {
+        status: 'queued' as const,
+        planId: selection.epic.planId,
+        planIds: selection.children.map((plan) => plan.planId),
+      };
+    }
 
     const result = await launchAction({
       db,

@@ -1308,11 +1308,12 @@
     </div>
 
     <!-- Run children (epic only) -->
-    {#if canRenderRunChildren && activeSession?.command !== 'agent-multi'}
+    {#if canRenderRunChildren && (autoRunEnabled || activeSession?.command !== 'agent-multi')}
       <RunChildrenPanel
         epicPlanUuid={plan.uuid}
         {projectId}
         {tab}
+        {autoRunEnabled}
         children={plan.children}
         externalPlanStatusByUuid={plan.childExternalDependencyStatuses ?? {}}
       />
