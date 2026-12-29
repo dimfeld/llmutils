@@ -67,7 +67,7 @@
 >
   <!-- readonly and not disabled, so that the focus and the on-screen keyboard stay after a send. -->
   <textarea
-    class="max-h-[min(40dvh,20rem)] min-w-0 flex-1 resize-none self-center bg-transparent py-1.5 text-sm leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none"
+    class="max-h-[min(25dvh,8rem)] min-w-0 flex-1 resize-none self-center overflow-y-auto bg-transparent py-1.5 text-sm leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none sm:max-h-[min(40dvh,20rem)]"
     rows="1"
     {placeholder}
     aria-label={label}
