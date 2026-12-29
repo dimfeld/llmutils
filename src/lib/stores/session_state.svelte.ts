@@ -157,15 +157,7 @@ export class SessionManager {
     return this.sessions.get(this.selectedSessionId) ?? null;
   });
 
-  needsAttention = $derived.by(() => {
-    for (const session of this.sessions.values()) {
-      if (this.hasSessionAttention(session)) {
-        return true;
-      }
-    }
-
-    return false;
-  });
+  needsAttention = $derived(this.hasVisibleSessionAttention(null));
 
   private groupLabel(groupKey: string, projectId: number | null, hostName: string | null): string {
     if (projectId != null) {

@@ -523,10 +523,13 @@ describe('SessionManager.needsAttention', () => {
     );
 
     expect(manager.hasVisibleSessionAttention(null)).toBe(false);
+    expect(manager.needsAttention).toBe(false);
     manager.showOverseerSessions = true;
     expect(manager.hasVisibleSessionAttention(null)).toBe(true);
+    expect(manager.needsAttention).toBe(true);
     expect(manager.hasVisibleSessionAttention(1)).toBe(false);
     manager.showOverseerSessions = false;
+    expect(manager.needsAttention).toBe(false);
     manager.sessions.set(
       'project',
       createSession({
@@ -539,12 +542,14 @@ describe('SessionManager.needsAttention', () => {
       })
     );
     expect(manager.hasVisibleSessionAttention(null)).toBe(true);
+    expect(manager.needsAttention).toBe(true);
     expect(manager.hasVisibleSessionAttention(1)).toBe(true);
     expect(manager.hasVisibleSessionAttention(2)).toBe(false);
     manager.sessions.delete('project');
     manager.acknowledgeSessionAttention('overseer');
     manager.showOverseerSessions = true;
     expect(manager.hasVisibleSessionAttention(null)).toBe(false);
+    expect(manager.needsAttention).toBe(false);
   });
 
   test('returns false when there are no sessions', () => {

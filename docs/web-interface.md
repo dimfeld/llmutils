@@ -1604,9 +1604,9 @@ The web interface is installable as a Progressive Web App, allowing it to run as
 
 When installed as a PWA, the app icon displays a badge dot whenever any session needs user attention. This uses the Badging API (`navigator.setAppBadge()` / `navigator.clearAppBadge()`).
 
-- **Badge shown**: At least one session has `activePrompts.length > 0` (waiting for user input) or `status === 'notification'` (unhandled notification)
-- **Badge cleared**: No sessions need attention
-- `SessionManager.needsAttention` is a `$derived` property that reactively computes attention state across all sessions
+- **Badge shown**: A visible session in any project has an active prompt or an unread notification. Overseer sessions count only when shown in the session list.
+- **Badge cleared**: No visible sessions need attention. Acknowledging a notification clears its attention state; an active prompt still needs attention.
+- `SessionManager.needsAttention` is a `$derived` property that uses the same visibility and attention rules as the Sessions tab, across all projects.
 - A `$effect` in the root layout calls the badge API whenever `needsAttention` changes
 - Feature-detected and silently no-ops when the Badge API is unavailable (non-PWA context, unsupported browser)
 
