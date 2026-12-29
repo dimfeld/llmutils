@@ -1111,6 +1111,44 @@ describe('plan remote actions', () => {
       expect(spawnAgentMultiProcessMock).not.toHaveBeenCalled();
     });
 
+    test('queues only pending children and keeps in-progress and queued children unchanged', async () => {
+      const epicUuid = crypto.randomUUID();
+      const pendingUuid = crypto.randomUUID();
+      const progressUuid = crypto.randomUUID();
+      const queuedUuid = crypto.randomUUID();
+      seedPlan({ uuid: epicUuid, planId: 2310, epic: true });
+      for (const [uuid, planId, status] of [
+        [pendingUuid, 2311, 'pending'],
+        [progressUuid, 2312, 'in_progress'],
+        [queuedUuid, 2313, 'queued'],
+      ] as const) {
+        seedPlan({
+          uuid,
+          planId,
+          status,
+          parentUuid: epicUuid,
+          tasks: [{ title: 'Task', description: 'Pending', done: false }],
+        });
+      }
+      setProjectSetting(currentDb, projectId, AUTO_RUN_SETTING_KEY, {
+        enabled: true,
+        maxConcurrent: 1,
+      });
+      await expect(
+        invokeCommand(startAgentMulti, {
+          epicPlanUuid: epicUuid,
+          childUuids: [pendingUuid, progressUuid, queuedUuid],
+        })
+      ).resolves.toEqual({ status: 'queued', planId: 2310, planIds: [2311] });
+      expect(getPlanByUuid(currentDb, pendingUuid)?.status).toBe('queued');
+      expect(getPlanByUuid(currentDb, progressUuid)?.status).toBe('in_progress');
+      expect(getPlanByUuid(currentDb, queuedUuid)?.status).toBe('queued');
+      await expect(
+        invokeCommand(startAgentMulti, { epicPlanUuid: epicUuid, childUuids: [progressUuid] })
+      ).resolves.toEqual({ status: 'queued', planId: 2310, planIds: [] });
+      expect(getPlanByUuid(currentDb, progressUuid)?.status).toBe('in_progress');
+    });
+
     test('rejects unknown epic plan UUIDs', async () => {
       await expect(
         invokeCommand(startAgentMulti, {

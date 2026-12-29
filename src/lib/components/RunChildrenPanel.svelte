@@ -140,8 +140,13 @@
         startAgentMulti({ epicPlanUuid, childUuids: validSelectedUuids, ...host.request })
       );
       if (!result) return;
-      if (result.status === 'queued')
-        toast.success('Selected plans queued for automatic execution');
+      if (result.status === 'queued') {
+        toast.success(
+          result.planIds.length > 0
+            ? `Queued ${result.planIds.length} pending plan${result.planIds.length === 1 ? '' : 's'} for automatic execution`
+            : 'No pending plans to queue'
+        );
+      }
       await refreshAll();
       onLaunched?.(result);
     } finally {

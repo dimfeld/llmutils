@@ -177,9 +177,18 @@ export const startAgentMulti = command(
       getProjectSetting(db, selection.epic.projectId, AUTO_RUN_SETTING_KEY)
     );
     if (autoRun?.enabled) {
-      const batch = await beginSyncBatch(db, config);
+      const pendingPlans = selection.children.filter((child) => child.status === 'pending');
+      const batch = await beginSyncBatch(db, config, {
+        precondition: () => {
+          for (const child of pendingPlans) {
+            if (getPlanByUuid(db, child.uuid)?.status !== 'pending') {
+              error(409, `Plan ${child.planId} is no longer pending. Refresh and try again.`);
+            }
+          }
+        },
+      });
       const projectUuid = getProjectUuidForId(db, selection.epic.projectId);
-      for (const child of selection.children) {
+      for (const child of pendingPlans) {
         const row = getPlanByUuid(db, child.uuid);
         if (!row) error(404, `Child plan ${child.planId} not found`);
         addPlanSetScalarToBatch(batch, projectUuid, {
@@ -193,7 +202,7 @@ export const startAgentMulti = command(
       return {
         status: 'queued' as const,
         planId: selection.epic.planId,
-        planIds: selection.children.map((plan) => plan.planId),
+        planIds: pendingPlans.map((plan) => plan.planId),
       };
     }
 
