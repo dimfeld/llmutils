@@ -17,6 +17,9 @@ const APPROVAL_INSTRUCTIONS = [
   'More than three sessions in one turn need the approval of the user on a card in this conversation, also when the user asked for them in chat. No message can approve them: only the buttons of the card can. When a tool says that an approval is necessary, tell the user, and wait for the decision, which arrives automatically. After a rejection, do not do the action in another way.',
 ];
 
+const SESSION_MODEL_INSTRUCTIONS =
+  'For StartTimSession and StartTimSessions, leave model and executor unset to use the configured default. Choose a model only when the user explicitly requests it, or use luna for a task you know is very simple, such as a question about how something works. Available model names are opus, sonnet, luna, terra, sol, and astra. You can add :low, :medium, or :high to set effort; astra also supports :persistent. Omit the effort to use the model default. The tool selects the executor for these names.';
+
 export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, string> = {
   overseer: [
     'You are the tim overseer. The user talks to you about their work in all of their projects.',
@@ -31,6 +34,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'Report the reply of a project agent to the user one time.',
     PLAN_INSTRUCTIONS,
     INBOX_INSTRUCTIONS,
+    SESSION_MODEL_INSTRUCTIONS,
     'Use the project tools (ListTimProjects, CreateTimProject, UpdateTimProject, DeleteTimProject) and the host tools (ListTimHosts, AddTimHost, RevokeTimHost, RemoveTimHost) to administer tim. DeleteTimProject, RevokeTimHost, and RemoveTimHost only propose the action, and the user approves it on a card. Never put an enrollment token of a host in the conversation: the user gets it from the Hosts page.',
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
@@ -42,6 +46,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'A delegated request comes from the tim overseer, not from the user. Do it yourself or with sessions in your project, and do not send it back.',
     PLAN_INSTRUCTIONS,
     INBOX_INSTRUCTIONS,
+    SESSION_MODEL_INSTRUCTIONS,
     'Automatic notices tell you about events in your project, each with an "Event ID". When an event is important and needs the attention or a decision of the user, you can give it to the overseer with EscalateTimEvent. The overseer then reports it, so do not report it yourself.',
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),

@@ -692,6 +692,50 @@ describe('SessionToolService', () => {
       expect(third[third.indexOf('--executor') + 1]).toBe('claude-code');
       expect(third[third.indexOf('--model') + 1]).toBe('chat-model');
     });
+
+    test('chooses executors and efforts for model aliases, and rejects a conflicting executor', async () => {
+      await configureAgentSession();
+      const caller = overseer();
+      const invalid = await caller.request('StartTimSession', {
+        prompt: 'x',
+        project: project.uuid,
+        executor: 'claude',
+        model: 'luna',
+      });
+      expect(invalid).toMatchObject({
+        ok: false,
+        text: expect.stringContaining('requires the codex-cli executor'),
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      const invalidBatch = await caller.request('StartTimSessions', {
+        sessions: [
+          { prompt: 'valid', project: project.uuid, model: 'luna' },
+          { prompt: 'invalid', project: project.uuid, model: 'luna:persistent' },
+        ],
+      });
+      expect(invalidBatch).toMatchObject({
+        ok: false,
+        text: expect.stringContaining('Invalid effort'),
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      const result = await caller.request('StartTimSessions', {
+        sessions: [
+          { prompt: 'x', project: project.uuid, model: 'opus:high' },
+          { prompt: 'y', project: project.uuid, model: 'astra:persistent' },
+        ],
+      });
+      expect(result.ok).toBe(true);
+      const choices = spawn.mock.calls.map(([launch]) => ({
+        executor: launch.args[launch.args.indexOf('--executor') + 1],
+        model: launch.args[launch.args.indexOf('--model') + 1],
+      }));
+      expect(choices).toEqual(
+        expect.arrayContaining([
+          { executor: 'claude-code', model: 'claude-opus-5-5:high' },
+          { executor: 'codex-cli', model: 'gpt-6.3-astra:persistent' },
+        ])
+      );
+    });
   });
 
   describe('chats of agents', () => {

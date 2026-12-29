@@ -354,6 +354,28 @@ describe('executeCodexStepViaAppServer', () => {
     expect(harness.connection.close).toHaveBeenCalledTimes(1);
   });
 
+  test('passes the astra persistent effort to the app server turn', async () => {
+    const harness = await createHarness();
+    harness.connection.turnStart.mockImplementationOnce(async () => {
+      harness.connectionHandlers.onNotification?.('turn/completed', {
+        turn: { status: 'completed' },
+      });
+      return { turnId: 'turn-1' };
+    });
+    await harness.executeCodexStepViaAppServer(
+      'do work',
+      '/repo',
+      {},
+      {
+        model: 'gpt-6.3-astra',
+        reasoningLevel: 'persistent',
+      }
+    );
+    expect(harness.connection.turnStart).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'gpt-6.3-astra', effort: 'persistent' })
+    );
+  });
+
   test('treats thread idle status as fallback turn completion in chat sessions', async () => {
     const harness = await createHarness();
 

@@ -63,6 +63,21 @@ The session ID in the tools is the chat ID, or the connection ID when the sessio
 
 The tool uses the same checks and start as `launchChat()`. Thus the host policy of the project applies, and tim never uses a different host. The server resolves the model from the project's config on the server before it starts or queues the session.
 
+The overseer and project agent can select a model for a child chat with `model`. These names also select the executor:
+
+| Name     | Model and default effort | Executor |
+| -------- | ------------------------ | -------- |
+| `opus`   | `claude-opus-5-5:medium` | Claude   |
+| `sonnet` | `sonnet:medium`          | Claude   |
+| `luna`   | `gpt-6-luna:high`        | Codex    |
+| `terra`  | `gpt-6.1-terra:medium`   | Codex    |
+| `sol`    | `gpt-6.2-sol:medium`     | Codex    |
+| `astra`  | `gpt-6.3-astra:low`      | Codex    |
+
+Add `:low`, `:medium`, or `:high` to choose an effort, for example `luna:low`. Astra also accepts `astra:persistent`. The full model names in the table work too. A conflicting explicit executor or an invalid effort for one of these names causes an error before any session starts. Other model names keep the existing behavior.
+
+The agent instructions say to leave the model unset unless the user explicitly requests a model, or the agent knows the task is very simple and chooses Luna. This is an instruction to the agent, not an authorization check. Existing Codex threads keep the instructions from their start; create a new conversation to get this guidance.
+
 **Queued sessions.** When the policy of the project selects a [managed machine provider](runner.md#choose-a-managed-machine) and no host is given, the chat waits in the queue. `StartTimSession` returns the session ID and says that the session is queued. `ListTimSessions` shows it as `queued`. Until it starts, the other tools refuse the session ID with a message that it has not started yet. The parent gets a notice when a queued child does not start, for example after a cancel.
 
 A host can fail to confirm a start in time. The tool then returns the session ID and says that the start is not confirmed, because the session can still appear.

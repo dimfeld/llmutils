@@ -56,6 +56,8 @@ agentSession:
 
 You can also set it in the global config. Explicit executor and model arguments in a session request take precedence. Without this setting, sessions use the existing chat options. This setting does not change the agent conversation or its research subagents. See [session tools](session-tools.md#tools).
 
+The overseer and project agent can also choose a model for a session when you request one. For a task that the agent knows is very simple, it can choose Luna. Otherwise it uses the configured default. You can request names such as `opus`, `luna:low`, or `astra:persistent`; tim selects the executor. See the [model names and default efforts](session-tools.md#tools). A new conversation gets these instructions.
+
 The process of an agent does not stop as idle while a turn runs, a prompt or an approval waits, a session that it started still works, or a research subagent runs. See [idle stop](agent-conversations.md#idle-stop).
 
 ## Where the agents run

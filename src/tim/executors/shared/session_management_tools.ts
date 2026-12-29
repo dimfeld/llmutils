@@ -122,7 +122,15 @@ export const startSessionArgumentsSchema = z
       .optional()
       .describe('Host ID or name. Without it, the host policy of the project selects the host'),
     executor: z.enum(['claude', 'codex']).optional(),
-    model: z.string().trim().min(1).max(200).optional(),
+    model: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        'Optional model. Agent conversations can use opus, sonnet, luna, terra, sol, or astra, with an optional effort suffix such as luna:low. The executor is selected automatically for these names.'
+      ),
     title: z
       .string()
       .trim()

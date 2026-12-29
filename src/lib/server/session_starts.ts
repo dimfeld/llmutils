@@ -1,5 +1,6 @@
 import type * as z from 'zod/v4';
 
+import { resolveAgentSessionModel } from '$tim/agent_session_models.js';
 import type { ApprovalTarget } from '$tim/db/agent_approval.js';
 import { getHost, resolveHostReference } from '$tim/db/host.js';
 import { getLaunchedChat } from '$tim/db/launched_chat.js';
@@ -62,14 +63,18 @@ export async function resolveSessionStart(
     : loadChatExecutorOptionsForProject(db, project?.id ?? 'all'));
   const executorName =
     args.executor && (args.executor === 'claude' ? ClaudeCodeExecutorName : CodexCliExecutorName);
+  const selectedModel = agent ? resolveAgentSessionModel(args.model) : null;
+  if (selectedModel && executorName && selectedModel.executor !== executorName) {
+    throw new Error(`Model ${args.model} requires the ${selectedModel.executor} executor.`);
+  }
   const candidates = options.filter((o) => !executorName || o.executor === executorName);
   const option = candidates.find((o) => args.model && o.model === args.model) ?? candidates[0];
   return {
     projectUuid: project?.uuid ?? null,
     directory: project ? null : (args.directory ?? null),
     hostId,
-    executor: executorName ?? option?.executor ?? ClaudeCodeExecutorName,
-    model: args.model ?? option?.model ?? null,
+    executor: selectedModel?.executor ?? executorName ?? option?.executor ?? ClaudeCodeExecutorName,
+    model: selectedModel?.model ?? args.model ?? option?.model ?? null,
     prompt: args.prompt,
     title: args.title ?? null,
   };

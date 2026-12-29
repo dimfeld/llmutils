@@ -19,10 +19,13 @@ export function parseCodexModel(model: string | undefined): {
 
   const modelName = model.slice(0, separatorIndex);
   const effort = model.slice(separatorIndex + 1);
+  if (effort === 'persistent' && modelName === 'gpt-6.3-astra') {
+    return { model: modelName, reasoningLevel: effort };
+  }
   const parsedEffort = codexReasoningLevelSchema.safeParse(effort);
   if (!modelName || !parsedEffort.success) {
     throw new Error(
-      `Invalid Codex model reasoning effort in "${model}". Use one of: low, medium, high, xhigh, max.`
+      `Invalid Codex model reasoning effort in "${model}". Use low, medium, high, xhigh, or max; gpt-6.3-astra also supports persistent.`
     );
   }
 

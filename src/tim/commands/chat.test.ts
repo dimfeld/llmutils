@@ -331,6 +331,8 @@ describe('handleChatCommand', () => {
           await fs.writeFile(index, '- [Color](color.md) — the color is blue\n');
           expect(await instructions()).toContain('the color is blue');
           expect(await instructions()).toContain('tim overseer');
+          expect(await instructions()).toContain('only when the user explicitly requests it');
+          expect(await instructions()).toContain('astra also supports :persistent');
 
           await fs.writeFile(index, '- [Color](color.md) — the color is green\n');
           const corrected = await instructions();

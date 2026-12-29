@@ -1576,6 +1576,8 @@ agentSession:
 
 An explicit executor or model in the session request takes precedence. This does not change the model of the overseer or project agent conversation.
 
+Ask the overseer or project agent to use `opus`, `sonnet`, `luna`, `terra`, `sol`, or `astra` for a chat session. Add an effort such as `luna:low` or `astra:persistent`; tim selects the executor. The agent can also choose Luna for a task it knows is very simple. See the [model choices and defaults](docs/session-tools.md#tools).
+
 Add `chatPrompts` to show saved prompts on the left side of the Chat dialog. When you click a
 prompt, its text replaces the text in the initial prompt field, so that you can edit it before
 you start the session. You can set `chatPrompts` in the global config and in the project config.
