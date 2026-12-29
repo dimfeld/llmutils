@@ -65,7 +65,7 @@ The process of an agent does not stop as idle while a turn runs, a prompt or an 
 The overseer and the project agents run on the **web server machine**, never on a runner host. The host policy of a project has no effect on the agent process.
 
 - A project agent works in the primary workspace of its project on the server, when that directory exists. Else it works in its own directory. It uses that checkout without a lock, so it can change the same files as you or another session.
-- The sessions and actions that an agent **starts** follow the [host policy](runner.md) of the project, the same as launches from the web pages. When the policy requires a host and it is offline, nothing starts. tim does not use a different host. For example:
+- The sessions and actions that an agent **starts** follow the [host policy](runner.md) of the project, the same as launches from the web pages. A plan action uses the [saved host of the plan](runner.md#project-locations-and-host-policy) first, when it has one. When the selected host is offline, nothing starts. tim does not use a different host. For example:
 
   ```bash
   tim project host-policy my-project required laptop

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { clearConfigCache } from '$tim/configLoader.js';
 import { closeDatabaseForTesting, getDatabase, openDatabase } from '$tim/db/database.js';
+import { createRunnerHost, deleteHost } from '$tim/db/host.js';
 import {
   getPlanByUuid,
   getPlanDependenciesByUuid,
@@ -15,6 +16,7 @@ import {
 } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
+import { HOST_POLICY_SETTING_KEY } from '$tim/projects/host_policy.js';
 import { AUTO_RUN_SETTING_KEY } from '$tim/auto_run/settings.js';
 import { materializePlan, resolveOrCreateProjectContext } from '$tim/plan_materialize.js';
 import { readPlanFile, writePlanFile } from '$tim/plans.js';
@@ -663,6 +665,61 @@ describe('updatePlanMetadataFromWeb', () => {
       'plan.add_tag',
       'plan.remove_tag',
     ]);
+  });
+
+  test('sets and clears a registered offline plan host through sync writes', async () => {
+    createRunnerHost(db, { hostId: 'plan-laptop', name: 'Plan laptop' });
+
+    await updatePlanMetadataFromWeb(db, { projectId, planUuid, hostId: 'plan-laptop' });
+    expect(getPlanByUuid(db, planUuid)?.host_id).toBe('plan-laptop');
+
+    await updatePlanMetadataFromWeb(db, { projectId, planUuid, hostId: null });
+    expect(getPlanByUuid(db, planUuid)?.host_id).toBeNull();
+    expect(syncOperationRows()).toEqual([
+      { operation_type: 'plan.set_scalar' },
+      { operation_type: 'plan.set_scalar' },
+    ]);
+  });
+
+  test('allows other edits when an unchanged saved host was removed', async () => {
+    createRunnerHost(db, { hostId: 'removed-plan-laptop', name: 'Removed laptop' });
+    await updatePlanMetadataFromWeb(db, {
+      projectId,
+      planUuid,
+      hostId: 'removed-plan-laptop',
+    });
+    deleteHost(db, 'removed-plan-laptop');
+
+    await updatePlanMetadataFromWeb(db, {
+      projectId,
+      planUuid,
+      title: 'Updated with old host link',
+      hostId: 'removed-plan-laptop',
+    });
+
+    expect(getPlanByUuid(db, planUuid)).toMatchObject({
+      title: 'Updated with old host link',
+      host_id: 'removed-plan-laptop',
+    });
+  });
+
+  test('rejects a saved host that conflicts with the current required policy', async () => {
+    createRunnerHost(db, { hostId: 'plan-laptop-required-check', name: 'Plan laptop' });
+    createRunnerHost(db, { hostId: 'required-host', name: 'Required host' });
+    setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, {
+      mode: 'required',
+      hostId: 'required-host',
+    });
+
+    await expect(
+      updatePlanMetadataFromWeb(db, {
+        projectId,
+        planUuid,
+        hostId: 'plan-laptop-required-check',
+      })
+    ).rejects.toMatchObject({ field: 'hostId' });
+    await updatePlanMetadataFromWeb(db, { projectId, planUuid, hostId: 'required-host' });
+    expect(getPlanByUuid(db, planUuid)?.host_id).toBe('required-host');
   });
 
   test('rejects queueing a plan that is not planned or simple', async () => {

@@ -70,9 +70,7 @@
           onchange={(event) => {
             const value = event.currentTarget.value;
             // No choice means the target of the policy.
-            const isPolicyProvider =
-              policyProvider && value === providerOptionValue(policyProvider.provider);
-            host.choose(isPolicyProvider ? null : value || null);
+            host.choose(value || null);
           }}
         >
           {#if !host.selectedHost && !selectedProvider}
@@ -105,9 +103,9 @@
     {#if host.required && !compact}
       <span class="text-muted-foreground">
         {#if host.requiredHostId !== null}
-          This project requires host {host.hostName ?? host.requiredHostId}.
+          This project requires host {host.requiredHostName ?? host.requiredHostId}.
         {:else}
-          This project requires {host.hostName}.
+          This project requires {host.requiredHostName}.
         {/if}
       </span>
     {/if}

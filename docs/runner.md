@@ -1031,7 +1031,7 @@ An image that a remote session shows is in the image cache of the remote machine
 
 ### Server features for remote sessions
 
-- The plan actions of the session page, for example **Run Agent**, are also available for remote sessions. They start on the [host choice of the page](web-interface.md#host-choice-for-actions), by default the host of the project policy, which can be a different host from the host of the session.
+- The plan actions of the session page, for example **Run Agent**, are also available for remote sessions. They start on the [host choice of the page](web-interface.md#host-choice-for-actions), by default the [saved host of the plan or the host of the project policy](#project-locations-and-host-policy), which can be a different host from the host of the session.
 - The **auto-run** scheduler counts running plans from the session manager, on all hosts. Active and host offline sessions count. So the scheduler does not start a plan again while it runs on any host. See [Background work](#background-work).
 - The session list and the session detail show a host badge for remote sessions only.
 
@@ -1046,13 +1046,21 @@ Project chats (from the **New Chat** dialog, from the Triage tab, and from the `
 
 ### Project locations and host policy
 
-The `hostPolicy` project setting controls where the launches of a project run (see [database.md](database.md#project-host-locations) for the stored value):
+The `hostPolicy` project setting controls where launches of a project run when no plan or user choice selects a host (see [database.md](database.md#project-host-locations) for the stored value):
 
 - `any` (the default): a launch without a host choice uses the server.
 - `default`: a launch without a host choice uses the policy host. The user can choose another host.
 - `required`: launches always use the policy host. The server refuses a request for another host.
 
 A `default` or `required` policy can name a [managed machine provider](#choose-a-managed-machine) in place of a host.
+
+**Development host of a plan.** A plan can save a host, for example a Mac for the iOS work of a project that usually runs on a Linux server. Set it on the create or edit page of the plan, or with `hostId` in the plan file. Clear it to use the project policy again. For plan actions and automatic plan execution, the order is: the choice for this launch, the saved host of the plan, the project policy.
+
+- The saved host replaces a `default` policy, also one that names a provider. It does not replace a `required` policy: when the two are different, the server refuses the launch.
+- The web form accepts only a registered host that the policy permits, and never the host of a managed machine. An edit of the plan file does not have these checks, so an incorrect ID causes a refusal only at the launch.
+- The connection and the project location are checked only at the launch. The plan keeps the ID when the host is removed. Launches are then refused until you change or clear it. They never go to another host.
+- **Run Children** without automatic plan execution is one `agent-multi` run on one host: the host that you select in the **Host** field, or else the host of the project policy. The saved hosts of the epic and of its children have no effect, although the **Host** field shows the saved host of the epic. With automatic plan execution, each child is queued and runs on its own saved host.
+- `tim` commands that you start in a terminal run on that machine and ignore the saved host. Chats from the **New Chat** dialog and actions on PR pages use only the project policy.
 
 Set the policy in the **Hosts** section of the project settings page, or with `tim project host-policy` on the server machine. The New Chat dialog preselects the policy host (see [web-interface.md](web-interface.md#new-chat-on-a-host)). Both the settings page and `tim project show` list the locations. The settings page can also set up and remove locations on runner hosts (see [Project setup](#project-setup)).
 
@@ -1073,7 +1081,7 @@ The plan and PR buttons of the web interface start their command on the server o
 | Plan   | Generate, Run Agent, Run Children (`agent-multi`), Chat, Review, Autoreview, Review Guide, Proof, Proof Fix, Shell, Rebase, Merge, Update Docs, Create PR, Split PR, Upload Artifacts, Fix PR comments, and Fix CI. |
 | PR     | Chat, Fix, Fix CI, Decide, Rebase, Shell, Autoreview, and Review Guide.                                                                                                                                             |
 
-The host choice comes from the page (see [web-interface.md](web-interface.md#host-choice-for-actions)) or from the host policy. There is no fallback to a different host.
+The host choice comes from the page (see [web-interface.md](web-interface.md#host-choice-for-actions)), the [saved host of the plan](#project-locations-and-host-policy), or the host policy, in this order. There is no fallback to a different host.
 
 **Code between hosts.** Each host has its own checkout and workspaces. Code moves only through `origin`. Work that a host did not push stays on that host. When a push fails, the command fails, shows the error, and keeps the changes in the workspace. See [multi-workspace-workflow.md](multi-workspace-workflow.md#work-on-more-than-one-host).
 
@@ -1103,7 +1111,7 @@ An `unknown` launch ends by a late result, a session, or a job of the launch. Th
 
 #### Background work
 
-**Automatic plan execution** starts `tim agent` on the host of the project policy. The runner needs the `launch-actions` capability. When the host is offline or cannot be used, the plans stay queued. The scheduler follows each run by the job with its launch ID. A run of a runner host keeps its slot while the host is offline. A plan goes to `needs_attention` only after a confirmed start failure, or when its run ended and the plan is still `queued` or `in_progress`.
+**Automatic plan execution** starts `tim agent` on each plan's saved host, or on the project policy host when the plan has no saved host. The runner needs the `launch-actions` capability. When a plan's selected host is offline or cannot be used, that plan stays queued and does not use an available concurrency slot. The scheduler checks the saved route again before it reserves a launch. It follows each run by the job with its launch ID. A run of a runner host keeps its slot while the host is offline. A plan goes to `needs_attention` only after a confirmed start failure, or when its run ended and the plan is still `queued` or `in_progress`.
 
 **Draft preparation** runs each step (review, fix, and proof) on the host of the agent run while the policy permits it and the host has the project. If not, it uses the host of the policy. It waits for an offline host. A runner needs the `draft-review` capability. The review starts at most 2 times in one preparation. A fix or proof run must record its job in 5 minutes.
 

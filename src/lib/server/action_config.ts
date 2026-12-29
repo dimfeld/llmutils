@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import type { ManagedMachineProvider } from '$tim/configSchema.js';
 import { getProjectById } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
+import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { toActionConfig, type ActionConfig } from '$tim/launch/action_config.js';
@@ -13,6 +14,7 @@ import type { RunnerHub } from './runner_hub.js';
 
 export interface GetActionConfigOptions {
   projectId: number;
+  planUuid?: string;
   /** Omit for the host that the project policy selects. */
   hostId?: string | null;
   /** A managed machine provider as the target, instead of a host. */
@@ -57,9 +59,14 @@ export async function getActionConfig(
   db: Database,
   hub: RunnerHub | null,
   client: RemoteLaunchClient | null,
-  { projectId, hostId, provider }: GetActionConfigOptions
+  { projectId, planUuid, hostId, provider }: GetActionConfigOptions
 ): Promise<HostActionConfig | { host: null; config: ActionConfig | null }> {
-  if (provider || (!hostId && 'provider' in getProjectHostPolicy(db, projectId))) {
+  const plan = planUuid ? getPlanByUuid(db, planUuid) : null;
+  if (planUuid && (!plan || plan.project_id !== projectId)) {
+    throw new Error(`Plan ${planUuid} does not belong to project ${projectId}.`);
+  }
+  const effectiveHostId = hostId ?? (!provider ? (plan?.host_id ?? undefined) : undefined);
+  if (provider || (!effectiveHostId && 'provider' in getProjectHostPolicy(db, projectId))) {
     const path = getPrimaryWorkspacePath(db, projectId);
     return {
       host: null,
@@ -70,7 +77,7 @@ export async function getActionConfig(
   }
   const host = selectLaunchHost(db, hub, {
     projectId,
-    requestedHostId: hostId,
+    requestedHostId: effectiveHostId,
     acceptsHost: true,
   });
   return { host, config: await loadHostActionConfig(db, client, projectId, host) };

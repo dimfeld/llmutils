@@ -9,6 +9,7 @@ import {
   updatePlanMetadataFromWeb,
 } from '#lib/server/plan_metadata.js';
 import { getServerContext } from '#lib/server/init.js';
+import { planHostIdSchema } from '$tim/planSchema.js';
 
 const planMetadataFieldsSchema = z.object({
   title: z.string().nullable().optional(),
@@ -22,6 +23,7 @@ const planMetadataFieldsSchema = z.object({
   parentUuid: z.string().nullable().optional(),
   basePlanUuid: z.string().nullable().optional(),
   dependencyUuids: z.array(z.string()).optional(),
+  hostId: planHostIdSchema.nullable().optional(),
 });
 
 const createPlanSchema = planMetadataFieldsSchema.extend({

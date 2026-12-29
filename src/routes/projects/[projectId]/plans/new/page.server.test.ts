@@ -10,6 +10,7 @@ describe('projects/[projectId]/plans/new/+page.server', () => {
       } as never)
     ).resolves.toEqual({
       numericProjectId: 42,
+      hostChoices: [],
     });
   });
 

@@ -25,6 +25,7 @@ export interface PlanRow {
   status: PlanSchema['status'];
   priority: 'low' | 'medium' | 'high' | 'urgent' | 'maybe' | null;
   branch: string | null;
+  host_id: string | null;
   simple: number | null;
   tdd: number | null;
   discovered_from: number | null;
@@ -148,6 +149,7 @@ export interface UpsertPlanInput {
   status?: PlanSchema['status'];
   priority?: 'low' | 'medium' | 'high' | 'urgent' | 'maybe' | null;
   branch?: string | null;
+  hostId?: string | null;
   simple?: boolean | null;
   tdd?: boolean | null;
   discoveredFrom?: number | null;
@@ -369,12 +371,12 @@ export function writePlanStateInTransaction(db: Database, state: PlanState): voi
     `
       INSERT INTO plan (
         uuid, project_id, plan_id, title, goal, note, details, status, priority,
-        branch, simple, tdd, discovered_from, issue, pull_request, assigned_to,
+        branch, host_id, simple, tdd, discovered_from, issue, pull_request, assigned_to,
         base_branch, base_commit, base_change_id, temp, docs, changed_files,
         plan_generated_at, review_issues, docs_updated_at, lessons_applied_at,
         structural_review_at,
         parent_uuid, base_plan_uuid, epic, revision, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(uuid) DO UPDATE SET
         project_id = excluded.project_id,
@@ -386,6 +388,7 @@ export function writePlanStateInTransaction(db: Database, state: PlanState): voi
         status = excluded.status,
         priority = excluded.priority,
         branch = excluded.branch,
+        host_id = excluded.host_id,
         simple = excluded.simple,
         tdd = excluded.tdd,
         discovered_from = excluded.discovered_from,
@@ -421,6 +424,7 @@ export function writePlanStateInTransaction(db: Database, state: PlanState): voi
     plan.status,
     plan.priority,
     plan.branch,
+    plan.host_id,
     plan.simple,
     plan.tdd,
     plan.discovered_from,
@@ -498,6 +502,7 @@ type PlanWriteValues = {
   status: PlanSchema['status'];
   priority: 'low' | 'medium' | 'high' | 'urgent' | 'maybe' | null;
   branch: string | null;
+  host_id: string | null;
   simple: number | null;
   tdd: number | null;
   discovered_from: number | null;
@@ -531,6 +536,7 @@ function planWriteValues(projectId: number, input: UpsertPlanInput): PlanWriteVa
     status: input.status ?? 'pending',
     priority: input.priority ?? null,
     branch: input.branch ?? null,
+    host_id: input.hostId ?? null,
     simple: typeof input.simple === 'boolean' ? (input.simple ? 1 : 0) : null,
     tdd: typeof input.tdd === 'boolean' ? (input.tdd ? 1 : 0) : null,
     discovered_from: input.discoveredFrom ?? null,
@@ -599,6 +605,7 @@ export function upsertPlanInTransaction(
         status,
         priority,
         branch,
+        host_id,
         simple,
         tdd,
         discovered_from,
@@ -623,7 +630,7 @@ export function upsertPlanInTransaction(
         created_at,
         updated_at
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         COALESCE(?, ${SQL_NOW_ISO_UTC}), COALESCE(?, ${SQL_NOW_ISO_UTC})
       )
@@ -639,6 +646,7 @@ export function upsertPlanInTransaction(
       values.status,
       values.priority,
       values.branch,
+      values.host_id,
       values.simple,
       values.tdd,
       values.discovered_from,
@@ -677,6 +685,7 @@ export function upsertPlanInTransaction(
         status = ?,
         priority = ?,
         branch = ?,
+        host_id = ?,
         simple = ?,
         tdd = ?,
         discovered_from = ?,
@@ -711,6 +720,7 @@ export function upsertPlanInTransaction(
       values.status,
       values.priority,
       values.branch,
+      values.host_id,
       values.simple,
       values.tdd,
       values.discovered_from,

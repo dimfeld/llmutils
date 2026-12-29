@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { RunnerTestServer } from '#lib/test-utils/runner_connection.js';
 import { openDatabase } from '$tim/db/database.js';
 import { deleteHost } from '$tim/db/host.js';
+import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
@@ -146,5 +147,67 @@ describe('getActionConfig', () => {
     setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, { mode: 'any' });
     deleteHost(db, 'desk');
     await expect(get('desk')).rejects.toThrow('Host desk does not exist.');
+  });
+
+  test('uses a linked plan host before a default provider policy', async () => {
+    const laptop = await makeCheckout('linked-plan-laptop', 'developmentWorkflow: trunk-based\n');
+    await connectRunner('laptop', laptop);
+    setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, {
+      mode: 'default',
+      provider: 'sprites',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'linked-plan',
+      planId: 1,
+      title: 'Run on laptop',
+      hostId: 'laptop',
+    });
+
+    const result = await getActionConfig(db, server.hub, server.client, {
+      projectId,
+      planUuid: 'linked-plan',
+    });
+
+    expect(result.host).toMatchObject({ kind: 'runner', path: laptop });
+    expect(result.config).toMatchObject({ developmentWorkflow: 'trunk-based' });
+  });
+
+  test('reports a policy conflict instead of loading settings from a stale plan host', async () => {
+    server.addHost('required-desk', 'Required desk');
+    setProjectSetting(db, projectId, HOST_POLICY_SETTING_KEY, {
+      mode: 'required',
+      hostId: 'required-desk',
+    });
+    nonSyncedUpsertPlan(db, projectId, {
+      uuid: 'conflicting-plan',
+      planId: 2,
+      title: 'Saved on laptop',
+      hostId: 'laptop',
+    });
+
+    await expect(
+      getActionConfig(db, server.hub, server.client, {
+        projectId,
+        planUuid: 'conflicting-plan',
+      })
+    ).rejects.toThrow('must run on host Required desk');
+  });
+
+  test('refuses a plan UUID from another project', async () => {
+    const otherProjectId = getOrCreateProject(db, 'github.com__acme__other', {
+      origin: 'created',
+    }).id;
+    nonSyncedUpsertPlan(db, otherProjectId, {
+      uuid: 'foreign-plan',
+      planId: 1,
+      title: 'Other project plan',
+    });
+
+    await expect(
+      getActionConfig(db, server.hub, server.client, {
+        projectId,
+        planUuid: 'foreign-plan',
+      })
+    ).rejects.toThrow('does not belong to project');
   });
 });

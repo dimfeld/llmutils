@@ -8,6 +8,8 @@ import {
   getPlanTagsByUuid,
   type PlanRow,
 } from '$tim/db/plan.js';
+import { getHost } from '$tim/db/host.js';
+import { listManagedHostIds } from '$tim/db/managed_machine.js';
 import { getProjectSetting } from '$tim/db/project_settings.js';
 import {
   getProjectById,
@@ -43,6 +45,7 @@ import {
 } from '$tim/sync/write_router.js';
 import { generatePlanTitle } from '$tim/title_generation.js';
 import { validateTags } from '$tim/utils/tags.js';
+import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
 import { getPreferredProjectGitRoot } from '$tim/workspace/workspace_info.js';
 import { PlanMetadataValidationError, type PlanMetadataErrorKind } from './plan_metadata_errors.js';
 
@@ -64,6 +67,7 @@ export interface WebPlanMetadataInput {
   parentUuid?: string | null;
   basePlanUuid?: string | null;
   dependencyUuids?: string[];
+  hostId?: string | null;
 }
 
 export interface NormalizePlanMetadataOptions {
@@ -84,6 +88,7 @@ export interface NormalizedPlanMetadataInput {
   parentUuid?: string | null;
   basePlanUuid?: string | null;
   dependencyUuids?: string[];
+  hostId?: string | null;
 }
 
 export interface CreatePlanFromWebInput extends WebPlanMetadataInput {
@@ -342,6 +347,7 @@ export async function normalizeWebPlanMetadataInput(
 ): Promise<NormalizedPlanMetadataInput> {
   const config = options.effectiveConfig ?? (await loadProjectEffectiveConfig(db, projectId));
   const references = resolvePlanMetadataReferences(db, projectId, input, options);
+  const hostId = normalizePlanHostId(db, projectId, input.hostId);
 
   return {
     title: normalizePlanTitle(input.title),
@@ -356,7 +362,40 @@ export async function normalizeWebPlanMetadataInput(
     basePlanUuid:
       references.basePlan === undefined ? undefined : (references.basePlan?.uuid ?? null),
     dependencyUuids: references.dependencies?.map((dependency) => dependency.uuid),
+    ...(hostId === undefined ? {} : { hostId }),
   };
+}
+
+function normalizePlanHostId(
+  db: Database,
+  projectId: number,
+  hostId: string | null | undefined
+): string | null | undefined {
+  if (hostId === undefined || hostId === null) return hostId;
+  const normalized = hostId.trim();
+  if (!normalized) return null;
+
+  const host = getHost(db, normalized);
+  if (!host) {
+    fail('invalid_reference', `Host ${normalized} does not exist`, 'hostId');
+  }
+  if (listManagedHostIds(db).has(normalized)) {
+    fail('invalid_reference', `Host ${host.name} is reserved for managed launches`, 'hostId');
+  }
+
+  const policy = getProjectHostPolicy(db, projectId);
+  if (policy.mode === 'invalid') {
+    fail('validation_failed', 'The project host policy is not valid', 'hostId');
+  }
+  if (policy.mode === 'required') {
+    if ('provider' in policy) {
+      fail('invalid_reference', 'This project requires a managed machine', 'hostId');
+    }
+    if (policy.hostId !== normalized) {
+      fail('invalid_reference', `This project requires host ${policy.hostId}`, 'hostId');
+    }
+  }
+  return normalized;
 }
 
 function allocateNextPlanId(db: Database, project: Project): number {
@@ -538,7 +577,13 @@ export async function updatePlanMetadataFromWeb(
       `The plan changed: its revision is ${syncedPlan.revision}, not ${input.baseRevision}. Nothing was written.`
     );
   }
-  const normalized = await normalizeWebPlanMetadataInput(db, project.id, input, {
+  const hostChoiceUnchanged =
+    input.hostId !== undefined &&
+    (input.hostId === null
+      ? syncedPlan.host_id === null
+      : input.hostId.trim() === syncedPlan.host_id);
+  const normalizedInput = hostChoiceUnchanged ? { ...input, hostId: undefined } : input;
+  const normalized = await normalizeWebPlanMetadataInput(db, project.id, normalizedInput, {
     currentPlanUuid: syncedPlan.uuid,
     effectiveConfig: config,
     projectAlreadyValidated: true,
@@ -650,6 +695,16 @@ export async function updatePlanMetadataFromWeb(
       field: 'simple',
       value: normalized.simple,
       baseValue: planBooleanValue(syncedPlan.simple),
+      baseRevision: syncedPlan.revision,
+    });
+  }
+
+  if (normalized.hostId !== undefined && normalized.hostId !== syncedPlan.host_id) {
+    addPlanSetScalarToBatch(batch, project.uuid, {
+      planUuid: syncedPlan.uuid,
+      field: 'host_id',
+      value: normalized.hostId,
+      baseValue: syncedPlan.host_id,
       baseRevision: syncedPlan.revision,
     });
   }
@@ -828,6 +883,7 @@ export async function createPlanFromWeb(
     status: normalized.status ?? 'pending',
     priority: normalized.priority ?? 'medium',
     simple: normalized.simple ?? false,
+    hostId: normalized.hostId ?? null,
     parentUuid: normalized.parentUuid ?? undefined,
     basePlanUuid: normalized.basePlanUuid ?? undefined,
     issue: [],

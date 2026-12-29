@@ -24,6 +24,7 @@ import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
 
 const actionHostSchema = z.object({
   projectId: z.number().int().positive(),
+  planUuid: z.string().min(1).optional(),
   /** Omit for the host that the project policy selects. */
   hostId: z.string().min(1).nullable().optional(),
   /** A managed machine provider as the target, instead of a host. */
@@ -37,27 +38,34 @@ const actionHostSchema = z.object({
  */
 export const getActionHostOptions = query(
   actionHostSchema,
-  async ({ projectId, hostId, provider }) => {
+  async ({ projectId, planUuid, hostId, provider }) => {
     const { db, config: serverConfig } = await getServerContext();
+    const plan = planUuid ? getPlanByUuid(db, planUuid) : null;
+    if (planUuid && (!plan || plan.project_id !== projectId)) error(404, 'Plan not found');
     const hub = getRunnerHub();
     const options = listLaunchHosts(db, (id) => hub?.isOnline(id) ?? false, projectId, {
       config: serverConfig,
       serviceAvailable: Boolean(getManagedLaunchService()),
     });
-    const preselectedHostId =
-      options.preselected?.kind === 'host' ? options.preselected.hostId : null;
-    const selectedHostId = hostId ?? preselectedHostId;
+    const planHostId = !provider ? (plan?.host_id ?? null) : null;
+    const requiredPolicy = options.policy?.mode === 'required' ? options.policy : null;
+    const preselected = planHostId
+      ? { kind: 'host' as const, hostId: planHostId }
+      : options.preselected;
+    const preselectedHostId = preselected?.kind === 'host' ? preselected.hostId : null;
+    const selectedHostId = requiredPolicy ? preselectedHostId : (hostId ?? preselectedHostId);
     try {
       const { config } = await getActionConfig(db, hub, getRemoteLaunchClient(), {
         projectId,
+        planUuid,
         hostId,
         provider,
       });
-      return { ...options, selectedHostId, config, error: null };
+      return { ...options, preselected, selectedHostId, config, error: null };
     } catch (err) {
       if (!(err instanceof LaunchHostError)) console.warn('[web-ui] No action settings', err);
       const message = err instanceof Error ? err.message : String(err);
-      return { ...options, selectedHostId, config: null, error: message };
+      return { ...options, preselected, selectedHostId, config: null, error: message };
     }
   }
 );

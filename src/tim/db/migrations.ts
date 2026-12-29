@@ -3133,6 +3133,17 @@ const migrations: Migration[] = [
       ALTER TABLE agent_message ADD COLUMN is_report INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 128,
+    // Keep a plan's host ID even when a host is later removed, so the plan cannot silently route elsewhere.
+    up: `SELECT 1;`,
+    afterUp: (db: Database): void => {
+      const columns = db.prepare("PRAGMA table_info('plan')").all() as Array<{ name: string }>;
+      if (!columns.some((column) => column.name === 'host_id')) {
+        db.exec('ALTER TABLE plan ADD COLUMN host_id TEXT');
+      }
+    },
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

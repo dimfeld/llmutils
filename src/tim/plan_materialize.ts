@@ -100,6 +100,7 @@ type EditablePlanField =
   | 'parent'
   | 'basePlan'
   | 'branch'
+  | 'hostId'
   | 'simple'
   | 'tdd'
   | 'discoveredFrom'
@@ -151,6 +152,7 @@ const EDITABLE_PLAN_FIELDS = [
   'parent',
   'basePlan',
   'branch',
+  'hostId',
   'simple',
   'tdd',
   'discoveredFrom',
@@ -679,6 +681,7 @@ async function routeMaterializedPlanChanges(
     ['priority', toNullable(filePlan.priority), toNullable(shadowPlan.priority)],
     ['epic', filePlan.epic === true, shadowPlan.epic === true],
     ['branch', toNullable(filePlan.branch), toNullable(shadowPlan.branch)],
+    ['host_id', toNullable(filePlan.hostId), toNullable(shadowPlan.hostId)],
     ['simple', nullablePlanBoolean(filePlan.simple), nullablePlanBoolean(shadowPlan.simple)],
     ['tdd', nullablePlanBoolean(filePlan.tdd), nullablePlanBoolean(shadowPlan.tdd)],
     ['assigned_to', toNullable(filePlan.assignedTo), toNullable(shadowPlan.assignedTo)],
@@ -705,6 +708,7 @@ async function routeMaterializedPlanChanges(
     priority: 'priority',
     epic: 'epic',
     branch: 'branch',
+    host_id: 'hostId',
     simple: 'simple',
     tdd: 'tdd',
     assigned_to: 'assignedTo',

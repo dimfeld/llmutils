@@ -217,6 +217,11 @@
     "branch": {
       "type": "string"
     },
+    "hostId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable ID of the development host for this plan"
+    },
     "changedFiles": {
       "type": "array",
       "items": {

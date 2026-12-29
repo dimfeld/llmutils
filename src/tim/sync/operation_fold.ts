@@ -654,6 +654,7 @@ function applyOperationToPlanCreate(
     pull_request: JSON.stringify(op.pullRequest),
     assigned_to: op.assignedTo ?? null,
     base_branch: op.baseBranch ?? null,
+    host_id: op.hostId ?? null,
     base_commit: null,
     base_change_id: null,
     temp: typeof op.temp === 'boolean' ? (op.temp ? 1 : 0) : null,

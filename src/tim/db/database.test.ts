@@ -58,7 +58,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(127);
+    expect(version?.version).toBe(128);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
 
@@ -116,6 +116,7 @@ describe('tim db/database', () => {
       .query<{ name: string }, []>("PRAGMA table_info('plan')")
       .all()
       .map((row) => row.name);
+    expect(planColumns).toContain('host_id');
     expect(planColumns).toContain('temp');
     expect(planColumns).toContain('docs');
     expect(planColumns).toContain('changed_files');
@@ -273,7 +274,7 @@ describe('tim db/database', () => {
         'SELECT version, import_completed, bootstrap_completed FROM schema_version'
       )
       .get();
-    expect(version?.version).toBe(127);
+    expect(version?.version).toBe(128);
     expect(version?.import_completed).toBe(1);
     expect(version?.bootstrap_completed).toBe(0);
     const versionRowCount = db2

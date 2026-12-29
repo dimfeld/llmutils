@@ -788,6 +788,7 @@ export function routePlanWriteIntoBatch(
       status: upsertInput.status,
       priority: upsertInput.priority ?? undefined,
       branch: upsertInput.branch ?? null,
+      hostId: upsertInput.hostId ?? null,
       simple: upsertInput.simple ?? null,
       tdd: upsertInput.tdd ?? null,
       discoveredFrom: upsertInput.discoveredFromUuid ?? null,
@@ -855,6 +856,7 @@ export function routePlanWriteIntoBatch(
       ['priority', current.priority ?? null, upsertInput.priority ?? null],
       ['epic', current.epic === true, upsertInput.epic],
       ['branch', current.branch ?? null, upsertInput.branch ?? null],
+      ['host_id', current.hostId ?? null, upsertInput.hostId ?? null],
       ['simple', nullableDbBoolean(existingRow.simple), upsertInput.simple ?? null],
       ['tdd', nullableDbBoolean(existingRow.tdd), upsertInput.tdd ?? null],
       [

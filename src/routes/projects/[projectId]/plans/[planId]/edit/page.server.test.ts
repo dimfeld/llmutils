@@ -2,8 +2,10 @@ import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { openDatabase } from '$tim/db/database.js';
+import { createRunnerHost } from '$tim/db/host.js';
 import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
+import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 
 const testContext = vi.hoisted(() => ({
   db: null as Database | null,
@@ -47,6 +49,13 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
 
   test('loads existing plan metadata through the real detail query path', async () => {
     seedRelatedPlans(db, projectId);
+    createRunnerHost(db, { hostId: 'edit-laptop', name: 'Edit laptop' });
+    setProjectHostLocation(db, {
+      projectId,
+      hostId: 'edit-laptop',
+      path: '/Users/me/repo',
+      state: 'ready',
+    });
     nonSyncedUpsertPlan(db, projectId, {
       uuid: 'target-plan-uuid',
       planId: 42,
@@ -61,6 +70,7 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
       basePlanUuid: 'base-uuid',
       dependencyUuids: ['dependency-uuid'],
       tags: ['backend', 'web'],
+      hostId: 'edit-laptop',
       sourceCreatedAt: timestamp(),
       sourceUpdatedAt: timestamp(),
     });
@@ -83,6 +93,7 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
         details: 'Current details',
         priority: 'high',
         status: 'in_progress',
+        hostId: 'edit-laptop',
         simple: true,
         tags: ['backend', 'web'],
         parent: expect.objectContaining({
@@ -109,6 +120,15 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
           }),
         ],
       },
+      hostChoices: [
+        {
+          hostId: 'edit-laptop',
+          name: 'Edit laptop',
+          kind: 'runner',
+          selectable: true,
+          reason: 'Never connected',
+        },
+      ],
     });
   });
 

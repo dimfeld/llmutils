@@ -29,6 +29,7 @@
         parentUuid: value.parentUuid,
         basePlanUuid: value.basePlanUuid,
         dependencyUuids: value.dependencyUuids.length > 0 ? value.dependencyUuids : undefined,
+        hostId: value.hostId,
       });
       await refreshAll();
       await goto(`/projects/${result.projectId ?? page.params.projectId}/plans/${result.planUuid}`);
@@ -48,6 +49,7 @@
 
   <PlanMetadataForm
     projectId={data.numericProjectId}
+    hostChoices={data.hostChoices}
     mode="create"
     submitLabel="Create"
     {submitting}

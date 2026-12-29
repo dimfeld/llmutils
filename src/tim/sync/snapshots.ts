@@ -10,7 +10,7 @@ import {
   type PlanRow,
 } from '../db/plan.js';
 import { getProjectByUuid } from '../db/project.js';
-import { planTimestampSchema } from '../planSchema.js';
+import { planHostIdSchema, planTimestampSchema } from '../planSchema.js';
 import {
   deleteProjectSetting,
   getProjectSettingWithMetadata,
@@ -50,6 +50,7 @@ export interface PlanSnapshot {
     pullRequest: string[] | null;
     assignedTo: string | null;
     baseBranch: string | null;
+    hostId: string | null;
     temp: boolean | null;
     docs: string[] | null;
     changedFiles: string[] | null;
@@ -183,6 +184,7 @@ export const PlanSnapshotSchema = z.object({
     pullRequest: z.array(z.string()).nullable(),
     assignedTo: z.string().nullable(),
     baseBranch: z.string().nullable(),
+    hostId: planHostIdSchema.nullable(),
     temp: z.boolean().nullable(),
     docs: z.array(z.string()).nullable(),
     changedFiles: z.array(z.string()).nullable(),
@@ -457,6 +459,7 @@ function toPlanRow(db: Database, projectId: number, plan: PlanSnapshot['plan']):
     pull_request: toNullableJson(plan.pullRequest),
     assigned_to: plan.assignedTo,
     base_branch: plan.baseBranch,
+    host_id: plan.hostId,
     base_commit: localPlan?.base_commit ?? null,
     base_change_id: localPlan?.base_change_id ?? null,
     temp: toNullableInteger(plan.temp),
@@ -640,6 +643,7 @@ function loadPlanSnapshot(db: Database, planUuid: string): EntitySnapshot | null
       pullRequest: parseStringArray(plan.pull_request),
       assignedTo: plan.assigned_to,
       baseBranch: plan.base_branch,
+      hostId: plan.host_id,
       temp: nullableBoolean(plan.temp),
       docs: parseStringArray(plan.docs),
       changedFiles: parseStringArray(plan.changed_files),

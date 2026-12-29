@@ -10,6 +10,7 @@ export const prioritySchema = z.enum(['low', 'medium', 'high', 'urgent', 'maybe'
  * cannot be rejected later by plan validation on the local write path.
  */
 export const planTimestampSchema = z.string().datetime();
+export const planHostIdSchema = z.string().min(1);
 export type Priority = z.infer<typeof prioritySchema>;
 
 export const statusSchema = z.enum([
@@ -110,6 +111,7 @@ export const createPlanSchemas = (objectFactory: ObjectFactory = createLooseObje
     baseCommit: z.string().optional(),
     baseChangeId: z.string().optional(),
     branch: z.string().optional(),
+    hostId: planHostIdSchema.optional().describe('Stable ID of the development host for this plan'),
     changedFiles: z.array(z.string()).optional(),
     tags: z.array(z.string()).optional(),
     reviewIssues: z

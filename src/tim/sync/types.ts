@@ -1,7 +1,12 @@
 import * as z from 'zod/v4';
 import { randomUUID } from 'node:crypto';
 import { MAX_ARTIFACT_BYTES } from '../artifacts/constants.js';
-import { planTimestampSchema, prioritySchema, statusSchema } from '../planSchema.js';
+import {
+  planHostIdSchema,
+  planTimestampSchema,
+  prioritySchema,
+  statusSchema,
+} from '../planSchema.js';
 import {
   PROJECT_SETTING_NAME_PATTERN,
   planKey,
@@ -88,6 +93,7 @@ export const SyncPlanCreatePayloadSchema = z.object({
   basePlanUuid: SyncUuidSchema.nullable().optional(),
   assignedTo: z.string().nullable().optional(),
   baseBranch: z.string().nullable().optional(),
+  hostId: planHostIdSchema.nullable().optional(),
   temp: z.boolean().nullable().optional(),
   planGeneratedAt: SyncIsoTimestampSchema.nullable().optional(),
   // UTC-only, matching plan validation. See the same fields in
@@ -125,6 +131,7 @@ export const SyncPlanSetScalarPayloadSchema = z
       'base_plan_uuid',
       'assigned_to',
       'base_branch',
+      'host_id',
       'temp',
       'plan_generated_at',
       'docs_updated_at',
@@ -187,8 +194,12 @@ function validatePlanSetScalarFieldValue(
     case 'branch':
     case 'assigned_to':
     case 'base_branch':
+    case 'host_id':
     case 'plan_generated_at':
-      if (value !== null && typeof value !== 'string') {
+      if (
+        value !== null &&
+        !(field === 'host_id' ? planHostIdSchema : z.string()).safeParse(value).success
+      ) {
         addIssue(`${field} value must be a string or null`);
       }
       return;

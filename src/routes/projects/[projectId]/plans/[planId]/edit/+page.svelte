@@ -29,6 +29,7 @@
         parentUuid: value.parentUuid,
         basePlanUuid: value.basePlanUuid,
         dependencyUuids: value.dependencyUuids,
+        hostId: value.hostId,
       });
       await refreshAll();
       await goto(data.cancelHref);
@@ -51,6 +52,7 @@
   {#key data.planUuid}
     <PlanMetadataForm
       projectId={data.actualProjectId}
+      hostChoices={data.hostChoices}
       mode="edit"
       initialValue={data.initialValue}
       submitLabel="Save"

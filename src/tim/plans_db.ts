@@ -92,6 +92,7 @@ export function planRowToSchemaInput(
     status: row.status,
     priority: row.priority ?? undefined,
     branch: row.branch ?? undefined,
+    hostId: row.host_id ?? undefined,
     simple: row.simple === 1 ? true : undefined,
     tdd: row.tdd === 1 ? true : undefined,
     discoveredFrom: row.discovered_from ?? undefined,

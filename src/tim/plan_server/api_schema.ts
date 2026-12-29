@@ -35,7 +35,7 @@ import {
  * a client with a different version. The number is also in all version values, so an increase makes
  * each client get all its tracked plans again, with the new snapshot fields.
  */
-export const PLAN_API_VERSION = 8;
+export const PLAN_API_VERSION = 9;
 
 /** The maximum number of plans in one `plan-snapshots` request. */
 export const MAX_PLAN_SNAPSHOTS = 100;

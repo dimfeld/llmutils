@@ -2,6 +2,7 @@ import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
 
 import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
+import type { PlanHostChoice } from '#lib/server/plan_host_options.js';
 import PlanMetadataForm from './PlanMetadataForm.svelte';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));
@@ -140,5 +141,23 @@ describe('PlanMetadataForm', () => {
     expect(body).toContain('aria-label="Clear Parent Plan"');
     expect(body).toContain('aria-label="Clear Base Plan"');
     expect(body).toContain('aria-label="Remove dependency #12"');
+  });
+
+  test('keeps a registered offline host selectable and labels its state', () => {
+    const hostChoices: PlanHostChoice[] = [
+      {
+        hostId: 'mac-laptop',
+        name: 'Mac laptop',
+        kind: 'runner',
+        selectable: true,
+        reason: 'Offline',
+      },
+    ];
+    const body = renderForm({ hostChoices });
+
+    expect(body).toContain('id="plan-host"');
+    expect(body).toContain('Use project default');
+    expect(body).toContain('Mac laptop (mac-laptop) — Offline');
+    expect(body).not.toContain('value="mac-laptop" disabled');
   });
 });

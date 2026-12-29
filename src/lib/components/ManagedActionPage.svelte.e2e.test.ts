@@ -370,6 +370,29 @@ describe('the host argument of an action that managed machines do not support', 
     explicit.choose('provider:sprites');
     expect(() => explicit.request).toThrow('Managed machines cannot run this action.');
   });
+
+  test('uses the required policy target when a saved page choice is stale', () => {
+    setup({ mode: 'required', hostId: 'server' });
+    launchStateMock.options = {
+      ...launchStateMock.options,
+      hosts: [
+        launchStateMock.options.hosts[0]!,
+        mockHost('alpha', {
+          projectAvailable: false,
+          projectUnavailableReason: 'Project requires host Server',
+        }),
+        mockHost('other'),
+      ],
+      preselected: { kind: 'host', hostId: 'alpha' },
+    };
+    const actionHost = new ActionHost(() => ({ projectId: 123, planUuid: 'plan-1' }));
+    actionHost.choose('other');
+
+    expect(actionHost.selectedHostId).toBe('alpha');
+    expect(actionHost.requiredHostName).toBe('Server');
+    expect(actionHost.problem).toBe('Host alpha cannot be used: Project requires host Server');
+    expect(actionHost.request).toEqual({});
+  });
 });
 
 describe('a list row with a managed launch', () => {

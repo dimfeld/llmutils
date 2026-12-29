@@ -9,7 +9,7 @@ import { clearConfigCache, loadGlobalConfigForNotifications } from '$tim/configL
 import type { TimConfig } from '$tim/configSchema.js';
 import type { Database } from 'bun:sqlite';
 import { openDatabase } from '$tim/db/database.js';
-import { deleteHost } from '$tim/db/host.js';
+import { createRunnerHost, deleteHost, ensureServerHost } from '$tim/db/host.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
@@ -118,6 +118,15 @@ describe('automatic plan selection', () => {
     expect(selectPlansForAvailableSlots(plans, [], [], 2).map((p) => p.planId)).toEqual([1, 2]);
   });
 
+  test('filters plans with unavailable links before applying the concurrency limit', () => {
+    const plans = [plan(1), plan(2)];
+    expect(
+      selectPlansForAvailableSlots(plans, [], [], 1, (candidate) => candidate.planId !== 1).map(
+        ({ planId }) => planId
+      )
+    ).toEqual([2]);
+  });
+
   test('holds a dependent plan for any session command without using a runner slot', () => {
     const plans = [plan(1, { status: 'done' }), plan(2, { dependencies: ['1'] }), plan(3)];
 
@@ -202,6 +211,80 @@ describe('AutoRunScheduler', () => {
     expect(getPlanByUuid(db, planUuid)?.status).toBe('needs_attention');
     expect(listAutoRunLaunches(db)).toEqual([]);
     expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  test('skips an offline linked host before the queue limit, then starts a plan on its default host', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const db = openDatabase(path.join(tempDir, 'tim.db'));
+    const config = await loadGlobalConfigForNotifications();
+    const repoDir = path.join(tempDir, 'repo');
+    await fs.mkdir(repoDir);
+    const project = getOrCreateProject(db, 'auto-run-mixed-hosts', {
+      origin: 'created',
+      lastGitRoot: repoDir,
+    });
+    ensureServerHost(db, {
+      hostId: 'server-node',
+      name: 'Server',
+      platform: 'linux',
+      version: '1',
+    });
+    createRunnerHost(db, { hostId: 'mac-laptop', name: 'Mac' });
+    recordWorkspace(db, {
+      projectId: project.id,
+      workspacePath: repoDir,
+      workspaceType: 'primary',
+    });
+    setProjectHostLocation(db, {
+      projectId: project.id,
+      hostId: 'mac-laptop',
+      path: '/Users/me/repo',
+      state: 'ready',
+    });
+    setProjectSetting(db, project.id, 'hostPolicy', { mode: 'default', hostId: 'server-node' });
+
+    const linkedUuid = crypto.randomUUID();
+    const defaultUuid = crypto.randomUUID();
+    await writePlanCreate(db, config, {
+      projectUuid: project.uuid,
+      planUuid: linkedUuid,
+      numericPlanId: 1,
+      title: 'Use the Mac',
+      status: 'queued',
+      hostId: 'mac-laptop',
+      tasks: [{ title: 'Task', description: '' }],
+    });
+    await writePlanCreate(db, config, {
+      projectUuid: project.uuid,
+      planUuid: defaultUuid,
+      numericPlanId: 2,
+      title: 'Use the server',
+      status: 'queued',
+      tasks: [{ title: 'Task', description: '' }],
+    });
+    await writeProjectSettingSet(
+      db,
+      config,
+      project.id,
+      AUTO_RUN_SETTING_KEY,
+      { enabled: true, maxConcurrent: 1 },
+      'latest'
+    );
+
+    const manager = new SessionManager(db, { autoPruneIntervalMs: 0 });
+    const spawn = vi.fn<SpawnDetachedTimProcess>(async () => ({ success: true, earlyExit: true }));
+    const scheduler = new AutoRunScheduler(db, () => manager, { spawn });
+    await scheduler.runOnce();
+
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    await waitUntil(() => listAutoRunLaunches(db).length === 0);
+    expect(spawn.mock.calls[0][0].args.slice(0, 2)).toEqual(['agent', '2']);
+    expect(getPlanByUuid(db, linkedUuid)?.status).toBe('queued');
+    expect(getPlanByUuid(db, defaultUuid)?.host_id).toBeNull();
+
+    scheduler.stop();
+    manager.stop();
+    db.close(false);
   });
 
   test.each([
@@ -364,7 +447,7 @@ describe('AutoRunScheduler on a runner host', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  async function addPlan(numericPlanId: number): Promise<string> {
+  async function addPlan(numericPlanId: number, hostId?: string): Promise<string> {
     const planUuid = crypto.randomUUID();
     await writePlanCreate(db, config, {
       projectUuid,
@@ -372,6 +455,7 @@ describe('AutoRunScheduler on a runner host', () => {
       numericPlanId,
       title: `Plan ${numericPlanId}`,
       status: 'queued',
+      hostId,
       tasks: [{ title: 'Task', description: '' }],
     });
     return planUuid;
@@ -452,6 +536,24 @@ describe('AutoRunScheduler on a runner host', () => {
       action: { type: 'agent' },
       target: { path: '/home/me/repo' },
     });
+    expect(status(planUuid)).toBe('queued');
+  });
+
+  test('starts a linked plan on its host when the project default is offline', async () => {
+    server.addHost('desk', 'Desk');
+    setProjectSetting(db, projectId, 'hostPolicy', { mode: 'default', hostId: 'desk' });
+    const planUuid = await addPlan(1, 'laptop');
+    await connect();
+
+    const requestId = await startRun(scheduler());
+
+    expect(requests[0].requestId).toBe(requestId);
+    expect(requests[0].launch).toMatchObject({
+      kind: 'plan-action',
+      planUuid,
+      target: { path: '/home/me/repo' },
+    });
+    expect(listAutoRunLaunches(db)).toMatchObject([{ plan_uuid: planUuid, host_id: 'laptop' }]);
     expect(status(planUuid)).toBe('queued');
   });
 

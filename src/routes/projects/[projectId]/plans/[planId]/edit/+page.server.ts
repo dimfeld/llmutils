@@ -4,6 +4,8 @@ import type { PlanMetadataFormInitialValue } from '#lib/components/PlanMetadataF
 import { getServerContext } from '#lib/server/init.js';
 import type { EnrichedPlanDependency } from '#lib/server/db_queries.js';
 import { getPlanDetailRouteData } from '#lib/server/plans_browser.js';
+import { listPlanHostChoices } from '#lib/server/plan_host_options.js';
+import { getRunnerHub } from '#lib/server/session_context.js';
 import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
 import type { PageServerLoad } from './$types';
 
@@ -36,6 +38,7 @@ export const load: PageServerLoad = async ({ params }) => {
   }
 
   const { planDetail } = result;
+  const hub = getRunnerHub();
   const parent = planDetail.parent
     ? dependencyToPickerOption(planDetail.parent, planDetail.projectId)
     : null;
@@ -53,6 +56,7 @@ export const load: PageServerLoad = async ({ params }) => {
     priority: planDetail.priority ?? 'medium',
     status: planDetail.status,
     simple: planDetail.simple,
+    hostId: planDetail.hostId,
     tags: planDetail.tags,
     parent,
     basePlan,
@@ -67,5 +71,11 @@ export const load: PageServerLoad = async ({ params }) => {
     actualProjectId: planDetail.projectId,
     cancelHref: `/projects/${params.projectId}/plans/${planDetail.uuid}`,
     initialValue,
+    hostChoices: listPlanHostChoices(
+      db,
+      planDetail.projectId,
+      (hostId) => hub?.isOnline(hostId) ?? false,
+      planDetail.hostId
+    ),
   };
 };

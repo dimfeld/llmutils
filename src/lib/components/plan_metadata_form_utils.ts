@@ -7,6 +7,7 @@ export interface PlanMetadataFormState {
   details: string;
   priority: string;
   status: string;
+  hostId: string;
   simple: boolean;
   tagsInput: string;
   parentPlan: PlanPickerOption | null;
@@ -21,6 +22,7 @@ export interface PlanMetadataFormPayload {
   details: string;
   priority: string;
   status: string;
+  hostId: string | null;
   simple: boolean;
   tags: string[];
   parentUuid: string | null;
@@ -45,6 +47,7 @@ export function normalizePlanMetadataFormPayload(
     details: state.details.trim(),
     priority: state.priority,
     status: state.status,
+    hostId: state.hostId || null,
     simple: state.simple,
     tags: parsePlanMetadataTags(state.tagsInput),
     parentUuid: state.parentPlan?.uuid ?? null,

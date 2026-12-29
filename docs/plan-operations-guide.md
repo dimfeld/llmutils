@@ -151,10 +151,14 @@ examples — follow either end to end. The touch points:
 1. `PlanSchema` in `src/tim/planSchema.ts`, plus the regenerated public JSON
    schema (`schema/tim-plan-schema.json`, via `scripts/update-json-schemas.ts`).
 2. Migration adding the column to `plan`, using the guarded `afterUp`
-   `ALTER TABLE` pattern.
+   `ALTER TABLE` pattern. A stable host identifier is nullable text without a
+   foreign key, so the plan keeps its value when a host is removed and the user
+   can clear the link.
 3. `PlanRow`, `writePlanStateInTransaction()` (the engine uses it),
    `upsertPlanInTransaction()`, and `planWriteValues()` in `src/tim/db/plan.ts`;
-   `planRowToSchemaInput` in `src/tim/plans_db.ts`.
+   `planRowToSchemaInput` in `src/tim/plans_db.ts`; `toPlanUpsertInput()` in
+   `src/tim/db/plan_sync.ts`; and plan create and scalar routing in
+   `src/tim/plans.ts`. Import paths that build a `PlanRow` also need the field.
 4. `EDITABLE_PLAN_FIELDS` and `diffPlanFields()` in `src/tim/plan_materialize.ts`.
    A field missing here is **silently dropped** from plan-file edits, so cover it
    with a materialize round-trip test for both a set value and null.

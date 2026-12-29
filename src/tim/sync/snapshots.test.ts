@@ -252,6 +252,45 @@ describe('snapshots', () => {
     expect(getPlanByUuid(targetDb, PLAN_UUID)?.structural_review_at).toBeNull();
   });
 
+  test('plan snapshots carry a linked host through set and clear operations', async () => {
+    const sourceDb = createDb();
+    const targetDb = createDb();
+    seedPlan(sourceDb);
+    seedPlan(targetDb);
+
+    applyOperation(
+      sourceDb,
+      await setPlanScalarOperation(
+        PROJECT_UUID,
+        { planUuid: PLAN_UUID, field: 'host_id', value: 'mac-laptop' },
+        { originNodeId: NODE_A }
+      )
+    );
+    const linkedSnapshot = loadSnapshot(sourceDb, `plan:${PLAN_UUID}`)!;
+    expect(linkedSnapshot).toMatchObject({ type: 'plan', plan: { hostId: 'mac-laptop' } });
+    expect(() =>
+      EntitySnapshotSchema.parse({
+        ...linkedSnapshot,
+        plan: { ...(linkedSnapshot as PlanSnapshot).plan, hostId: '' },
+      })
+    ).toThrow();
+    mergeSnapshot(targetDb, linkedSnapshot);
+    expect(getPlanByUuid(targetDb, PLAN_UUID)?.host_id).toBe('mac-laptop');
+
+    applyOperation(
+      sourceDb,
+      await setPlanScalarOperation(
+        PROJECT_UUID,
+        { planUuid: PLAN_UUID, field: 'host_id', value: null },
+        { originNodeId: NODE_A }
+      )
+    );
+    const clearedSnapshot = loadSnapshot(sourceDb, `plan:${PLAN_UUID}`)!;
+    expect(clearedSnapshot).toMatchObject({ type: 'plan', plan: { hostId: null } });
+    mergeSnapshot(targetDb, clearedSnapshot);
+    expect(getPlanByUuid(targetDb, PLAN_UUID)?.host_id).toBeNull();
+  });
+
   test('a plan merge creates a missing plan and localizes artifact paths', async () => {
     const sourceDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tim-main-artifacts-'));
     const targetDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tim-local-artifacts-'));
@@ -688,6 +727,7 @@ function emptySnapshotPlan(overrides: Partial<PlanSnapshot['plan']>): PlanSnapsh
     status: 'pending',
     priority: null,
     branch: null,
+    hostId: null,
     simple: null,
     tdd: null,
     discoveredFromPlanId: null,

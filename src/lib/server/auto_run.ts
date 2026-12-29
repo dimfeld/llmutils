@@ -74,14 +74,17 @@ export function selectPlansForAvailableSlots(
   plans: AgentMultiPlan[],
   occupied: Iterable<string>,
   activeSessionUuids: string[],
-  maxConcurrent: number
+  maxConcurrent: number,
+  canStartPlan: (plan: AgentMultiPlan) => boolean = () => true
 ): AgentMultiPlan[] {
   const planUuids = new Set(plans.map((plan) => plan.uuid));
   // One plan uses one slot, also when a run, a reservation, and a session show it.
   const active = new Set(occupied);
   const slots = maxConcurrent - [...active].filter((uuid) => planUuids.has(uuid)).length;
   if (slots <= 0) return [];
-  return selectQueuedPlans(plans, active, new Set(activeSessionUuids)).slice(0, slots);
+  return selectQueuedPlans(plans, active, new Set(activeSessionUuids))
+    .filter(canStartPlan)
+    .slice(0, slots);
 }
 
 export interface AutoRunSchedulerOptions {
@@ -175,13 +178,12 @@ export class AutoRunScheduler {
           getProjectSetting(this.db, projectId, AUTO_RUN_SETTING_KEY)
         );
         if (!setting?.enabled || !setting.maxConcurrent) continue;
-        if (!this.selectHost(projectId)) continue;
-
         const candidates = selectPlansForAvailableSlots(
           getAgentMultiPlansForProject(this.db, projectId),
           occupied,
           sessions.map((session) => session.planUuid),
-          setting.maxConcurrent
+          setting.maxConcurrent,
+          (plan) => this.selectHostForPlan(projectId, plan.uuid) !== null
         );
         for (const plan of candidates) {
           this.starting.add(plan.uuid);
@@ -197,16 +199,13 @@ export class AutoRunScheduler {
     }
   }
 
-  /**
-   * The host of the project policy, or null when it cannot run a plan now. There is no fallback:
-   * the plans stay queued.
-   */
-  private selectHost(projectId: number): SelectedLaunchHost | null {
+  /** The requested plan host, or the project policy when the plan has no link. */
+  private selectHost(projectId: number, hostId?: string | null): SelectedLaunchHost | null {
     const hub = currentRunnerHub();
     let host: SelectedLaunchHost;
     try {
       assertProjectSupportsGit(getProjectById(this.db, projectId), '`tim agent`');
-      host = selectLaunchHost(this.db, hub, { projectId });
+      host = selectLaunchHost(this.db, hub, { projectId, requestedHostId: hostId });
     } catch (err) {
       this.skips.skip(projectId, (err as Error).message);
       return null;
@@ -222,13 +221,30 @@ export class AutoRunScheduler {
     return host;
   }
 
+  /** Check each plan before applying the shared concurrency limit. */
+  private selectHostForPlan(projectId: number, planUuid: string): SelectedLaunchHost | null {
+    const plan = getPlanByUuid(this.db, planUuid);
+    if (!plan || plan.project_id !== projectId) return null;
+    return this.selectHost(projectId, plan.host_id);
+  }
+
   private async launch(projectId: number, plan: AgentMultiPlan): Promise<void> {
     const targets = { planUuids: [plan.uuid] };
     await refreshLaunchLocks(this.db, targets);
 
     // No await between these checks and the reservation.
-    if (this.stopped || getPlanByUuid(this.db, plan.uuid)?.status !== 'queued') return;
-    const host = this.selectHost(projectId);
+    const savedPlan = getPlanByUuid(this.db, plan.uuid);
+    if (
+      this.stopped ||
+      !savedPlan ||
+      savedPlan.project_id !== projectId ||
+      savedPlan.status !== 'queued'
+    ) {
+      return;
+    }
+    // Read the saved link again after refreshing launch locks. If it changed, reserve only for
+    // the route that is current at this point. An unavailable link leaves the plan queued.
+    const host = this.selectHost(projectId, savedPlan.host_id);
     if (!host) return;
     const reservation = reserveLaunch(this.db, {
       command: 'agent',
@@ -265,7 +281,7 @@ export class AutoRunScheduler {
           requestId,
           repositoryId: getProjectById(this.db, projectId)!.repository_id,
           target: { path: host.path, projectKind: host.projectKind },
-          planId: plan.planId,
+          planId: savedPlan.plan_id,
           planUuid: plan.uuid,
           action: { type: 'agent' },
         },

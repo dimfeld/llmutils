@@ -199,6 +199,7 @@ function planToPendingRow(
     status: plan.status ?? 'pending',
     priority: plan.priority ?? null,
     branch: plan.branch ?? null,
+    host_id: plan.hostId ?? null,
     simple: plan.simple === undefined ? null : plan.simple ? 1 : 0,
     tdd: plan.tdd === undefined ? null : plan.tdd ? 1 : 0,
     discovered_from: plan.discoveredFrom ?? null,

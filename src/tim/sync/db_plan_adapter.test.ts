@@ -248,7 +248,10 @@ describe('a write of a plan', () => {
     '%s increases the revision one time and keeps the related rows and the other columns',
     async (_name, { operation, columns = {} }) => {
       const plan = getPlanByUuid(db, PLAN_UUID)!;
-      expect(Object.entries(plan).filter(([, value]) => value === null)).toEqual([]);
+      expect(plan.host_id).toBeNull();
+      expect(
+        Object.entries(plan).filter(([key, value]) => value === null && key !== 'host_id')
+      ).toEqual([]);
       const relatedRows = readRelatedRows();
       expect(relatedRows.map((rows) => rows.length)).toEqual([1, 1, 1]);
       const taskIds = new Map(

@@ -64,6 +64,7 @@ export function toPlanUpsertInput(
   pullRequest?: string[] | null;
   assignedTo?: string | null;
   baseBranch?: string | null;
+  hostId?: string | null;
   baseCommit?: string | null;
   baseChangeId?: string | null;
   temp?: boolean | null;
@@ -127,6 +128,7 @@ export function toPlanUpsertInput(
     pullRequest: plan.pullRequest ?? null,
     assignedTo: plan.assignedTo ?? null,
     baseBranch: plan.baseBranch ?? null,
+    hostId: plan.hostId ?? null,
     baseCommit: plan.baseCommit ?? null,
     baseChangeId: plan.baseChangeId ?? null,
     temp: typeof plan.temp === 'boolean' ? plan.temp : null,

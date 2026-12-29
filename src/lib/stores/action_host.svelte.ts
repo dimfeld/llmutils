@@ -32,7 +32,7 @@ export class ActionHost {
    * none. Then the page does not offer providers.
    */
   readonly providerActions: string | null;
-  readonly #getTarget: () => ActionTarget | null;
+  #getTarget: () => ActionTarget | null = () => null;
   #key = $derived.by(() => actionTargetKey(this.#getTarget()));
   #projectId = $derived.by(() => this.#getTarget()?.projectId ?? null);
   /** The explicit choice: a host ID or a provider option value. Null means the project policy. */
@@ -44,12 +44,21 @@ export class ActionHost {
   // of a different host load. A query answers only for its own arguments, so a late answer for an
   // earlier choice or project is never used.
   #policyQuery = $derived(
-    this.#projectId === null ? null : getActionHostOptions({ projectId: this.#projectId })
+    this.#projectId === null
+      ? null
+      : getActionHostOptions({
+          projectId: this.#projectId,
+          planUuid: this.#getTarget()?.planUuid,
+        })
   );
   #selectedQuery = $derived(
-    this.#projectId === null || this.#choice === null
+    this.#projectId === null || this.#choice === null || this.required
       ? this.#policyQuery
-      : getActionHostOptions({ projectId: this.#projectId, ...toTarget(this.#choice) })
+      : getActionHostOptions({
+          projectId: this.#projectId,
+          planUuid: this.#getTarget()?.planUuid,
+          ...toTarget(this.#choice),
+        })
   );
 
   constructor(
@@ -74,6 +83,17 @@ export class ActionHost {
     return policy?.mode === 'required' && 'hostId' in policy ? policy.hostId : null;
   }
 
+  /** The target required by policy, not the plan's saved host or page choice. */
+  get requiredHostName(): string | null {
+    if (!this.required) return null;
+    if (this.requiredHostId !== null) {
+      return (
+        this.hosts.find((host) => host.hostId === this.requiredHostId)?.name ?? this.requiredHostId
+      );
+    }
+    return this.policyProvider?.label ?? this.hostName;
+  }
+
   /** True when the project policy permits only one target. */
   get required(): boolean {
     return this.options?.policy?.mode === 'required';
@@ -87,7 +107,13 @@ export class ActionHost {
 
   /** The managed machine provider where the actions go, or null when a host is selected. */
   get selectedProvider(): ChatLaunchProvider | null {
-    if (this.required || this.#choice === null) return this.policyProvider;
+    if (this.required) {
+      return this.options?.preselected?.kind === 'host' ? null : this.policyProvider;
+    }
+    if (this.#choice === null) {
+      const preselected = this.options?.preselected;
+      return preselected?.kind === 'provider' ? this.#findProvider(preselected.provider) : null;
+    }
     const provider = parseProviderOptionValue(this.#choice);
     return provider ? this.#findProvider(provider) : null;
   }
@@ -99,10 +125,11 @@ export class ActionHost {
   get selectedHostId(): string | null {
     if (this.selectedProvider) return null;
     const preselected = this.options?.preselected;
+    if (this.required) {
+      return preselected?.kind === 'host' ? preselected.hostId : this.requiredHostId;
+    }
     return (
-      this.requiredHostId ??
-      this.#choice ??
-      (preselected?.kind === 'host' ? preselected.hostId : null)
+      this.#choice ?? (preselected?.kind === 'host' ? preselected.hostId : this.requiredHostId)
     );
   }
 

@@ -51,6 +51,15 @@ export interface PlanLaunchInput {
   requestId?: string;
 }
 
+/** The explicit action target wins; otherwise use the plan link before the project policy. */
+export function resolvePlanActionHostId(
+  planHostId: string | null,
+  requestedHostId: string | undefined,
+  hasManagedOverride: boolean
+): string | undefined {
+  return requestedHostId ?? (!hasManagedOverride ? (planHostId ?? undefined) : undefined);
+}
+
 /**
  * Start a `tim` command for a plan on the server or on a runner host, unless the plan is busy.
  * Throws a SvelteKit `HttpError` with the reason when it cannot start.
@@ -76,7 +85,7 @@ export async function launchPlanAction(
     db,
     commandName: input.commandName,
     projectId: row.project_id,
-    hostId: input.hostId,
+    hostId: resolvePlanActionHostId(row.host_id, input.hostId, input.managed !== undefined),
     targets: () => ({ planUuids: [planUuid] }),
     managed: input.managed,
     plan: { serverConfig, planUuid, action: input.action.type },

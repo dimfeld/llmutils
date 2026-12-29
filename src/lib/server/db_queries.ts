@@ -157,6 +157,7 @@ export interface EnrichedPlan {
   displayStatus: PlanDisplayStatus;
   priority: PlanRow['priority'];
   branch: string | null;
+  hostId: string | null;
   parentUuid: string | null;
   epic: boolean;
   simple: boolean;
@@ -739,6 +740,7 @@ function enrichPlansWithContext(
       displayStatus,
       priority: plan.priority,
       branch: plan.branch,
+      hostId: plan.host_id,
       parentUuid: plan.parent_uuid,
       epic: plan.epic === 1,
       simple,

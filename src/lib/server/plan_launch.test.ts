@@ -6,6 +6,7 @@ import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import { getPlanDetail } from './db_queries.js';
 import { isPlanEligibleForAgent } from './plan_eligibility.js';
+import { resolvePlanActionHostId } from './plan_launch.js';
 
 let db: Database;
 
@@ -58,5 +59,14 @@ describe('agent plan eligibility', () => {
     expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-simple'))).toBe(true);
     expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-complete'))).toBe(true);
     expect(isPlanEligibleForAgent(await getPlanDetail(db, 'launch-needs-review'))).toBe(false);
+  });
+});
+
+describe('plan action host precedence', () => {
+  test('uses the plan link before project defaults, but keeps explicit action choices', () => {
+    expect(resolvePlanActionHostId('mac-laptop', undefined, false)).toBe('mac-laptop');
+    expect(resolvePlanActionHostId('mac-laptop', 'server-node', false)).toBe('server-node');
+    expect(resolvePlanActionHostId('mac-laptop', undefined, true)).toBeUndefined();
+    expect(resolvePlanActionHostId(null, undefined, false)).toBeUndefined();
   });
 });

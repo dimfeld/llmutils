@@ -470,7 +470,7 @@ describe('agent_conversation', () => {
 
     reopen();
 
-    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 127 });
+    expect(db.query('SELECT version FROM schema_version').get()).toEqual({ version: 128 });
     expect(db.query('SELECT * FROM project ORDER BY id').all()).toEqual(before);
     const conversation = conversationFor(getOrCreateProjectAgent(db, project.uuid));
     append(conversation, 'after upgrade');

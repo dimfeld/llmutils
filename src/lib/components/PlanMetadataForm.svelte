@@ -10,6 +10,7 @@
   import { normalizePlanMetadataFormPayload } from './plan_metadata_form_utils.js';
   import PlanPicker from './PlanPicker.svelte';
   import PlanPickerMulti from './PlanPickerMulti.svelte';
+  import type { PlanHostChoice } from '#lib/server/plan_host_options.js';
 
   export interface PlanMetadataFormValue {
     title: string;
@@ -23,6 +24,7 @@
     parentUuid: string | null;
     basePlanUuid: string | null;
     dependencyUuids: string[];
+    hostId: string | null;
   }
 
   export interface PlanMetadataFormInitialValue {
@@ -32,6 +34,7 @@
     details?: string;
     priority?: string;
     status?: string;
+    hostId?: string | null;
     simple?: boolean;
     tags?: string[];
     parent?: PlanPickerOption | null;
@@ -76,6 +79,7 @@
     projectId,
     mode,
     initialValue = {},
+    hostChoices = [],
     submitLabel = 'Create',
     submitting = false,
     error = null,
@@ -86,6 +90,7 @@
     projectId: number;
     mode: 'create' | 'edit';
     initialValue?: PlanMetadataFormInitialValue;
+    hostChoices?: PlanHostChoice[];
     submitLabel?: string;
     submitting?: boolean;
     error?: string | null;
@@ -100,6 +105,7 @@
   let details = $state(untrack(() => initialValue.details ?? ''));
   let priority = $state(untrack(() => initialValue.priority ?? 'medium'));
   let status = $state(untrack(() => initialValue.status ?? 'pending'));
+  let hostId = $state(untrack(() => initialValue.hostId ?? ''));
   let simple = $state(untrack(() => initialValue.simple ?? false));
   let tagsInput = $state(untrack(() => (initialValue.tags ?? []).join(', ')));
   let parentPlan = $state<PlanPickerOption | null>(untrack(() => initialValue.parent ?? null));
@@ -117,6 +123,7 @@
         details: initialValue.details ?? '',
         priority: initialValue.priority ?? 'medium',
         status: initialValue.status ?? 'pending',
+        hostId: initialValue.hostId ?? '',
         simple: initialValue.simple ?? false,
         tagsInput: (initialValue.tags ?? []).join(', '),
         parentPlan: initialValue.parent ?? null,
@@ -134,6 +141,7 @@
         details,
         priority,
         status,
+        hostId,
         simple,
         tagsInput,
         parentPlan,
@@ -188,6 +196,7 @@
       details,
       priority,
       status,
+      hostId,
       simple,
       tagsInput,
       parentPlan,
@@ -311,6 +320,26 @@
       <Label for="plan-tags" class="text-sm font-medium text-foreground">Tags</Label>
       <Input id="plan-tags" placeholder="e.g. frontend, bugfix, urgent" bind:value={tagsInput} />
     </div>
+  </div>
+
+  <div class="space-y-2 rounded-lg border border-border p-4">
+    <Label for="plan-host" class="text-sm font-medium text-foreground">Development host</Label>
+    <select
+      id="plan-host"
+      class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+      bind:value={hostId}
+    >
+      <option value="">Use project default</option>
+      {#each hostChoices as choice (choice.hostId)}
+        <option value={choice.hostId} disabled={!choice.selectable && hostId !== choice.hostId}>
+          {choice.name} ({choice.hostId}){choice.reason ? ` — ${choice.reason}` : ''}
+        </option>
+      {/each}
+    </select>
+    <p class="text-xs text-muted-foreground">
+      Automatic work uses this host. If it cannot run, the plan stays queued. Clear the selection to
+      use the project default.
+    </p>
   </div>
 
   <!-- Relationships -->

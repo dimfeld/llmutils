@@ -184,6 +184,30 @@ describe('sync operation schemas', () => {
     ).toBe(true);
   });
 
+  test('uses a nonempty host ID for plan creation and scalar updates', () => {
+    const create = (hostId: string | null) =>
+      SyncOperationPayloadSchema.safeParse({
+        type: 'plan.create',
+        planUuid: PLAN_UUID,
+        title: 'Plan',
+        hostId,
+      }).success;
+    const setScalar = (value: string | null) =>
+      SyncOperationPayloadSchema.safeParse({
+        type: 'plan.set_scalar',
+        planUuid: PLAN_UUID,
+        field: 'host_id',
+        value,
+      }).success;
+
+    expect(create('mac-laptop')).toBe(true);
+    expect(create(null)).toBe(true);
+    expect(create('')).toBe(false);
+    expect(setScalar('mac-laptop')).toBe(true);
+    expect(setScalar(null)).toBe(true);
+    expect(setScalar('')).toBe(false);
+  });
+
   test.each([
     ['docs_updated_at', 'docsUpdatedAt'],
     ['lessons_applied_at', 'lessonsAppliedAt'],

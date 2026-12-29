@@ -1942,6 +1942,7 @@ Details
     editedPlan.status = 'done';
     editedPlan.priority = 'medium';
     editedPlan.branch = 'feature/round-trip';
+    editedPlan.hostId = 'mac-laptop';
     editedPlan.simple = false;
     editedPlan.tdd = false;
     editedPlan.discoveredFrom = 101;
@@ -1996,6 +1997,7 @@ Details
       status: 'done',
       priority: 'medium',
       branch: 'feature/round-trip',
+      host_id: 'mac-laptop',
       simple: null,
       tdd: null,
       discovered_from: 101,
@@ -2056,6 +2058,7 @@ Details
       status: 'done',
       priority: 'medium',
       branch: 'feature/round-trip',
+      hostId: 'mac-laptop',
       issue: [
         'https://github.com/example/repo/issues/3',
         'https://github.com/example/repo/issues/7',
@@ -2104,6 +2107,11 @@ Details
       { title: 'rewrite', description: 'exercise every field', done: true },
       { title: 'verify', description: 'read back from DB and disk', done: false },
     ]);
+
+    delete rematerializedPlan.hostId;
+    await writePlanFile(planPath, rematerializedPlan, { skipDb: true });
+    await syncMaterializedPlan(3, repoDir);
+    expect(getPlanByPlanId(db, project.id, 3)?.host_id).toBeNull();
   });
 
   test('sync-routed plan writes preserve nullable boolean clears from false to null', async () => {

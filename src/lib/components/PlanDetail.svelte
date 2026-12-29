@@ -109,6 +109,11 @@
   });
   setActionPage(actionPage);
   const { host, launch } = actionPage;
+  let configuredHostName = $derived(
+    plan.hostId
+      ? (host.hosts.find((entry) => entry.hostId === plan.hostId)?.name ?? plan.hostId)
+      : null
+  );
 
   // The settings of the selected host decide which actions exist. The values of the page are those
   // of the server, and they apply only until the settings of the host are known.
@@ -1175,6 +1180,9 @@
       <div class="flex flex-wrap items-center gap-2">
         <StatusBadge status={plan.displayStatus} planStatus={plan.status} />
         <PriorityBadge priority={plan.priority} />
+        {#if configuredHostName}
+          <span class="text-xs text-muted-foreground">Development host: {configuredHostName}</span>
+        {/if}
 
         <div class="ml-auto flex flex-wrap items-center gap-2">
           <Button
@@ -1283,7 +1291,8 @@
         <ActionHostControl {host} class="mt-2 justify-end" />
         {#if canQueuePlan && !host.quiet}
           <p class="mt-1 text-right text-xs text-muted-foreground">
-            Queued plans run on the project's policy host, not on the host selected here.
+            Queued runs use the saved plan host or project policy. The page selector changes actions
+            while this plan is open and does not change queued runs.
           </p>
         {/if}
       {/if}
