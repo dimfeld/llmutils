@@ -17,7 +17,10 @@ import {
   type ChatLaunchExecutor,
   type PreparedChatLaunch,
 } from './chat_launch.js';
-import { loadChatExecutorOptionsForProject } from './plans_browser.js';
+import {
+  loadChatExecutorOptionsForProject,
+  loadAgentSessionOptionsForProject,
+} from './plans_browser.js';
 import { projectLabel } from './session_tool_targets.js';
 
 /** Starts the child sessions of the session tools and of the approved batches of the agents. */
@@ -49,11 +52,14 @@ export interface SessionBatch {
 export async function resolveSessionStart(
   deps: SessionStartDeps,
   args: z.infer<typeof startSessionArgumentsSchema>,
-  project: Project | null
+  project: Project | null,
+  agent: boolean = false
 ): Promise<SessionStart> {
   const { db } = deps;
   const hostId = args.host ? resolveHostReference(db, args.host).host_id : null;
-  const options = await loadChatExecutorOptionsForProject(db, project?.id ?? 'all');
+  const options = await (agent
+    ? loadAgentSessionOptionsForProject(db, project?.id ?? 'all')
+    : loadChatExecutorOptionsForProject(db, project?.id ?? 'all'));
   const executorName =
     args.executor && (args.executor === 'claude' ? ClaudeCodeExecutorName : CodexCliExecutorName);
   const candidates = options.filter((o) => !executorName || o.executor === executorName);

@@ -1529,6 +1529,7 @@ Important config areas:
 - `subprocessMonitor` - opt-in timeouts for stuck Claude/Codex tool subprocesses
 - `smallTasks` - executor/model for lightweight helper passes (defaults to `codex-cli` with `gpt-6-luna:medium`)
 - `chat` - executor and model choices shown in the web Chat dialog
+- `agentSession` - default executor and model for chat sessions started by the overseer or a project agent; falls back to `chat`
 - `generate.linearChildIssueLabel` - optional Linear label to apply to issues created for child plans during generation
 - `generate.queueWhenDone` - set to `true` to queue generated plans automatically
 - `updateDocs` - controls automatic agent documentation updates; `applyLessons` is retained for manual finalization compatibility
@@ -1562,6 +1563,16 @@ chat:
   - executor: codex-cli
     model: gpt-6-luna:high
 ```
+
+To use a separate default for sessions started by the overseer or a project agent, add `agentSession` to the global or project config:
+
+```yaml
+agentSession:
+  executor: codex-cli
+  model: gpt-6
+```
+
+An explicit executor or model in the session request takes precedence. This does not change the model of the overseer or project agent conversation.
 
 Add `chatPrompts` to show saved prompts on the left side of the Chat dialog. When you click a
 prompt, its text replaces the text in the initial prompt field, so that you can edit it before

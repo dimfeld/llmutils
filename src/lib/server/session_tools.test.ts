@@ -126,6 +126,16 @@ describe('SessionToolService', () => {
     return session;
   }
 
+  async function configureAgentSession(): Promise<void> {
+    const git = Bun.spawnSync(['git', 'init', '-q', tempDir]);
+    if (git.exitCode !== 0) throw new Error('Could not initialize the test repository');
+    await fs.mkdir(path.join(tempDir, '.tim', 'config'), { recursive: true });
+    await fs.writeFile(
+      path.join(tempDir, '.tim', 'config', 'tim.yml'),
+      'agentSession:\n  executor: codex-cli\n  model: agent-model\nchat:\n  - executor: claude-code\n    model: chat-model\n'
+    );
+  }
+
   describe('permission', () => {
     beforeEach(() => setup());
 
@@ -646,6 +656,42 @@ describe('SessionToolService', () => {
       expect(listUndeliveredAgentRequests(db)).toEqual([]);
       expect(listProjectAgentIdentities(db)).toEqual([]);
     });
+
+    test('uses the agent session default and honors an explicit executor and model', async () => {
+      await configureAgentSession();
+      const caller = overseer();
+      expect(
+        (await caller.request('StartTimSession', { prompt: 'x', project: project.uuid })).ok
+      ).toBe(true);
+      expect(
+        (
+          await caller.request('StartTimSession', {
+            prompt: 'y',
+            project: project.uuid,
+            executor: 'claude',
+            model: 'explicit-model',
+          })
+        ).ok
+      ).toBe(true);
+      expect(
+        (
+          await caller.request('StartTimSession', {
+            prompt: 'z',
+            project: project.uuid,
+            executor: 'claude',
+          })
+        ).ok
+      ).toBe(true);
+      const first = spawn.mock.calls[0][0].args;
+      const second = spawn.mock.calls[1][0].args;
+      const third = spawn.mock.calls[2][0].args;
+      expect(first[first.indexOf('--executor') + 1]).toBe('codex-cli');
+      expect(first[first.indexOf('--model') + 1]).toBe('agent-model');
+      expect(second[second.indexOf('--executor') + 1]).toBe('claude-code');
+      expect(second[second.indexOf('--model') + 1]).toBe('explicit-model');
+      expect(third[third.indexOf('--executor') + 1]).toBe('claude-code');
+      expect(third[third.indexOf('--model') + 1]).toBe('chat-model');
+    });
   });
 
   describe('chats of agents', () => {
@@ -679,6 +725,34 @@ describe('SessionToolService', () => {
       setProjectSetting(db, project.id, 'projectAgent', { enabled: true });
       return agentChat(chatId, getOrCreateProjectAgent(db, project.uuid));
     };
+
+    test('uses the agent session default for a project agent but not a normal chat', async () => {
+      await configureAgentSession();
+      const agent = projectAgent().session;
+      const normal = manager('normal');
+      expect((await agent.request('StartTimSession', { prompt: 'x' })).ok).toBe(true);
+      expect((await normal.request('StartTimSession', { prompt: 'y' })).ok).toBe(true);
+      const agentArgs = spawn.mock.calls[0][0].args;
+      const normalArgs = spawn.mock.calls[1][0].args;
+      expect(agentArgs[agentArgs.indexOf('--executor') + 1]).toBe('codex-cli');
+      expect(agentArgs[agentArgs.indexOf('--model') + 1]).toBe('agent-model');
+      expect(normalArgs[normalArgs.indexOf('--executor') + 1]).toBe('claude-code');
+      expect(normalArgs[normalArgs.indexOf('--model') + 1]).toBe('chat-model');
+    });
+
+    test('uses the agent session default for each session in a batch', async () => {
+      await configureAgentSession();
+      const agent = projectAgent().session;
+      const result = await agent.request('StartTimSessions', {
+        sessions: [{ prompt: 'x' }, { prompt: 'y', model: 'other-model' }],
+      });
+      expect(result.ok).toBe(true);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      const models = spawn.mock.calls.map(
+        ([launch]) => launch.args[launch.args.indexOf('--model') + 1]
+      );
+      expect(models).toEqual(expect.arrayContaining(['agent-model', 'other-model']));
+    });
 
     /** A chat of a project, as `launchChat()` records it, with a prompt and a result. */
     function projectChat(chatId: string, projectId: number | undefined): TestSession {

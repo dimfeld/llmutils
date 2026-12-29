@@ -161,6 +161,17 @@ export async function loadChatExecutorOptionsForProject(
   return loadExecutorOptionsForProject(db, projectId, 'Chat', (config) => config.chat);
 }
 
+export async function loadAgentSessionOptionsForProject(
+  db: Database,
+  projectId: RouteProjectId
+): Promise<ChatExecutorOption[]> {
+  return loadExecutorOptionsForProject(db, projectId, 'Agent session', (config) =>
+    config.agentSession
+      ? [config.agentSession, ...(config.chat ?? DEFAULT_CHAT_EXECUTOR_OPTIONS)]
+      : config.chat
+  );
+}
+
 /** Loads the named prompts that the Chat dialog shows. Returns an empty list on errors. */
 export async function loadChatPromptsForProject(
   db: Database,

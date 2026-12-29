@@ -217,6 +217,8 @@ Claude gets an allow rule `Read(//<directory>/**)`, not `--add-dir`, which would
 
 ## Research
 
+The `agentSession` config sets the default executor and model for chat sessions that the overseer or a project agent starts. It does not set the model of a research subagent. See [session tools](session-tools.md#tools).
+
 An agent in a conversation, the overseer or a project agent, can start a research subagent with `StartTimAgent` and the type `researcher`. The subagent looks up one question and sends the answer to the same conversation. It is a part of the conversation process. It is not a session: it has no chat, no plan, and no transcript of its own. For real project work, the agent starts a session with `StartTimSession`.
 
 - `researcher` is the only type that a conversation can start. The [agent manager](agent-manager.md) refuses other types before a launch.

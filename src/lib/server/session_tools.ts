@@ -773,7 +773,7 @@ export class SessionToolService {
       throw new Error('Give a project or a directory, not both.');
     }
     const project = args.directory ? null : this.resolveStartProject(caller, args.project);
-    return resolveSessionStart(this.deps, args, project);
+    return resolveSessionStart(this.deps, args, project, caller.row.agent_id !== null);
   }
 
   private gateSessionStarts(

@@ -975,6 +975,9 @@ export const timConfigSchema = z
     chat: chatExecutorOptionsSchema
       .optional()
       .describe('Executor and model choices for web chat sessions'),
+    agentSession: chatExecutorOptionSchema
+      .optional()
+      .describe('Default executor and model for sessions started by overseer and project agents'),
     /**
      * Prompts shown in the web Chat dialog. The global, repository, and local configs merge,
      * and a later config replaces a prompt with the same name.

@@ -46,6 +46,16 @@ When you disable the agent, its processes stop, also during a turn, and it gets 
 
 The button next to **New conversation** selects the agent and model of one new conversation, or saves them as the default. A conversation keeps its agent and model. See [providers and models](agent-conversations.md#providers-and-models).
 
+To set a different default for the chat sessions that the overseer or a project agent starts, add this to the project config (`tim config-path` shows the path):
+
+```yaml
+agentSession:
+  executor: codex-cli
+  model: gpt-6
+```
+
+You can also set it in the global config. Explicit executor and model arguments in a session request take precedence. Without this setting, sessions use the existing chat options. This setting does not change the agent conversation or its research subagents. See [session tools](session-tools.md#tools).
+
 The process of an agent does not stop as idle while a turn runs, a prompt or an approval waits, a session that it started still works, or a research subagent runs. See [idle stop](agent-conversations.md#idle-stop).
 
 ## Where the agents run

@@ -59,7 +59,9 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 
 The session ID in the tools is the chat ID, or the connection ID when the session has no chat ID. The tools accept both.
 
-`StartTimSession` finds a project by UUID, then by ID, then by name, then by repository ID, and a host by ID or name. Without an executor, it uses the first chat executor option of the project. It uses the same checks and start as `launchChat()`. Thus the host policy of the project applies, and tim never uses a different host.
+`StartTimSession` finds a project by UUID, then by ID, then by name, then by repository ID, and a host by ID or name. For a session started by the overseer or a project agent, the project config can set `agentSession` to an executor and optional model. This is the first choice when the tool does not specify them. Explicit tool arguments take precedence. If the requested executor does not match `agentSession`, tim looks for it in the chat options. Without `agentSession`, tim uses the existing chat options, with the first option as the default. Ordinary chats always use the chat options. The same rules apply to each entry in `StartTimSessions`. Directory sessions use the global config.
+
+The tool uses the same checks and start as `launchChat()`. Thus the host policy of the project applies, and tim never uses a different host. The server resolves the model from the project's config on the server before it starts or queues the session.
 
 **Queued sessions.** When the policy of the project selects a [managed machine provider](runner.md#choose-a-managed-machine) and no host is given, the chat waits in the queue. `StartTimSession` returns the session ID and says that the session is queued. `ListTimSessions` shows it as `queued`. Until it starts, the other tools refuse the session ID with a message that it has not started yet. The parent gets a notice when a queued child does not start, for example after a cancel.
 
