@@ -200,7 +200,9 @@ describe('PrDecisionsSection', () => {
     const root = section.getByRole('listitem').filter({ hasText: 'PR number 1' });
     await expect.element(root).toHaveTextContent('feature-1');
     await expect.element(root).toHaveTextContent('1 item');
-    await expect.element(root.getByRole('button')).not.toBeInTheDocument();
+    await expect
+      .element(root.getByRole('button', { name: 'Decide 1 item for PR #1' }))
+      .toBeEnabled();
     await expect.element(section.getByText('Choose the limit')).not.toBeInTheDocument();
 
     await decideStack.click();
@@ -212,6 +214,23 @@ describe('PrDecisionsSection', () => {
     await expect
       .element(dialog.getByRole('link', { name: 'View "Choose the limit" in GitHub' }))
       .toHaveAttribute('href', `${prUrl(1)}#discussion_r100`);
+  });
+
+  test('the item count opens decisions through the selected PR', async () => {
+    mocks.startPrDecide.mockResolvedValue({ status: 'started', prUrl: prUrl(1) });
+    state.stacks = [makeStack()];
+    renderSection();
+
+    await page.getByRole('button', { name: 'Decide 1 item for PR #1' }).click();
+    await expect.element(dialog).toHaveTextContent('Choose the limit');
+    await expect.element(dialog).not.toHaveTextContent('Choose a name');
+    await startSession.click();
+    expect(mocks.startPrDecide).toHaveBeenCalledWith({
+      projectId: 7,
+      prNumber: 1,
+      message: undefined,
+    });
+    await expect.element(dialog).not.toBeInTheDocument();
   });
 
   test('starts a session for the stack and disables its button while it starts', async () => {

@@ -99,10 +99,16 @@
             </a>
             <p class="truncate font-mono text-[11px] text-muted-foreground/70">{pr.branch}</p>
           </div>
-          <span class="shrink-0 text-xs text-muted-foreground">
+          <button
+            type="button"
+            onclick={() => launcher.openDialog(pr)}
+            disabled={launcher.disabled || activeSession !== undefined}
+            aria-label={`Decide ${pr.decisions.length} ${pr.decisions.length === 1 ? 'item' : 'items'} for PR #${pr.prNumber}`}
+            class="shrink-0 rounded px-1 text-xs text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-400 dark:hover:bg-amber-950/30"
+          >
             {pr.decisions.length}
             {pr.decisions.length === 1 ? 'item' : 'items'}
-          </span>
+          </button>
         </li>
       {/each}
     </ul>
