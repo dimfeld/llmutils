@@ -3276,10 +3276,9 @@ describe('timAgent - Batch Mode Execution Loop', () => {
       });
 
       test('is not made in the squash-rebase workflow', async () => {
-        // The test executor does not finalize the branch, so the squash-rebase step reports
-        // its failure to the caller.
+        // The fixture has no origin, so finalization reports the fetch failure.
         await expect(runFinishedPlan({ developmentWorkflow: 'squash-rebase' })).rejects.toThrow(
-          'Plan branch finalization failed.'
+          'Could not fetch main from origin.'
         );
         expect(requestDraftPreparationSpy).not.toHaveBeenCalled();
       });

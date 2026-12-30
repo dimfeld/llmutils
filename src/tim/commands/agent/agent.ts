@@ -44,7 +44,7 @@ import { getAllIncompleteTasks } from '../../plans/find_next.js';
 import { watchPlanFile } from '../../plan_file_watcher.js';
 import { buildDescriptionFromPlan } from '../../display_utils.js';
 import { executeBatchMode } from './batch_mode.js';
-import { runPlanDevelopmentMode } from './development_mode.js';
+import { finalizePlanBranch } from '../merge.js';
 import { timestamp } from './agent_helpers.js';
 import { loadPlansForBoardflowAncestor, moveIssuesToInProgressForAgentRun } from './issue_state.js';
 import { SummaryCollector } from '../../summary/collector.js';
@@ -834,13 +834,14 @@ export async function timAgent(
         if (!planExecutor) {
           throw new Error('Completed plan has no executor for branch finalization.');
         }
-        await runPlanDevelopmentMode({
+        await finalizePlanBranch({
           executor: planExecutor,
-          planId: String(lastKnownPlan.id),
-          planTitle: lastKnownPlan.title ?? 'Untitled Plan',
-          planFilePath: currentPlanFile,
-          branch,
-          useJj: await getUsingJj(currentBaseDir),
+          plan: lastKnownPlan,
+          planFile: currentPlanFile,
+          branchName: branch,
+          baseDir: currentBaseDir,
+          isJj: await getUsingJj(currentBaseDir),
+          config,
         });
       } catch (err) {
         const finalizationError = err instanceof Error ? err : new Error(String(err));

@@ -24,7 +24,8 @@ import { recordWorkspace } from '../db/workspace.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import type { PlanSchemaInput } from '../planSchema.js';
 import { resolvePlanByNumericId, writePlanToDb } from '../plans.js';
-import { handleMergeCommand, type MergeCommandOptions } from './merge.js';
+import { finalizePlanBranch, handleMergeCommand, type MergeCommandOptions } from './merge.js';
+import type { Executor } from '../executors/types.js';
 
 type Vcs = 'git' | 'jj';
 
@@ -305,6 +306,58 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
   describe.each<Vcs>(['git', 'jj'])('%s', (vcs) => {
     const vcsTest = test.skipIf(vcs === 'jj' && !jjAvailable);
     const slowVcsTest = vcs === 'jj' ? slowJjTest : slowTest;
+
+    vcsTest('finalizes a completed plan without an agent or a status change', async () => {
+      const repo = await createRepo(vcs);
+      await seedPlan(repo);
+      await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]);
+      const upstream = await pushUpstream(repo, { 'upstream.txt': 'upstream\n' });
+      const plan = (await resolvePlanByNumericId(10, repo.workDir)).plan;
+      const execute = vi.fn();
+      await finalizePlanBranch({
+        baseDir: repo.workDir,
+        isJj: vcs === 'jj',
+        branchName: BRANCH,
+        plan,
+        planFile: '',
+        config: {},
+        executor: { execute } as unknown as Executor,
+      });
+      expect(await originSubjects(repo, `${upstream}..main`)).toEqual(['Add the feature']);
+      expect(await originFile(repo, 'one.txt')).toBe('one');
+      expect(await originBranch(repo, BRANCH)).toBe('');
+      expect(await planStatus(repo)).toBe('needs_review');
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    vcsTest('uses the plan executor to resolve finalization conflicts', async () => {
+      const repo = await createRepo(vcs);
+      await seedPlan(repo);
+      await createBranch(repo, BRANCH, 'main', [{ 'shared.txt': 'feature\n' }]);
+      await pushUpstream(repo, { 'shared.txt': 'upstream\n' });
+      const plan = (await resolvePlanByNumericId(10, repo.workDir)).plan;
+      const execute = vi.fn(async () => {
+        await writeFiles(repo.workDir, { 'shared.txt': 'resolved\n' });
+        if (vcs === 'git') {
+          await run(repo.workDir, 'git', 'add', 'shared.txt');
+          await run(repo.workDir, 'git', '-c', 'core.editor=true', 'rebase', '--continue');
+        } else {
+          await run(repo.workDir, 'jj', 'squash');
+        }
+      });
+      await finalizePlanBranch({
+        baseDir: repo.workDir,
+        isJj: vcs === 'jj',
+        branchName: BRANCH,
+        plan,
+        planFile: '',
+        config: {},
+        executor: { execute } as unknown as Executor,
+      });
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(await originFile(repo, 'shared.txt')).toBe('resolved');
+      expect(await planStatus(repo)).toBe('needs_review');
+    });
 
     vcsTest('squashes, rebases, and pushes the branch when trunk advanced', async () => {
       const repo = await createRepo(vcs);

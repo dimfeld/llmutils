@@ -1801,6 +1801,8 @@ describe('timAgent - whole-plan execution', () => {
     });
 
     test('runs after a completed taskless plan', async () => {
+      const mergeModule = await import('../merge.js');
+      const finalize = vi.spyOn(mergeModule, 'finalizePlanBranch').mockResolvedValueOnce(undefined);
       const execute = vi
         .spyOn(testBatchExecutor!, 'execute')
         .mockImplementation(async (_prompt, planInfo) => {
@@ -1816,13 +1818,11 @@ describe('timAgent - whole-plan execution', () => {
       const { timAgent } = await import('./agent.js');
       await timAgent(200, runOptions, { config: {} });
 
-      expect(execute).toHaveBeenCalledTimes(2);
-      expect(execute.mock.calls[1]?.[1]).toEqual(
-        expect.objectContaining({ executionMode: 'bare', planId: '200' })
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(finalize).toHaveBeenCalledWith(
+        expect.objectContaining({ branchName: 'feature/batch-test' })
       );
-      expect(execute.mock.calls[1]?.[0]).toContain(
-        'Fetch the latest `main` state from `origin` before rewriting'
-      );
+      finalize.mockRestore();
     });
 
     test('does not run when the plan ends in needs_review with an open follow-up item', async () => {

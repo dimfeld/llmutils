@@ -17,6 +17,7 @@ import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { loadEffectiveConfig } from '../configLoader.js';
 import type { TimConfig } from '../configSchema.js';
 import { DEFAULT_EXECUTOR } from '../executors/index.js';
+import type { Executor } from '../executors/types.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
 import { materializePlan, resolveProjectContext, withPlanAutoSync } from '../plan_materialize.js';
 import { resolveRepoRoot } from '../plan_repo_root.js';
@@ -60,6 +61,43 @@ interface MergeContext {
   planFile: string;
   config: TimConfig;
   options: MergeCommandOptions;
+  executor?: Executor;
+}
+
+/** Finalize an already checked-out completed plan without changing its status. */
+export async function finalizePlanBranch(options: {
+  baseDir: string;
+  isJj: boolean;
+  branchName: string;
+  plan: PlanSchema;
+  planFile: string;
+  config: TimConfig;
+  executor: Executor;
+}): Promise<void> {
+  const trunkBranch = await getTrunkBranch(options.baseDir);
+  if (options.branchName === trunkBranch) {
+    throw new Error(`The plan branch is the trunk branch "${trunkBranch}".`);
+  }
+  const ctx: MergeContext = {
+    ...options,
+    trunkBranch,
+    trunkRef: options.isJj ? `${trunkBranch}@origin` : `origin/${trunkBranch}`,
+    options: {},
+  };
+  await ensureCleanCheckout(ctx.baseDir, ctx.isJj, false);
+  if (!(await fetchRemoteBranch(ctx.baseDir, trunkBranch))) {
+    throw new Error(`Could not fetch ${trunkBranch} from origin.`);
+  }
+  await alignLocalTrunk(ctx);
+  await ensureBaseIsMerged(ctx);
+  const restoreBranch = await captureBranchState(ctx);
+  try {
+    await mergeBranchIntoTrunk(ctx, []);
+  } catch (err) {
+    await restoreBranch();
+    throw err;
+  }
+  await deleteBranchAndCheckOutTrunk(ctx);
 }
 
 export async function handleMergeCommand(
@@ -540,6 +578,7 @@ async function rebaseOntoTrunk(ctx: MergeContext, baseRevision: string): Promise
       terminalInput: options.terminalInput,
       configTerminalInput: config.terminalInput,
       config,
+      executor: ctx.executor,
     });
     if (await hasUnfinishedRebase(ctx)) {
       throw new Error(`Conflicts remain in "${branchName}" after the executor session finished.`);

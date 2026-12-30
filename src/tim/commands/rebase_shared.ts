@@ -6,7 +6,7 @@ import type { TimConfig } from '../configSchema.js';
 import { getDatabase } from '../db/database.js';
 import { buildTimWorkspaceCommandEnvironmentOptionsForPath } from '../environment_options.js';
 import { buildExecutorAndLog } from '../executors/index.js';
-import type { ExecutorCommonOptions } from '../executors/types.js';
+import type { Executor, ExecutorCommonOptions } from '../executors/types.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import type { PlanSchema } from '../planSchema.js';
 import {
@@ -108,6 +108,7 @@ export async function resolveRebaseConflicts(options: {
   terminalInput?: boolean;
   configTerminalInput?: boolean;
   config: TimConfig;
+  executor?: Executor;
 }): Promise<void> {
   const sharedExecutorOptions: ExecutorCommonOptions = {
     baseDir: options.baseDir,
@@ -135,16 +136,24 @@ export async function resolveRebaseConflicts(options: {
     ),
   };
 
-  const executor = buildExecutorAndLog(options.executorName, sharedExecutorOptions, options.config);
+  const executor =
+    options.executor ??
+    buildExecutorAndLog(options.executorName, sharedExecutorOptions, options.config);
   let executorError: unknown;
 
   try {
-    await executor.execute(options.isJj ? JUJUTSU_CONFLICT_PROMPT : GIT_CONFLICT_PROMPT, {
-      planId: options.plan.id ? String(options.plan.id) : (options.plan.uuid ?? 'rebase'),
-      planTitle: options.plan.title || `Rebase ${options.isJj ? 'jj' : 'git'} conflicts`,
-      planFilePath: options.planFilePath,
-      executionMode: 'bare',
-    });
+    const result = await executor.execute(
+      options.isJj ? JUJUTSU_CONFLICT_PROMPT : GIT_CONFLICT_PROMPT,
+      {
+        planId: options.plan.id ? String(options.plan.id) : (options.plan.uuid ?? 'rebase'),
+        planTitle: options.plan.title || `Rebase ${options.isJj ? 'jj' : 'git'} conflicts`,
+        planFilePath: options.planFilePath,
+        executionMode: 'bare',
+      }
+    );
+    if (result?.success === false) {
+      throw new Error(result.failureDetails?.problems ?? 'Conflict resolution failed.');
+    }
   } catch (error) {
     executorError = error;
   }
