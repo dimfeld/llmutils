@@ -541,6 +541,52 @@ describe('formatJsonMessage', () => {
   });
 
   describe('system message handling', () => {
+    test.each(['hook_started', 'hook_progress', 'dev_intent'])(
+      'suppresses %s messages',
+      (subtype) => {
+        expect(formatJsonMessage(JSON.stringify({ type: 'system', subtype }))).toEqual({
+          type: '',
+        });
+      }
+    );
+
+    test('suppresses successful hook responses', () => {
+      expect(
+        formatJsonMessage(
+          JSON.stringify({
+            type: 'system',
+            subtype: 'hook_response',
+            outcome: 'success',
+            exit_code: 0,
+          })
+        )
+      ).toEqual({ type: '' });
+    });
+
+    test.each([
+      { outcome: 'error', exit_code: 0 },
+      { outcome: 'success', exit_code: 2 },
+      { outcome: 'cancelled' },
+    ])('reports failed hook responses: %o', (failure) => {
+      const result = formatJsonMessage(
+        JSON.stringify({
+          type: 'system',
+          subtype: 'hook_response',
+          hook_name: 'SessionStart:startup',
+          stderr: 'Hook error details',
+          ...failure,
+        })
+      );
+      expect(result.structured).toEqual(
+        expect.objectContaining({
+          type: 'workflow_progress',
+          phase: 'hook_failed',
+          message: expect.stringContaining('SessionStart:startup'),
+        })
+      );
+      expect(result.message).toContain('Hook error details');
+    });
+
     test('handles task_started messages', () => {
       const taskStartedMessage = JSON.stringify({
         type: 'system',

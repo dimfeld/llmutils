@@ -86,6 +86,20 @@ export type Message =
         status: string;
       }[];
     }
+  | {
+      type: 'system';
+      subtype: 'hook_started' | 'hook_progress' | 'dev_intent';
+    }
+  | {
+      type: 'system';
+      subtype: 'hook_response';
+      hook_name?: string;
+      outcome?: string;
+      exit_code?: number;
+      output?: string;
+      stdout?: string;
+      stderr?: string;
+    }
 
   // Notification about a background task completing
   | {
@@ -547,6 +561,32 @@ export class ClaudeMessageFormatter {
           tools: message.tools,
           mcpServers: message.mcp_servers.map((server) => `${server.name} (${server.status})`),
         }),
+      });
+    } else if (
+      message.type === 'system' &&
+      (message.subtype === 'hook_started' ||
+        message.subtype === 'hook_progress' ||
+        message.subtype === 'dev_intent')
+    ) {
+      return { type: '' };
+    } else if (message.type === 'system' && message.subtype === 'hook_response') {
+      if ((message.outcome === 'success' || !message.outcome) && (message.exit_code ?? 0) === 0) {
+        return { type: '' };
+      }
+      const details = [
+        ...new Set([message.output, message.stdout, message.stderr].filter(Boolean)),
+      ];
+      return withMessage({
+        type: message.type,
+        structured: {
+          type: 'workflow_progress',
+          timestamp: timestamp(),
+          phase: 'hook_failed',
+          message: [
+            `Hook ${message.hook_name ?? 'unknown'} failed${message.outcome ? ` (${message.outcome})` : ''}${message.exit_code != null ? ` (exit code ${message.exit_code})` : ''}`,
+            ...details,
+          ].join('\n'),
+        },
       });
     } else if (message.type === 'system' && message.subtype === 'task_notification') {
       const subject = this.taskSubject(message.task_id);
