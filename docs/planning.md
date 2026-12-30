@@ -36,6 +36,8 @@ Older plans have a `## Manual Testing Runbooks` section instead. When a plan has
 
 When sanitization of logs, telemetry, or similar records may be part of the work, the planner discusses the data and its destination with the user before adding a requirement. The plan records the decision, including a decision to keep the original data. If the requirements do not resolve the decision and the user cannot be reached, it stays an open question.
 
+When the work changes state or resources that more than one actor can use at the same time, the planner discusses race and concurrency handling with the user: which operations can overlap, the correct outcome, and the protection that is justified. The plan records the decision, including a decision that no special handling is needed. Unresolved decisions stay open questions, as for sanitization.
+
 After the executor run, `tim generate` merges the edits of the plan file into the database, and decides the result from the merged plan:
 
 - The plan is planned (`isPlanPlanned`): success.
