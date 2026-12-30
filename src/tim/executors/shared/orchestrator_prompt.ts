@@ -86,11 +86,13 @@ ${planLocation}
 
 If you edit the plan file instead of using \`tim follow-up add\`, run \`tim sync\` to save the changes to the plan database.
 
+The user may not see your final message. Before you finish, put every important detail from that message in the plan file too. Include decisions, results, limitations, unresolved issues, and any action the user needs to take. Record important verification results when they affect those details.
+
 After each successful iteration (and again at the end of the run), update the plan file's \`## Current Progress\` section:
 - Create the section at the end of the file if it does not exist (keep it outside any generated delimiters).
 - Update in place: edit or replace outdated text so the section reflects current reality while preserving meaningful history.
 - No timestamps anywhere in the section.
-- Focus on what changed, why it changed, and what's next. Omit testing/review info, focus on what's useful to remember when starting the next iteration.
+- Focus on what changed, why it changed, and what's next. Omit routine testing and review details; keep results that the user needs to know.
 - Only remove information if it no longer applies. For example, decisions from previous iterations should remain unless they have been changed. 
 - In \`### Lessons Learned\`, capture surprises, gotchas, non-obvious fixes, and what was learned from review feedback or review-fix iterations. Only include lessons that will actually be useful in the future, not things that are just specific only to the work just performed in this plan.
 

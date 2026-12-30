@@ -16,6 +16,7 @@ The prompt (`buildPlanIterationInstructions()`) contains:
 - On the first iteration, an instruction to implement the whole plan. On later iterations, an instruction to read `## Current Progress` and continue the remaining work.
 - The open follow-up items, by title and description, with the instruction to mark each one done with `tim follow-up done <planId> --title "<title>"`. Done items are not listed.
 - The instruction to keep `## Current Progress` up to date, and to run `tim mark-complete <planId>` only when all work is done, verified, and reviewed and no open follow-up items remain.
+- The instruction to save important details from the final message in the plan file, because the user may not see the message.
 
 The orchestrator prompt text (normal, simple, TDD, hobby, and collaborative wrappers) is in `src/tim/executors/shared/orchestrator_prompt.ts`. See [Review Iteration Policy](review-iteration-policy.md) for the review sequence inside a run.
 

@@ -77,6 +77,7 @@ describe('orchestrator_prompt failure protocol', () => {
     expect(out).toContain('No timestamps');
     expect(out).toContain('## Current Progress');
     expect(out).toContain('### Current State');
+    expect(out).toContain('put every important detail from that message in the plan file too');
   });
 
   it('requires owner-decision blockers to update risks and print FAILED', () => {
