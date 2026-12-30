@@ -102,6 +102,7 @@ export class HeadlessAdapter implements LoggerAdapter {
   private pendingPrompts: Map<string, PendingPromptRequest> = new Map();
   private readonly sessionToolRequests: SessionToolRequests;
   private userInputHandler?: (content: string) => void;
+  private userInputObserver?: (content: string) => void;
   private ptyInputHandler?: (bytes: Uint8Array) => void;
   private ptyResizeHandler?: (cols: number, rows: number) => void;
   private sessionEndRequested = false;
@@ -268,6 +269,9 @@ export class HeadlessAdapter implements LoggerAdapter {
   }
 
   sendStructured(message: StructuredMessage): void {
+    if (message.type === 'user_terminal_input' && message.source !== 'session') {
+      this.userInputObserver?.(message.content);
+    }
     this.wrappedAdapter.sendStructured(message);
     this.enqueueTunnelMessage({ type: 'structured', message, agentName: this.currentAgentName() });
   }
@@ -476,6 +480,10 @@ export class HeadlessAdapter implements LoggerAdapter {
 
   setUserInputHandler(callback: ((content: string) => void) | undefined): void {
     this.userInputHandler = callback;
+  }
+
+  setUserInputObserver(callback: ((content: string) => void) | undefined): void {
+    this.userInputObserver = callback;
   }
 
   setPtyInputHandler(callback: ((bytes: Uint8Array) => void) | undefined): void {

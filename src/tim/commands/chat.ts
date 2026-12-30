@@ -14,6 +14,7 @@ import { resolveRepoRoot } from '../plan_repo_root.js';
 import { isTunnelActive } from '../../logging/tunnel_client.js';
 import { runWithHeadlessAdapterIfEnabled, updateHeadlessSessionInfo } from '../headless.js';
 import { startSessionTitleGeneration } from '../session_title.js';
+import { CHAT_WAIT_INSTRUCTION } from '../launch/chat_prompts.js';
 import * as z from 'zod';
 import {
   AGENT_CONVERSATION_INSTRUCTIONS,
@@ -390,10 +391,20 @@ export async function handleChatCommand(
           timestamp: new Date().toISOString(),
         });
       }
-      const stopTitleGeneration =
-        prompt?.trim() && !customTitle
-          ? startSessionTitleGeneration(prompt, workspaceConfig)
-          : undefined;
+      const adapter = getLoggerAdapter();
+      const waitingForMessage = !prompt?.trim() || prompt.startsWith(CHAT_WAIT_INSTRUCTION);
+      let stopTitleGeneration: (() => void) | undefined;
+      if (!customTitle && waitingForMessage && adapter instanceof HeadlessAdapter) {
+        adapter.setUserInputObserver((content) => {
+          if (!content.trim()) return;
+          adapter.setUserInputObserver(undefined);
+          if (!adapter.customTitle) {
+            stopTitleGeneration = startSessionTitleGeneration(content, workspaceConfig);
+          }
+        });
+      } else if (!customTitle && prompt?.trim()) {
+        stopTitleGeneration = startSessionTitleGeneration(prompt, workspaceConfig);
+      }
       try {
         if (options.trunk) {
           // A trunk chat often moves between branches, for example to rebase a plan. Never
@@ -627,6 +638,7 @@ export async function handleChatCommand(
       } catch (err) {
         executionError = err;
       } finally {
+        if (adapter instanceof HeadlessAdapter) adapter.setUserInputObserver(undefined);
         stopTitleGeneration?.();
         try {
           await researchSession?.close();

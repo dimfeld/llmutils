@@ -23,6 +23,7 @@ import { loadEffectiveConfig } from '../configLoader.js';
 import { buildExecutorAndLog } from '../executors/index.js';
 import { listSessionInfoFiles } from '../session_server/runtime_dir.js';
 import { titleResponse } from '../test_title_server.js';
+import { buildPlanChatPrompt, buildTrunkChatPrompt } from '../launch/chat_prompts.js';
 import { handleChatCommand, type ChatCommandOptions } from './chat.js';
 
 const quietAdapter: LoggerAdapter = {
@@ -136,6 +137,43 @@ describe('tim chat headless session', () => {
     const input = JSON.stringify(requests[0].body.input);
     expect(input).toContain('The login page redirects to the wrong URL.');
     expect(input.length).toBeLessThan(6000);
+  });
+
+  test.each([buildTrunkChatPrompt(), buildPlanChatPrompt(12), undefined])(
+    'waits for the first user message before titling a chat with prompt %s',
+    async (prompt) => {
+      const adapter = await runChat(prompt, {}, async (adapter) => {
+        await settle();
+        expect(requests).toHaveLength(0);
+        expect(adapter.customTitle).toBeUndefined();
+        const sendInput = (content: string, source?: string): void => {
+          (adapter as any).handleServerMessage('test', { type: 'user_input', content, source });
+        };
+        sendInput('agent notice', 'session');
+        sendInput('  ');
+        expect(requests).toHaveLength(0);
+        sendInput('Fix the login page');
+        sendInput('Another message');
+        await vi.waitFor(() => expect(adapter.customTitle).toBeDefined());
+      });
+      expect(adapter.customTitle).toBe('Fix login redirect');
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0].body.input)).toContain('Fix the login page');
+    }
+  );
+
+  test('titles an empty chat from terminal input', async () => {
+    const adapter = await runChat(undefined, {}, async (adapter) => {
+      adapter.sendStructured({
+        type: 'user_terminal_input',
+        content: 'Fix the login page',
+        source: 'terminal',
+        timestamp: new Date().toISOString(),
+      });
+      await vi.waitFor(() => expect(adapter.customTitle).toBeDefined());
+    });
+    expect(adapter.customTitle).toBe('Fix login redirect');
+    expect(requests).toHaveLength(1);
   });
 
   test.each<[string, string | undefined, ChatCommandOptions, string | undefined]>([
