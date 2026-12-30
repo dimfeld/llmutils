@@ -24,6 +24,8 @@ The orchestrator prompt text (normal, simple, TDD, hobby, and collaborative wrap
 
 The harness never sets the completion status itself. The plan is complete when the orchestrator runs `tim mark-complete <planId>`, or marks the last open follow-up item done. Both set the configured completion status (`needs_review` by default) and run the parent cascade. `tim mark-complete` refuses while open follow-up items exist.
 
+After `tim mark-complete` succeeds, it asks the orchestrator to check for active subagents and stop any that remain.
+
 After each iteration, the loop reads the plan status:
 
 - A work-complete status ends the loop and runs the post-completion steps.

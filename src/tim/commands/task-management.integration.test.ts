@@ -269,6 +269,7 @@ describe('task management integration workflows', () => {
     await expect(handleMarkCompleteCommand(404, {}, command)).rejects.toThrow(
       /Plan 404 has 1 open follow-up item:\n {2}- "Open item"/
     );
+    expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('ListTimAgents'));
     let { plan } = await resolvePlanByNumericId(404, tempDir);
     expect(plan.status).toBe('in_progress');
     expect(plan.tasks.map((task) => task.done)).toEqual([true, false]);
@@ -288,6 +289,7 @@ describe('task management integration workflows', () => {
     });
 
     await handleMarkCompleteCommand(405, {}, command);
+    expect(logSpy).toHaveBeenCalledWith(expect.stringMatching(/ListTimAgents.*StopTimAgent/));
 
     const row = getDatabase().prepare('SELECT status FROM plan WHERE plan_id = 405').get() as {
       status: string;
