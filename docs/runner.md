@@ -1755,6 +1755,10 @@ launchd also starts the runner again after a fatal error. This is accepted: the 
 launchctl unload ~/Library/LaunchAgents/com.tim.runner.plist
 ```
 
+#### Update a runner that runs from a checkout
+
+When the service runs `dist/tim` of a checkout, update the checkout, then run `scripts/update-local-runner.sh` from it. The script installs the dependencies, builds tim, restarts the service, and waits until the runner connects to the server. It does not fetch or move the checkout. It stops before the build when the service is not loaded, or when the service runs a different executable.
+
 ### Linux (systemd user service)
 
 1. Find the path of `tim`, for example with `which tim`.
