@@ -5,6 +5,7 @@ import { getPlanByUuid } from '$tim/db/plan.js';
 import type { ManagedPlanAction } from '$tim/db/managed_machine.js';
 import type { ActionConfig } from '$tim/launch/action_config.js';
 import type { PlanAction, PlanIdentity } from '$tim/launch/action_spec.js';
+import { getPlanPreferredHostId } from '$tim/projects/tag_host_rules.js';
 
 import {
   launchAction,
@@ -51,7 +52,10 @@ export interface PlanLaunchInput {
   requestId?: string;
 }
 
-/** The explicit action target wins; otherwise use the plan link before the project policy. */
+/**
+ * The explicit action target wins; otherwise use the plan link or tag rule host before the project
+ * policy.
+ */
 export function resolvePlanActionHostId(
   planHostId: string | null,
   requestedHostId: string | undefined,
@@ -85,7 +89,11 @@ export async function launchPlanAction(
     db,
     commandName: input.commandName,
     projectId: row.project_id,
-    hostId: resolvePlanActionHostId(row.host_id, input.hostId, input.managed !== undefined),
+    hostId: resolvePlanActionHostId(
+      getPlanPreferredHostId(db, row) ?? null,
+      input.hostId,
+      input.managed !== undefined
+    ),
     targets: () => ({ planUuids: [planUuid] }),
     managed: input.managed,
     plan: { serverConfig, planUuid, action: input.action.type },

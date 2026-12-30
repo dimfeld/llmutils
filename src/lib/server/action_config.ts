@@ -5,6 +5,7 @@ import { getProjectById } from '$tim/db/project.js';
 import { getPrimaryWorkspacePath } from '$tim/db/workspace.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
+import { getPlanPreferredHostId } from '$tim/projects/tag_host_rules.js';
 import { loadEffectiveConfig } from '$tim/configLoader.js';
 import { toActionConfig, type ActionConfig } from '$tim/launch/action_config.js';
 
@@ -65,7 +66,8 @@ export async function getActionConfig(
   if (planUuid && (!plan || plan.project_id !== projectId)) {
     throw new Error(`Plan ${planUuid} does not belong to project ${projectId}.`);
   }
-  const effectiveHostId = hostId ?? (!provider ? (plan?.host_id ?? undefined) : undefined);
+  const effectiveHostId =
+    hostId ?? (!provider && plan ? getPlanPreferredHostId(db, plan) : undefined);
   if (provider || (!effectiveHostId && 'provider' in getProjectHostPolicy(db, projectId))) {
     const path = getPrimaryWorkspacePath(db, projectId);
     return {

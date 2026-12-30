@@ -872,7 +872,9 @@ Migration v99 added `project_host_location`. It stores project paths on runner h
 
 The `hostPolicy` project setting is JSON `{ mode: 'any' }`, or `{ mode: 'default' | 'required', hostId }`, or `{ mode: 'default' | 'required', provider }`, where `provider` is a [managed machine provider](runner.md#choose-a-managed-machine) (`sprites`). A missing setting means `any`. A stored value that tim cannot read is `invalid`: launches are refused until the policy is set again. Saving `any` deletes the setting. Writes reject a host ID that is not registered, and accept a provider that is not enabled. The setting is written through the sync operation engine; it is not part of `project_host_location`.
 
-Automatic plan execution uses `plan.host_id`, or the host policy when it is null (see [Project locations and host policy](runner.md#project-locations-and-host-policy)). The `autoRun` project setting is `{ enabled, maxConcurrent }` and has no `runnerNodeId`. tim ignores a `runnerNodeId` in an old stored value, and removes it at the next save of the setting.
+The `tagHostRules` project setting is an ordered JSON array of `{ tag, hostId }` (see [Tag rules](runner.md#tag-rules)). Unlike an invalid `hostPolicy`, a stored value that tim cannot read does not refuse launches: it counts as no rules.
+
+Automatic plan execution uses `plan.host_id`, then the tag rules, then the host policy (see [Project locations and host policy](runner.md#project-locations-and-host-policy)). The `autoRun` project setting is `{ enabled, maxConcurrent }` and has no `runnerNodeId`. tim ignores a `runnerNodeId` in an old stored value, and removes it at the next save of the setting.
 
 ### Launch Reservations and Runs
 

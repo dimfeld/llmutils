@@ -447,7 +447,7 @@ describe('AutoRunScheduler on a runner host', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  async function addPlan(numericPlanId: number, hostId?: string): Promise<string> {
+  async function addPlan(numericPlanId: number, hostId?: string, tags?: string[]): Promise<string> {
     const planUuid = crypto.randomUUID();
     await writePlanCreate(db, config, {
       projectUuid,
@@ -456,6 +456,7 @@ describe('AutoRunScheduler on a runner host', () => {
       title: `Plan ${numericPlanId}`,
       status: 'queued',
       hostId,
+      tags,
       tasks: [{ title: 'Task', description: '' }],
     });
     return planUuid;
@@ -555,6 +556,20 @@ describe('AutoRunScheduler on a runner host', () => {
     });
     expect(listAutoRunLaunches(db)).toMatchObject([{ plan_uuid: planUuid, host_id: 'laptop' }]);
     expect(status(planUuid)).toBe('queued');
+  });
+
+  test('starts a tagged plan on the host of its tag rule, without a plan link', async () => {
+    server.addHost('desk', 'Desk');
+    setProjectSetting(db, projectId, 'hostPolicy', { mode: 'default', hostId: 'desk' });
+    setProjectSetting(db, projectId, 'tagHostRules', [{ tag: 'gpu', hostId: 'laptop' }]);
+    const planUuid = await addPlan(1, undefined, ['gpu']);
+    await connect();
+
+    await startRun(scheduler());
+
+    expect(requests[0].launch).toMatchObject({ planUuid, target: { path: '/home/me/repo' } });
+    expect(listAutoRunLaunches(db)).toMatchObject([{ plan_uuid: planUuid, host_id: 'laptop' }]);
+    expect(getPlanByUuid(db, planUuid)?.host_id).toBeNull();
   });
 
   test('keeps a full queue waiting until the run ends, also with a late job result', async () => {

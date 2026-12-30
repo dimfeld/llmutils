@@ -3,7 +3,9 @@ import { getServerContext } from '#lib/server/init.js';
 import { loadChatExecutorOptionsForProject } from '#lib/server/plans_browser.js';
 import { agentModelChoices } from '#lib/utils/agent_model_choice.js';
 import { getProjectSettingsWithMetadata } from '$tim/db/project_settings.js';
+import { getPlanTagsByProject } from '$tim/db/plan.js';
 import { getProjectHostPolicy } from '$tim/projects/host_policy.js';
+import { getProjectTagHostRules } from '$tim/projects/tag_host_rules.js';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {
@@ -32,6 +34,10 @@ export const load: PageServerLoad = async ({ params }) => {
   // The page loads the hosts and the locations with the `getProjectHosts` query.
   const hostPolicy = getProjectHostPolicy(db, numericProjectId);
 
+  const knownTags = [
+    ...new Set(getPlanTagsByProject(db, numericProjectId).map(({ tag }) => tag)),
+  ].toSorted();
+
   return {
     agentModelOptions: agentModelChoices(
       await loadChatExecutorOptionsForProject(db, numericProjectId)
@@ -39,5 +45,7 @@ export const load: PageServerLoad = async ({ params }) => {
     settings,
     settingMetadata,
     hostPolicy,
+    tagHostRules: getProjectTagHostRules(db, numericProjectId),
+    knownTags,
   };
 };

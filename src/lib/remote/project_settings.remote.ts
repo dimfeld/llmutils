@@ -22,6 +22,11 @@ import {
   hostPolicySchema,
   validateHostPolicyForWrite,
 } from '$tim/projects/host_policy.js';
+import {
+  TAG_HOST_RULES_SETTING_KEY,
+  tagHostRulesSchema,
+  validateTagHostRulesForWrite,
+} from '$tim/projects/tag_host_rules.js';
 import { deleteProjectSettingOperation, setProjectSettingOperation } from '$tim/sync/operations.js';
 import { SyncWriteConflictError } from '$tim/sync/errors.js';
 import {
@@ -44,6 +49,7 @@ const settingValueSchemas: Record<string, z.ZodType> = {
   correct: correctSettingSchema,
   [PROJECT_AGENT_SETTING_KEY]: projectAgentSettingSchema,
   hostPolicy: hostPolicySchema,
+  [TAG_HOST_RULES_SETTING_KEY]: tagHostRulesSchema,
 };
 
 const updateSettingSchema = z.object({
@@ -140,6 +146,30 @@ function applyProjectAgentSetting(settings: string[]): void {
   if (settings.includes(PROJECT_AGENT_SETTING_KEY)) getAgentConversationService()?.reconcile();
 }
 
+/**
+ * Checks the settings that refer to hosts, and changes an empty value to a delete. Call it before a
+ * write starts, so an invalid host cannot leave partial setting writes behind.
+ */
+function checkHostSettingUpdate(
+  db: Awaited<ReturnType<typeof getServerContext>>['db'],
+  update: ValidatedProjectSettingUpdate
+): void {
+  if (update.clear) return;
+  try {
+    if (update.setting === HOST_POLICY_SETTING_KEY) {
+      const policy = update.value as z.infer<typeof hostPolicySchema>;
+      validateHostPolicyForWrite(db, policy);
+      if (policy.mode === 'any') update.clear = true;
+    } else if (update.setting === TAG_HOST_RULES_SETTING_KEY) {
+      const rules = update.value as z.infer<typeof tagHostRulesSchema>;
+      validateTagHostRulesForWrite(db, rules);
+      if (rules.length === 0) update.clear = true;
+    }
+  } catch (caughtError) {
+    error(400, (caughtError as Error).message);
+  }
+}
+
 /** Shows the message of a conflict in the UI. SvelteKit hides the message of other errors. */
 function throwSettingWriteError(caughtError: unknown): never {
   if (caughtError instanceof SyncWriteConflictError) {
@@ -155,16 +185,7 @@ export const updateProjectSetting = command(
 
     validateProjectExists(projectId, db);
     const validatedUpdate = validateProjectSettingUpdate(setting, value, baseRevision);
-    if (setting === HOST_POLICY_SETTING_KEY && !validatedUpdate.clear) {
-      try {
-        validateHostPolicyForWrite(db, validatedUpdate.value as z.infer<typeof hostPolicySchema>);
-      } catch (caughtError) {
-        error(400, (caughtError as Error).message);
-      }
-      if ((validatedUpdate.value as z.infer<typeof hostPolicySchema>).mode === 'any') {
-        validatedUpdate.clear = true;
-      }
-    }
+    checkHostSettingUpdate(db, validatedUpdate);
 
     try {
       if (validatedUpdate.clear) {
@@ -202,17 +223,7 @@ export const updateProjectSettings = command(
     const validatedUpdates = settings.map(({ setting, value, baseRevision }) =>
       validateProjectSettingUpdate(setting, value, baseRevision)
     );
-    // Validate every host policy before a batch starts, so an invalid host cannot leave partial
-    // setting writes behind.
-    for (const update of validatedUpdates) {
-      if (update.setting !== HOST_POLICY_SETTING_KEY || update.clear) continue;
-      try {
-        validateHostPolicyForWrite(db, update.value as z.infer<typeof hostPolicySchema>);
-      } catch (caughtError) {
-        error(400, (caughtError as Error).message);
-      }
-      if ((update.value as z.infer<typeof hostPolicySchema>).mode === 'any') update.clear = true;
-    }
+    for (const update of validatedUpdates) checkHostSettingUpdate(db, update);
 
     const projectUuid = getProjectUuidForId(db, projectId);
     const batch = await beginSyncBatch(db, config, {

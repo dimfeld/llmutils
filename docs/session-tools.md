@@ -112,13 +112,13 @@ The plan action tools start and follow the work of a plan. `src/lib/server/agent
 
 `StartTimPlanAction` has these arguments:
 
-| Argument    | Use                                                                                             |
-| ----------- | ----------------------------------------------------------------------------------------------- |
-| `action`    | `generate`, `agent`, `proof`, or `review`                                                       |
-| `plans`     | 1 to 20 plan UUIDs                                                                              |
-| `host`      | Optional host ID or name. Without it, the saved host of each plan applies, then the host policy |
-| `provider`  | Optional managed machine provider. Do not give it together with `host`                          |
-| `requestId` | Optional ID of the request. A repeated call with the same ID starts nothing                     |
+| Argument    | Use                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `action`    | `generate`, `agent`, `proof`, or `review`                                                                                                  |
+| `plans`     | 1 to 20 plan UUIDs                                                                                                                         |
+| `host`      | Optional host ID or name. Without it, the saved host of each plan applies, then the [tag rules](runner.md#tag-rules), then the host policy |
+| `provider`  | Optional managed machine provider. Do not give it together with `host`                                                                     |
+| `requestId` | Optional ID of the request. A repeated call with the same ID starts nothing                                                                |
 
 - The server resolves all plans in the scope of the agent first. When one plan is unknown, or is outside the project of a project agent, nothing starts.
 - Each plan goes through `launchStandardAction()`, as the actions of the plan page do. Thus the Git check, the [host policy](runner.md#project-locations-and-host-policy), the [reservations](runner.md#launch), the managed machine checks, and `getPlanActionRefusal()` apply. An offline selected host is a refusal. tim does not use a different host.

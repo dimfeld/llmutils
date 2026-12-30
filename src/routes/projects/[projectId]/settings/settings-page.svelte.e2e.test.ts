@@ -82,6 +82,8 @@ function renderPage(hostPolicy: HostPolicyData): void {
         settings: {},
         settingMetadata: hostPolicy.mode === 'any' ? {} : { hostPolicy: { revision: 3 } },
         hostPolicy,
+        tagHostRules: [],
+        knownTags: [],
         agentModelOptions: [{ provider: 'claude', model: null }],
       } as never,
     } as never,
@@ -163,6 +165,22 @@ describe('project settings page host policy', () => {
     expect(updateProjectSettings).toHaveBeenCalledWith({
       projectId: 7,
       settings: [{ setting: 'branchPrefix', value: 'di/', baseRevision: 0 }],
+    });
+  });
+});
+
+describe('project settings page tag rules', () => {
+  test('saves the changed rules', async () => {
+    renderPage({ mode: 'any' });
+    await page.getByLabelText('Tag of the new rule').fill('gpu');
+    await page.getByLabelText('Host of the new rule').selectOptions('laptop');
+    await page.getByRole('button', { name: 'Add rule' }).click();
+    await save.click();
+    expect(updateProjectSettings).toHaveBeenCalledWith({
+      projectId: 7,
+      settings: [
+        { setting: 'tagHostRules', value: [{ tag: 'gpu', hostId: 'laptop' }], baseRevision: 0 },
+      ],
     });
   });
 });

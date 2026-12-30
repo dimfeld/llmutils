@@ -21,6 +21,7 @@ import {
 import { MANAGED_MACHINE_PROVIDERS } from '$tim/configSchema.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getPrStatusByProjectAndNumber } from '$tim/db/pr_status.js';
+import { getPlanPreferredHostId } from '$tim/projects/tag_host_rules.js';
 
 const actionHostSchema = z.object({
   projectId: z.number().int().positive(),
@@ -47,7 +48,7 @@ export const getActionHostOptions = query(
       config: serverConfig,
       serviceAvailable: Boolean(getManagedLaunchService()),
     });
-    const planHostId = !provider ? (plan?.host_id ?? null) : null;
+    const planHostId = !provider && plan ? getPlanPreferredHostId(db, plan) : undefined;
     const requiredPolicy = options.policy?.mode === 'required' ? options.policy : null;
     const preselected = planHostId
       ? { kind: 'host' as const, hostId: planHostId }

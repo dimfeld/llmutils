@@ -21,6 +21,7 @@ import { getAgentMultiPlansForProject } from '$tim/commands/agent_multi/plan_loa
 import type { AgentMultiPlan } from '$tim/commands/agent_multi/orchestrator.js';
 import type { SpawnDetachedTimProcess } from '$tim/launch/spawn_process.js';
 import { assertProjectSupportsGit } from '$tim/projects/git_support.js';
+import { getPlanPreferredHostId } from '$tim/projects/tag_host_rules.js';
 import { LAUNCH_ACTIONS_CAPABILITY } from '$tim/runner/protocol.js';
 import { writePlanSetStatus } from '$tim/sync/write_router.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
@@ -199,7 +200,7 @@ export class AutoRunScheduler {
     }
   }
 
-  /** The requested plan host, or the project policy when the plan has no link. */
+  /** The preferred host of the plan, or the project policy when the plan has none. */
   private selectHost(projectId: number, hostId?: string | null): SelectedLaunchHost | null {
     const hub = currentRunnerHub();
     let host: SelectedLaunchHost;
@@ -225,7 +226,7 @@ export class AutoRunScheduler {
   private selectHostForPlan(projectId: number, planUuid: string): SelectedLaunchHost | null {
     const plan = getPlanByUuid(this.db, planUuid);
     if (!plan || plan.project_id !== projectId) return null;
-    return this.selectHost(projectId, plan.host_id);
+    return this.selectHost(projectId, getPlanPreferredHostId(this.db, plan));
   }
 
   private async launch(projectId: number, plan: AgentMultiPlan): Promise<void> {
@@ -244,7 +245,7 @@ export class AutoRunScheduler {
     }
     // Read the saved link again after refreshing launch locks. If it changed, reserve only for
     // the route that is current at this point. An unavailable link leaves the plan queued.
-    const host = this.selectHost(projectId, savedPlan.host_id);
+    const host = this.selectHost(projectId, getPlanPreferredHostId(this.db, savedPlan));
     if (!host) return;
     const reservation = reserveLaunch(this.db, {
       command: 'agent',

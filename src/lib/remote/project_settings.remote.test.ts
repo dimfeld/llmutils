@@ -149,6 +149,39 @@ describe('project settings remote actions', () => {
     expect(getProjectSetting(currentDb, projectId, 'hostPolicy')).toBeNull();
   });
 
+  test('saves tag host rules with normalized tags, and an empty list clears them', async () => {
+    createRunnerHost(currentDb, { hostId: 'laptop', name: 'Laptop' });
+    const save = (value: unknown, baseRevision: number): Promise<unknown> =>
+      invokeCommand(updateProjectSettings, {
+        projectId,
+        settings: [{ setting: 'tagHostRules', value, baseRevision }],
+      });
+    await save([{ tag: ' GPU ', hostId: 'laptop' }], 0);
+    expect(getProjectSetting(currentDb, projectId, 'tagHostRules')).toEqual([
+      { tag: 'gpu', hostId: 'laptop' },
+    ]);
+    await save([], 1);
+    expect(getProjectSetting(currentDb, projectId, 'tagHostRules')).toBeNull();
+  });
+
+  test('refuses a tag host rule for an unknown host before writing the batch', async () => {
+    await expect(
+      invokeCommand(updateProjectSettings, {
+        projectId,
+        settings: [
+          { setting: 'featured', value: true, baseRevision: 0 },
+          {
+            setting: 'tagHostRules',
+            value: [{ tag: 'gpu', hostId: 'missing-host' }],
+            baseRevision: 0,
+          },
+        ],
+      })
+    ).rejects.toMatchObject({ status: 400 });
+    expect(getProjectSetting(currentDb, projectId, 'featured')).toBeNull();
+    expect(getProjectSetting(currentDb, projectId, 'tagHostRules')).toBeNull();
+  });
+
   test('saves a triageBot setting with undefined optional fields', async () => {
     await expect(
       invokeCommand(updateProjectSetting, {

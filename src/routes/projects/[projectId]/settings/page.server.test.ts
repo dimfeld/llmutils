@@ -81,6 +81,8 @@ describe('projects/[projectId]/settings/+page.server', () => {
         },
       },
       hostPolicy: { mode: 'any' },
+      tagHostRules: [],
+      knownTags: [],
       agentModelOptions: expect.arrayContaining([{ provider: 'codex', model: null }]),
     });
   });

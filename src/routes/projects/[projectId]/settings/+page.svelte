@@ -71,6 +71,7 @@
     if ('hostId' in policy) return policy.hostId;
     return 'provider' in policy ? providerOptionValue(policy.provider) : '';
   });
+  let serverTagHostRules = $derived(data.tagHostRules);
   let baseRevisions = $derived({
     featured: data.settingMetadata.featured?.revision ?? 0,
     sidebarVisibility: data.settingMetadata.sidebarVisibility?.revision ?? 0,
@@ -80,6 +81,7 @@
     autoRun: data.settingMetadata.autoRun?.revision ?? 0,
     draftPreparation: data.settingMetadata.draftPreparation?.revision ?? 0,
     hostPolicy: data.settingMetadata.hostPolicy?.revision ?? 0,
+    tagHostRules: data.settingMetadata.tagHostRules?.revision ?? 0,
     projectAgent: data.settingMetadata.projectAgent?.revision ?? 0,
   });
 
@@ -103,6 +105,10 @@
     hostPolicyMode !== serverHostPolicyMode ||
       (hostPolicyMode !== 'any' && hostPolicyTarget !== serverHostPolicyTarget)
   );
+  let tagHostRules = $derived(serverTagHostRules);
+  let tagHostRulesChanged = $derived(
+    JSON.stringify(tagHostRules) !== JSON.stringify(serverTagHostRules)
+  );
   let hasChanges = $derived(
     featured !== serverFeatured ||
       sidebarVisibility !== serverSidebarVisibility ||
@@ -111,6 +117,7 @@
       branchPrefix !== serverBranchPrefix ||
       draftPreparation !== serverDraftPreparation ||
       hostPolicyChanged ||
+      tagHostRulesChanged ||
       projectAgentChanged ||
       autoRunEnabled !== serverAutoRun.enabled ||
       autoRunMaxConcurrent !==
@@ -225,6 +232,15 @@
         });
       }
 
+      // Like the policy, send the rules only when they changed: the server refuses a removed host.
+      if (tagHostRulesChanged) {
+        updates.push({
+          setting: 'tagHostRules',
+          value: tagHostRules,
+          baseRevision: baseRevisions.tagHostRules,
+        });
+      }
+
       if (updates.length === 0) return;
 
       await updateProjectSettings({ projectId: numericProjectId, settings: updates });
@@ -258,7 +274,13 @@
       />
     {/if}
 
-    <ProjectHostSettings bind:mode={hostPolicyMode} bind:target={hostPolicyTarget} {projectHosts} />
+    <ProjectHostSettings
+      bind:mode={hostPolicyMode}
+      bind:target={hostPolicyTarget}
+      bind:tagHostRules
+      knownTags={data.knownTags}
+      {projectHosts}
+    />
 
     <div class="rounded-lg border border-border p-4">
       <div class="flex items-center justify-between">

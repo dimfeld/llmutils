@@ -51,6 +51,8 @@ function renderSettings(
     props: {
       mode: (options.mode ?? 'any') as 'any',
       target: options.hostId ?? '',
+      tagHostRules: [],
+      knownTags: [],
       projectHosts: {
         projectId: 7,
         projectKind: 'repository',
@@ -82,7 +84,7 @@ describe('ProjectHostSettings', () => {
     // No host is chosen yet, and the first host is not shown as the choice.
     await expect.element(hostSelect).toHaveValue('');
     await expect
-      .element(page.getByRole('option', { name: 'Old desktop (revoked)' }))
+      .element(hostSelect.getByRole('option', { name: 'Old desktop (revoked)' }))
       .toBeInTheDocument();
     await modeSelect.selectOptions('required');
     await expect.element(hostSelect).toBeVisible();
@@ -169,6 +171,33 @@ describe('ProjectHostSettings', () => {
     await expect.element(page.getByRole('button', { name: 'Remove from NAS' })).toBeEnabled();
   });
 
+  test('adds, orders, and removes tag rules', async () => {
+    renderSettings();
+    const tag = page.getByLabelText('Tag of the new rule');
+    const host = page.getByLabelText('Host of the new rule');
+    const add = page.getByRole('button', { name: 'Add rule' });
+    const rules = page.getByRole('list', { name: 'Tag Rules' }).getByRole('listitem');
+
+    await tag.fill(' GPU ');
+    await host.selectOptions('laptop');
+    await add.click();
+    await tag.fill('ios');
+    await host.selectOptions('server-node');
+    await add.click();
+    await expect.element(rules.nth(0)).toHaveTextContent('gpu → My laptop');
+    await expect.element(rules.nth(1)).toHaveTextContent('ios → main');
+
+    await tag.fill('gpu');
+    await host.selectOptions('server-node');
+    await expect.element(add).toBeDisabled();
+
+    await page.getByRole('button', { name: 'Move rule ios up' }).click();
+    await expect.element(rules.nth(0)).toHaveTextContent('ios → main');
+    await page.getByRole('button', { name: 'Remove rule ios' }).click();
+    await expect.element(rules).toHaveLength(1);
+    await expect.element(rules.nth(0)).toHaveTextContent('gpu → My laptop');
+  });
+
   test('Set up opens the setup dialog for the host', async () => {
     vi.mocked(setUpProjectOnHost).mockResolvedValue({
       location: { hostId: 'laptop', path: '/Users/me/app', state: 'ready', error: null },
@@ -205,6 +234,8 @@ describe('ProjectHostSettings managed machines', () => {
       props: {
         mode: 'default',
         target: providerOptionValue('sprites'),
+        tagHostRules: [],
+        knownTags: [],
         projectHosts: {
           projectId: 7,
           projectKind: 'repository',

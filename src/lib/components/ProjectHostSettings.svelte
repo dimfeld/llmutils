@@ -12,10 +12,14 @@
   import { parseProviderOptionValue, providerOptionValue } from '#lib/utils/launch_target.js';
   import type { ManagedMachineProvider } from '$tim/configSchema.js';
   import ProjectHostSetupDialog from './ProjectHostSetupDialog.svelte';
+  import TagHostRulesEditor from './TagHostRulesEditor.svelte';
+  import type { TagHostRule } from '$tim/projects/tag_host_rules.js';
 
   let {
     mode = $bindable(),
     target = $bindable(),
+    tagHostRules = $bindable(),
+    knownTags,
     projectHosts,
   }: {
     /** The draft policy. The parent saves it. `invalid` is a stored policy that cannot be read. */
@@ -24,6 +28,9 @@
      * The host ID or the provider option value of the draft policy. Empty when nothing is chosen.
      */
     target: string;
+    /** The draft tag rules. The parent saves them. */
+    tagHostRules: TagHostRule[];
+    knownTags: string[];
     projectHosts: ProjectHosts;
   } = $props();
 
@@ -160,6 +167,8 @@
   {#if warning}
     <p class="text-sm text-amber-700 dark:text-amber-400" role="status">{warning}</p>
   {/if}
+
+  <TagHostRulesEditor bind:rules={tagHostRules} {hosts} {knownTags} ignored={mode === 'required'} />
 
   <div class="space-y-2 border-t border-border pt-4">
     <h3 id="host-locations-heading" class="text-sm font-medium text-foreground">Locations</h3>
