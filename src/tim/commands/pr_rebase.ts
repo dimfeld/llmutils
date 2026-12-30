@@ -4,7 +4,9 @@ import { $ } from 'bun';
 
 import {
   ensureLocalJjBookmark,
+  ensureLocalJjBookmarks,
   fetchRemoteBranch,
+  fetchRemoteBranches,
   getUsingJj,
   isBranchBehindRemoteBase,
 } from '../../common/git.js';
@@ -222,7 +224,7 @@ async function resetLocalGitBranch(workspacePath: string, branch: string): Promi
  * Fetch the branches of the PRs stacked on top of the PR, so that the rebase can move and push
  * them too. In jj, also track them so that they have local bookmarks that the rebase moves. In
  * git, `createGitBranches` makes local branches that match origin.
- * A branch that cannot be fetched is left out, together with the branches stacked on it.
+ * A branch that cannot be prepared is left out, together with the branches stacked on it.
  */
 export async function prepareStackedBranches(
   workspacePath: string,
@@ -230,31 +232,49 @@ export async function prepareStackedBranches(
   usingJj: boolean,
   options: { createGitBranches?: boolean } = {}
 ): Promise<StackedBranch[]> {
+  if (stackedBranches.length === 0) return [];
+  log(`Preparing ${stackedBranches.length} stacked branches...`);
+
   const skipped = new Set<string>();
-  const prepared: StackedBranch[] = [];
-  for (const branch of stackedBranches) {
-    if (skipped.has(branch.baseBranch)) {
-      skipped.add(branch.headBranch);
-      continue;
-    }
-    try {
-      if (!(await fetchRemoteBranch(workspacePath, branch.headBranch))) {
-        throw new Error('fetch failed');
+  /** Keep the branches that are ready and are not stacked on a skipped branch. */
+  const keepReady = (branches: StackedBranch[], ready: Set<string>): StackedBranch[] =>
+    branches.filter((branch) => {
+      if (!skipped.has(branch.baseBranch) && ready.has(branch.headBranch)) return true;
+      if (!skipped.has(branch.baseBranch)) {
+        warn(`Could not prepare stacked branch ${branch.headBranch}; it will not be rebased.`);
       }
-      if (usingJj) {
-        await ensureLocalJjBookmark(workspacePath, branch.headBranch);
-      } else if (options.createGitBranches) {
+      skipped.add(branch.headBranch);
+      return false;
+    });
+
+  try {
+    const fetched = keepReady(
+      stackedBranches,
+      await fetchRemoteBranches(
+        workspacePath,
+        stackedBranches.map((branch) => branch.headBranch)
+      )
+    );
+    if (usingJj) {
+      const names = fetched.map((branch) => branch.headBranch);
+      return keepReady(fetched, await ensureLocalJjBookmarks(workspacePath, names));
+    }
+    if (!options.createGitBranches) return fetched;
+
+    const reset = new Set<string>();
+    for (const branch of fetched) {
+      try {
         await resetLocalGitBranch(workspacePath, branch.headBranch);
+        reset.add(branch.headBranch);
+      } catch (err) {
+        warn(`Failed to reset local branch ${branch.headBranch}: ${err as Error}`);
       }
-      prepared.push(branch);
-    } catch (err) {
-      warn(
-        `Could not prepare stacked branch ${branch.headBranch}; it will not be rebased: ${err as Error}`
-      );
-      skipped.add(branch.headBranch);
     }
+    return keepReady(fetched, reset);
+  } catch (err) {
+    warn(`Could not prepare the stacked branches; they will not be rebased: ${err as Error}`);
+    return [];
   }
-  return prepared;
 }
 
 /**

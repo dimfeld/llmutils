@@ -68,6 +68,17 @@ vi.mock('../../common/git.js', async (importOriginal) => ({
   getUsingJj: async () => mocks.usingJj,
   fetchRemoteBranch: mocks.fetchRemoteBranch,
   ensureLocalJjBookmark: mocks.ensureLocalJjBookmark,
+  fetchRemoteBranches: async (path: string, branches: string[]) => {
+    const fetched = new Set<string>();
+    for (const branch of branches) {
+      if (await mocks.fetchRemoteBranch(path, branch)) fetched.add(branch);
+    }
+    return fetched;
+  },
+  ensureLocalJjBookmarks: async (path: string, branches: string[]) => {
+    for (const branch of branches) await mocks.ensureLocalJjBookmark(path, branch);
+    return new Set(branches);
+  },
   remoteBranchExists: async () => true,
 }));
 vi.mock('../assignments/workspace_identifier.js', async (importOriginal) => ({

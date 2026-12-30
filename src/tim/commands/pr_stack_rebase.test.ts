@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { ensureLocalJjBookmark } from '../../common/git.js';
 import { commitPrWorkspaceChanges, readPrComparison } from './pr_comparison.js';
+import { prepareStackedBranches } from './pr_rebase.js';
 import { tryCleanStackRebase, verifyPrCreationRebase } from './pr_stack_rebase.js';
 
 const target = { headBranch: 'feature-x', baseBranch: 'main' };
@@ -246,5 +247,58 @@ describe('verifyPrCreationRebase', () => {
     expect(await verifyPrCreationRebase(workspaceDir, target, true)).toBe(false);
     await $`jj rebase -b feature-x -d main@origin`.cwd(workspaceDir).quiet();
     expect(await verifyPrCreationRebase(workspaceDir, target, true)).toBe(false);
+  });
+});
+
+describe('prepareStackedBranches', () => {
+  const branches = [
+    { headBranch: 'feature-x', baseBranch: 'main' },
+    { headBranch: 'feature-y', baseBranch: 'feature-x' },
+  ];
+  const withMissing = [
+    ...branches,
+    { headBranch: 'gone', baseBranch: 'main' },
+    { headBranch: 'feature-y', baseBranch: 'gone' },
+  ];
+
+  beforeEach(async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tim-prepare-stack-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  test('tracks jj bookmarks, moves stale ones, and leaves out missing branches', async () => {
+    await createStackOnOrigin('main.txt');
+    const workspace = await cloneJjWorkspace();
+    const local = async (name: string): Promise<string> =>
+      (
+        await $`jj log --no-graph -r ${`bookmarks(exact:${JSON.stringify(name)})`} -T commit_id`
+          .cwd(workspace)
+          .quiet()
+          .text()
+      ).trim();
+
+    expect(await prepareStackedBranches(workspace, withMissing, true)).toEqual(branches);
+    expect(await local('feature-y')).toBe(await originSha('feature-y'));
+
+    // A local bookmark that is behind origin must move forward again.
+    await $`jj bookmark set feature-y -r feature-x --allow-backwards`.cwd(workspace).quiet();
+    expect(await prepareStackedBranches(workspace, branches, true)).toEqual(branches);
+    expect(await local('feature-y')).toBe(await originSha('feature-y'));
+  }, 30_000);
+
+  test('makes local git branches and leaves out missing branches', async () => {
+    await createStackOnOrigin('main.txt');
+    const workspace = await cloneGitWorkspace();
+    // The branches to prepare must not be checked out.
+    await $`git checkout main`.cwd(workspace).quiet();
+
+    expect(
+      await prepareStackedBranches(workspace, withMissing, false, { createGitBranches: true })
+    ).toEqual(branches);
+    const head = await $`git rev-parse feature-y`.cwd(workspace).quiet().text();
+    expect(head.trim()).toBe(await originSha('feature-y'));
   });
 });

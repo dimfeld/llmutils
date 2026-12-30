@@ -18,7 +18,7 @@ import { $ } from 'bun';
 import { findUp } from 'find-up-simple';
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
-import { debugLog, log } from '../logging.ts';
+import { debugLog, log, warn } from '../logging.ts';
 import { fallbackRepositoryNameFromGitRoot, parseGitRemoteUrl } from './git_url_parser.ts';
 import chalk from 'chalk';
 
@@ -858,6 +858,101 @@ export async function ensureLocalJjBookmark(gitRoot: string, branchName: string)
       `Failed to align local bookmark '${branchName}' with '${branchName}@origin': ${setResult.stderr.toString().trim()}`
     );
   }
+}
+
+/**
+ * Fetch many branches from origin with one command. Returns the branches that origin has.
+ * In jj, this also removes the remote bookmarks of the branches that origin no longer has.
+ */
+export async function fetchRemoteBranches(
+  gitRoot: string,
+  branchNames: string[]
+): Promise<Set<string>> {
+  if (branchNames.length === 0) return new Set();
+
+  if (await getUsingJj(gitRoot)) {
+    const args = branchNames.flatMap((name) => ['--branch', `exact:${JSON.stringify(name)}`]);
+    const result = await $`jj git fetch ${args}`.cwd(gitRoot).quiet().nothrow();
+    if (result.exitCode !== 0) {
+      throw new Error(`Failed to fetch branches in JJ: ${result.stderr.toString().trim()}`);
+    }
+    const bookmarks = await readJjBookmarks(gitRoot);
+    return new Set(branchNames.filter((name) => bookmarks.get(name)?.origin));
+  }
+
+  const refspecs = branchNames.map((name) => `+refs/heads/${name}:refs/remotes/origin/${name}`);
+  const result = await $`git fetch origin ${refspecs}`.cwd(gitRoot).quiet().nothrow();
+  if (result.exitCode === 0) return new Set(branchNames);
+
+  // Git fetches nothing when one branch is missing, so find the branches that do exist.
+  const fetched = new Set<string>();
+  for (const name of branchNames) {
+    if (await fetchRemoteBranch(gitRoot, name)) fetched.add(name);
+  }
+  return fetched;
+}
+
+interface JjBookmarkState {
+  /** Commit of the local bookmark. Empty when the bookmark is conflicted. */
+  local?: string;
+  origin?: { commit: string; tracked: boolean };
+}
+
+async function readJjBookmarks(gitRoot: string): Promise<Map<string, JjBookmarkState>> {
+  const template =
+    'name.escape_json() ++ "\\t" ++ if(remote, remote) ++ "\\t" ++ if(present, if(conflict, "", normal_target.commit_id())) ++ "\\t" ++ if(remote, tracked) ++ "\\t" ++ present ++ "\\n"';
+  const output = await $`jj bookmark list --all-remotes -T ${template}`.cwd(gitRoot).quiet().text();
+  const bookmarks = new Map<string, JjBookmarkState>();
+  for (const line of output.split('\n')) {
+    if (!line) continue;
+    const [quotedName, remote, commit, tracked, present] = line.split('\t');
+    if (present !== 'true') continue;
+    const name = JSON.parse(quotedName) as string;
+    const state = bookmarks.get(name) ?? {};
+    if (!remote) state.local = commit;
+    else if (remote === 'origin') state.origin = { commit, tracked: tracked === 'true' };
+    bookmarks.set(name, state);
+  }
+  return bookmarks;
+}
+
+/**
+ * The batch form of `ensureLocalJjBookmark`, for branches that are already fetched. It runs
+ * jj commands only for the bookmarks that need a change. Returns the branches whose local
+ * bookmark matches origin, and a warning is logged for each other branch.
+ */
+export async function ensureLocalJjBookmarks(
+  gitRoot: string,
+  branchNames: string[]
+): Promise<Set<string>> {
+  if (branchNames.length === 0) return new Set();
+
+  let bookmarks = await readJjBookmarks(gitRoot);
+  const untracked = branchNames.filter((name) => bookmarks.get(name)?.origin?.tracked === false);
+  if (untracked.length > 0) {
+    const patterns = untracked.map((name) => `exact:${JSON.stringify(name)}`);
+    await $`jj bookmark track --remote origin -- ${patterns}`.cwd(gitRoot).quiet();
+    bookmarks = await readJjBookmarks(gitRoot);
+  }
+
+  const ready = new Set<string>();
+  for (const name of branchNames) {
+    const state = bookmarks.get(name);
+    if (state?.origin && state.local === state.origin.commit) {
+      ready.add(name);
+      continue;
+    }
+    const result = await $`jj bookmark set ${name} -r ${`${JSON.stringify(name)}@origin`}`
+      .cwd(gitRoot)
+      .quiet()
+      .nothrow();
+    if (result.exitCode === 0) ready.add(name);
+    else
+      warn(
+        `Failed to align local bookmark '${name}' with '${name}@origin': ${result.stderr.toString().trim()}`
+      );
+  }
+  return ready;
 }
 
 /** Compute the merge-base between sourceRef and baseBranch.

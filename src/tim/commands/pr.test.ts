@@ -147,6 +147,8 @@ vi.mock('../../common/git.js', () => ({
   fetchRemoteBranch: vi.fn(async () => true),
   ensureLocalJjBookmark: vi.fn(async () => undefined),
   trackJjStackBookmarks: vi.fn(),
+  fetchRemoteBranches: vi.fn(),
+  ensureLocalJjBookmarks: vi.fn(async (_path: string, branches: string[]) => new Set(branches)),
   getGitRepository: vi.fn(async () => 'example/repo'),
   getGitRoot: vi.fn(async () => process.cwd()),
   getUsingJj: vi.fn(async () => false),
@@ -347,6 +349,7 @@ import {
 } from '../../common/github/identifiers.js';
 import {
   fetchRemoteBranch as mockFetchRemoteBranchFn,
+  fetchRemoteBranches,
   getGitRepository as mockGetGitRepositoryFn,
   isBranchBehindRemoteBase as mockIsBranchBehindRemoteBaseFn,
   remoteBranchExists as mockRemoteBranchExistsFn,
@@ -546,6 +549,10 @@ describe('tim/commands/pr', () => {
     mockValidatePrIdentifier.mockClear();
     mockFetchRemoteBranch.mockReset();
     mockFetchRemoteBranch.mockResolvedValue(true);
+    vi.mocked(fetchRemoteBranches).mockImplementation(async (path, branches) => {
+      for (const branch of branches) await mockFetchRemoteBranch(path, branch);
+      return new Set(branches);
+    });
     mockGetGitRepository.mockReset();
     mockRemoteBranchExists.mockReset();
     mockRemoteBranchExists.mockResolvedValue(true);

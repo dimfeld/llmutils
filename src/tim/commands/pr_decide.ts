@@ -387,23 +387,23 @@ async function executePrDecideCommand({
     await fetchPrFixBaseBranch(baseDir, pathBranches[0].baseBranch);
     const prepareOptions = { createGitBranches: true };
     const lowerBranches = pathBranches.slice(0, -1);
-    const preparedLower = await prepareStackedBranches(
+    // One call for both groups, so that there is only one fetch.
+    const prepared = await prepareStackedBranches(
       baseDir,
-      lowerBranches,
+      [
+        ...lowerBranches,
+        ...getStackedBranchesOutsidePath(findOpenStackForPr(db, target.prStatus.status), pr.number),
+      ],
       usingJj,
       prepareOptions
     );
-    if (preparedLower.length < lowerBranches.length) {
+    const lowerHeads = new Set(lowerBranches.map((branch) => branch.headBranch));
+    if (prepared.filter((branch) => lowerHeads.has(branch.headBranch)).length < lowerHeads.size) {
       throw new Error(
         'A branch below the PR could not be prepared, so the decisions cannot be applied. See the warning above.'
       );
     }
-    const otherBranches = await prepareStackedBranches(
-      baseDir,
-      getStackedBranchesOutsidePath(findOpenStackForPr(db, target.prStatus.status), pr.number),
-      usingJj,
-      prepareOptions
-    );
+    const otherBranches = prepared.filter((branch) => !lowerHeads.has(branch.headBranch));
 
     if (path.resolve(baseDir) !== path.resolve(repoRoot)) {
       roundTripContext = await prepareWorkspaceRoundTrip({
