@@ -512,6 +512,60 @@ describe('setupWorkspace', () => {
     expect(resolved.plan.status).toBe('pending');
   });
 
+  test.each([
+    { name: 'removes the earlier plan for a run without a plan', planId: undefined },
+    { name: 'records the plan of the run', planId: 47 },
+  ])('a reused workspace $name', async ({ planId }) => {
+    const workspacePath = path.join(tempDir, 'workspace-previous-plan');
+    await fs.mkdir(workspacePath, { recursive: true });
+    await writePlanFile(planFile, {
+      id: 47,
+      title: 'Current plan',
+      goal: 'Do the current work',
+      tasks: [],
+    });
+    const db = getDatabase();
+    const project = getOrCreateProject(db, 'workspace-setup-previous-plan', {
+      origin: 'discovered',
+    });
+    recordWorkspace(db, {
+      projectId: project.id,
+      workspacePath,
+      taskId: 'task-previous-plan',
+      planId: '12',
+      planTitle: 'Earlier plan',
+      description: '12 - Earlier plan',
+    });
+
+    vi.spyOn(WorkspaceAutoSelector.prototype, 'selectWorkspace').mockResolvedValue({
+      workspace: {
+        taskId: 'task-previous-plan',
+        workspacePath,
+        createdAt: new Date().toISOString(),
+      },
+      isNew: false,
+      clearedStaleLock: false,
+    });
+    vi.spyOn(git, 'getWorkingCopyStatus').mockResolvedValue({
+      hasChanges: false,
+      checkFailed: false,
+    });
+    vi.spyOn(workspaceManager, 'prepareExistingWorkspace').mockResolvedValue({ success: true });
+    vi.spyOn(workspaceManager, 'runWorkspaceUpdateCommands').mockResolvedValue(true);
+
+    await setupWorkspace(
+      { autoWorkspace: true, nonInteractive: true },
+      baseDir,
+      planId === undefined ? undefined : planFile,
+      config,
+      'tim pr fix-ci'
+    );
+
+    const row = getWorkspaceByPath(db, workspacePath);
+    expect(row?.plan_id).toBe(planId === undefined ? null : '47');
+    expect(row?.plan_title).toBe(planId === undefined ? null : 'Current plan');
+  });
+
   test('passes createBranch and base to auto-workspace selector', async () => {
     const selectWorkspaceSpy = vi
       .spyOn(WorkspaceAutoSelector.prototype, 'selectWorkspace')

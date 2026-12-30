@@ -33,13 +33,18 @@ import {
   resolveProjectContext,
 } from '../plan_materialize.js';
 import { readPlanFile, resolvePlanByNumericId } from '../plans.js';
+import { buildDescriptionFromPlan, getCombinedTitleFromSummary } from '../display_utils.js';
 import {
   resolveBasePlanBranch,
   resolveParentPlanBaseBranch,
 } from '../plans/base_plan_resolution.js';
 import type { PlanSchema } from '../planSchema.js';
 import { WorkspaceAutoSelector } from './workspace_auto_selector.js';
-import { findWorkspaceInfosByTaskId, getWorkspaceInfoByPath } from './workspace_info.js';
+import {
+  findWorkspaceInfosByTaskId,
+  getWorkspaceInfoByPath,
+  patchWorkspaceInfo,
+} from './workspace_info.js';
 import { WorkspaceAlreadyLocked, WorkspaceLock } from './workspace_lock.js';
 import { prepareWorkspaceWithoutRoundTrip } from './workspace_roundtrip.js';
 import {
@@ -274,6 +279,24 @@ async function updateBaseCommitTracking(options: {
   } catch (err) {
     warn(`Failed to update base commit tracking for plan ${planUuid}: ${err as Error}`);
   }
+}
+
+/**
+ * Record the plan of this run on the workspace, or remove the plan of an earlier run. A locked
+ * workspace counts as activity of its recorded plan, so an old plan there blocks new launches.
+ */
+function recordWorkspacePlan(workspacePath: string, plan: PlanSchema | undefined): void {
+  if (!getWorkspaceInfoByPath(workspacePath)) {
+    return;
+  }
+
+  const description = plan ? buildDescriptionFromPlan(plan) : '';
+  patchWorkspaceInfo(workspacePath, {
+    description: plan?.id ? `${plan.id} - ${description}` : description,
+    planId: plan?.id ? String(plan.id) : '',
+    planTitle: plan ? getCombinedTitleFromSummary(plan) : '',
+    issueUrls: plan?.issue ? [...plan.issue] : [],
+  });
 }
 
 export async function setupWorkspace(
@@ -529,6 +552,7 @@ export async function setupWorkspace(
       };
 
       try {
+        recordWorkspacePlan(workspace.path, branchContext.planData);
         await ensureMaterializeDir(workspace.path);
 
         const status = await getWorkingCopyStatus(workspace.path);
