@@ -148,7 +148,9 @@
   let isBlocked = $derived(plan.displayStatus === 'blocked');
   let isSimplePlan = $derived(plan.simple === true);
   let isPending = $derived(plan.displayStatus === 'pending');
-  let canQueuePlan = $derived(autoRunEnabled && !plan.epic && plan.status === 'pending');
+  let canQueuePlan = $derived(
+    autoRunEnabled && !plan.epic && (plan.status === 'pending' || plan.status === 'needs_attention')
+  );
 
   function isVisiblePrStatus(status: Pick<PrStatusRow, 'state' | 'merged_at'>): boolean {
     return status.state !== 'closed' || status.merged_at !== null;

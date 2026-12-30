@@ -741,6 +741,18 @@ describe('PlanDetail', () => {
     expect(getButtonLabels(allDone.body)).toContain('Queue Plan');
   });
 
+  test('offers Queue Plan for a plan that needs attention', () => {
+    const { body } = render(PlanDetailComponent, {
+      props: {
+        plan: makePlanDetail({ status: 'needs_attention', prStatuses: [] }),
+        projectId: '123',
+        autoRunEnabled: true,
+      },
+    });
+
+    expect(getButtonLabels(body)).toContain('Queue Plan');
+  });
+
   test('offers removal for queued plans even when automatic execution is disabled', () => {
     const { body } = render(PlanDetailComponent, {
       props: {
