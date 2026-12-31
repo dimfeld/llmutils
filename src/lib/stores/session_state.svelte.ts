@@ -107,7 +107,7 @@ export class SessionManager {
 
   private eventCallbacks: SessionEventCallback[] = [];
 
-  showOverseerSessions = $state(false);
+  showAgentSessions = $state(false);
 
   sessionGroups = $derived.by(() => {
     // Using plain Map here since this is a local computation variable, not reactive state
@@ -213,7 +213,7 @@ export class SessionManager {
   }
 
   isSessionVisible(session: SessionData): boolean {
-    return this.showOverseerSessions || session.sessionInfo.agentConversation !== 'overseer';
+    return this.showAgentSessions || session.sessionInfo.agentConversation == null;
   }
 
   hasVisibleSessionAttention(projectId: number | null): boolean {

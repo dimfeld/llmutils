@@ -118,7 +118,7 @@ describe('getSessionGroupKey', () => {
 });
 
 describe('SessionManager.sessionGroups', () => {
-  test('hides overseer sessions by default and can show them', () => {
+  test('hides agent conversations by default and can show them', () => {
     const manager = new SessionManager();
     manager.sessions.set(
       'overseer',
@@ -134,17 +134,18 @@ describe('SessionManager.sessionGroups', () => {
         sessionInfo: { command: 'chat', agentConversation: 'project' },
       })
     );
+    manager.sessions.set('ordinary', createSession({ connectionId: 'ordinary' }));
     expect(
       manager.sessionGroups.flatMap((group) =>
         group.sessions.map((session) => session.connectionId)
       )
-    ).toEqual(['project']);
-    manager.showOverseerSessions = true;
+    ).toEqual(['ordinary']);
+    manager.showAgentSessions = true;
     expect(
       manager.sessionGroups.flatMap((group) =>
         group.sessions.map((session) => session.connectionId)
       )
-    ).toContain('overseer');
+    ).toEqual(expect.arrayContaining(['overseer', 'project', 'ordinary']));
   });
   test('puts equal paths on two hosts in two groups, and one remote across hosts in one', () => {
     const manager = new SessionManager();
@@ -524,11 +525,11 @@ describe('SessionManager.needsAttention', () => {
 
     expect(manager.hasVisibleSessionAttention(null)).toBe(false);
     expect(manager.needsAttention).toBe(false);
-    manager.showOverseerSessions = true;
+    manager.showAgentSessions = true;
     expect(manager.hasVisibleSessionAttention(null)).toBe(true);
     expect(manager.needsAttention).toBe(true);
     expect(manager.hasVisibleSessionAttention(1)).toBe(false);
-    manager.showOverseerSessions = false;
+    manager.showAgentSessions = false;
     expect(manager.needsAttention).toBe(false);
     manager.sessions.set(
       'project',
@@ -541,13 +542,17 @@ describe('SessionManager.needsAttention', () => {
         ],
       })
     );
+    expect(manager.hasVisibleSessionAttention(null)).toBe(false);
+    expect(manager.needsAttention).toBe(false);
+    expect(manager.hasVisibleSessionAttention(1)).toBe(false);
+    manager.showAgentSessions = true;
     expect(manager.hasVisibleSessionAttention(null)).toBe(true);
     expect(manager.needsAttention).toBe(true);
     expect(manager.hasVisibleSessionAttention(1)).toBe(true);
     expect(manager.hasVisibleSessionAttention(2)).toBe(false);
     manager.sessions.delete('project');
     manager.acknowledgeSessionAttention('overseer');
-    manager.showOverseerSessions = true;
+    manager.showAgentSessions = true;
     expect(manager.hasVisibleSessionAttention(null)).toBe(false);
     expect(manager.needsAttention).toBe(false);
   });
