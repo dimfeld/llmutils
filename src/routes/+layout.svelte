@@ -123,6 +123,15 @@
       navigateOverseer() {
         void goto(findAgentUnread(null)?.href ?? '/overseer');
       },
+      ...(agentEnabled && projectId !== 'all'
+        ? {
+            navigateProjectAgent() {
+              void goto(
+                findAgentUnread(Number(projectId))?.href ?? projectUrl(projectId, 'agent')
+              );
+            },
+          }
+        : {}),
       focusSearch() {
         const input = document.querySelector<HTMLElement>('[data-search-input]');
         if (input) {
