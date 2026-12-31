@@ -43,6 +43,7 @@ export interface WorkspaceRoundTripContext {
   refName: string;
   branchCreatedDuringSetup?: boolean;
   preExecutionState?: RepositoryState;
+  unusedBranchDeleted?: boolean;
 }
 
 export async function prepareWorkspaceRoundTrip(options: {
@@ -263,8 +264,9 @@ export async function runPostExecutionWorkspaceSync(
 
   try {
     if (!hasContentChanges && !hasPendingChanges) {
-      if (context.branchCreatedDuringSetup) {
+      if (context.branchCreatedDuringSetup && !context.unusedBranchDeleted) {
         await deleteUnusedLocalBranch(context);
+        context.unusedBranchDeleted = true;
       }
 
       // Refresh the primary workspace from origin when we skip pushing on a reused branch,

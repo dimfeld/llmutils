@@ -113,15 +113,15 @@ describe('runPostExecutionWorkspaceSync integration', () => {
       const preExecutionState = await captureRepositoryState(workspaceDir);
       expect(preExecutionState.hasChanges).toBe(false);
 
-      await runPostExecutionWorkspaceSync(
-        {
-          executionWorkspacePath: workspaceDir,
-          refName: 'plan-noop',
-          branchCreatedDuringSetup: true,
-          preExecutionState,
-        },
-        'sync workspace'
-      );
+      const context = {
+        executionWorkspacePath: workspaceDir,
+        refName: 'plan-noop',
+        branchCreatedDuringSetup: true,
+        preExecutionState,
+      };
+      await runPostExecutionWorkspaceSync(context, 'sync workspace');
+      // Generation syncs once after planning and again before publishing queue status.
+      await runPostExecutionWorkspaceSync(context, 'queue generated plans');
 
       const postExecutionState = await captureRepositoryState(workspaceDir);
       expect(compareRepositoryStates(preExecutionState, postExecutionState).hasDifferences).toBe(
