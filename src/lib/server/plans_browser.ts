@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
 import { loadEffectiveConfig, loadGlobalConfigForNotifications } from '$tim/configLoader.js';
+import { normalizeTags } from '$tim/utils/tags.js';
 import { getPlanByPlanId, getPlanByUuid } from '$tim/db/plan.js';
 import { listProjects } from '$tim/db/project.js';
 import { getReviewsByPlanUuid, type ReviewWithIssueCounts } from '$tim/db/review.js';
@@ -133,6 +134,19 @@ async function loadConfigForRouteProject(
     return loadGlobalConfigForNotifications();
   }
   return loadEffectiveConfig(undefined, { cwd });
+}
+
+export async function loadAllowedPlanTags(
+  db: Database,
+  projectId: number
+): Promise<string[] | undefined> {
+  try {
+    const config = await loadConfigForRouteProject(db, projectId);
+    return config.tags?.allowed === undefined ? undefined : normalizeTags(config.tags.allowed);
+  } catch (err) {
+    console.warn(`Failed to load allowed plan tags for project ${projectId}: ${err as Error}`);
+    return undefined;
+  }
 }
 
 async function loadExecutorOptionsForProject(

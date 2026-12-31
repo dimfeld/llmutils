@@ -53,6 +53,7 @@
     <PlanMetadataForm
       projectId={data.actualProjectId}
       hostChoices={data.hostChoices}
+      allowedTags={data.allowedTags}
       mode="edit"
       initialValue={data.initialValue}
       submitLabel="Save"

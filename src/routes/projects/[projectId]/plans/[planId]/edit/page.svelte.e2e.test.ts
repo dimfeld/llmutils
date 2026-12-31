@@ -1,4 +1,4 @@
-import { describe, expect, test, vi, type Mock } from 'vitest';
+import { beforeEach, describe, expect, test, vi, type Mock } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { error as svelteKitError } from '@sveltejs/kit';
@@ -46,6 +46,7 @@ function renderPage(overrides: Partial<Parameters<typeof EditPlanPage>[0]['props
         title: 'Current edit title',
         routeProjectId: '7',
         actualProjectId: 7,
+        allowedTags: undefined,
         cancelHref: '/projects/7/plans/target-plan-uuid',
         initialValue: makeInitialValue(),
         ...overrides,
@@ -63,6 +64,11 @@ function remoteCommandError(status: number, body: { message: string }): unknown 
 }
 
 describe('edit plan page interaction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(updatePlanMetadata).mockReset();
+  });
+
   test('populates the shared form from route data and disables unchanged save', async () => {
     renderPage();
 
@@ -80,6 +86,53 @@ describe('edit plan page interaction', () => {
     await expect
       .element(page.getByPlaceholder('e.g. frontend, bugfix, urgent'))
       .toHaveValue('backend, web');
+  });
+
+  test('searches allowed tags and saves the selected badges', async () => {
+    (updatePlanMetadata as Mock).mockResolvedValueOnce({ planUuid: 'target-plan-uuid' });
+
+    renderPage({ allowedTags: ['backend', 'bugfix', 'frontend', 'web'] });
+    const tags = page.getByRole('combobox', { name: 'Tags' });
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+
+    await expect.element(save).toBeDisabled();
+    await page.getByRole('button', { name: 'Remove tag web' }).click();
+    await page.getByRole('button', { name: 'Show allowed tags' }).click();
+    await expect.element(page.getByRole('option', { name: 'backend' })).not.toBeInTheDocument();
+    await tags.fill('FRONT');
+    await expect.element(page.getByRole('option', { name: 'bugfix' })).not.toBeInTheDocument();
+    await page.getByRole('option', { name: 'frontend' }).click();
+    await expect.element(page.getByRole('button', { name: 'Remove tag frontend' })).toBeVisible();
+
+    await tags.fill('bug');
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await expect.element(page.getByRole('button', { name: 'Remove tag bugfix' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Show allowed tags' }).click();
+    await page.getByRole('option', { name: 'web' }).click();
+    await expect.element(tags).toHaveValue('');
+    await page.getByRole('button', { name: 'Remove tag web' }).click();
+
+    await tags.fill('unknown');
+    await expect.element(page.getByText('No matching tags')).toBeVisible();
+    await userEvent.keyboard('{Enter}');
+    expect(updatePlanMetadata).not.toHaveBeenCalled();
+
+    await save.click();
+    expect(updatePlanMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: ['backend', 'frontend', 'bugfix'] })
+    );
+  });
+
+  test('an empty allowlist permits removal of existing tags', async () => {
+    renderPage({ allowedTags: [] });
+
+    await expect.element(page.getByRole('combobox', { name: 'Tags' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Remove tag backend' }).click();
+    await expect
+      .element(page.getByRole('button', { name: 'Remove tag backend' }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
   });
 
   test('successful submission calls updatePlanMetadata, invalidates, and returns to detail', async () => {

@@ -7,7 +7,11 @@
   import { Switch } from '#lib/components/ui/switch/index.js';
   import { Textarea } from '#lib/components/ui/textarea/index.js';
   import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
-  import { normalizePlanMetadataFormPayload } from './plan_metadata_form_utils.js';
+  import {
+    normalizePlanMetadataFormPayload,
+    parsePlanMetadataTags,
+  } from './plan_metadata_form_utils.js';
+  import PlanTagPicker from './PlanTagPicker.svelte';
   import PlanPicker from './PlanPicker.svelte';
   import PlanPickerMulti from './PlanPickerMulti.svelte';
   import type { PlanHostChoice } from '#lib/server/plan_host_options.js';
@@ -80,6 +84,7 @@
     mode,
     initialValue = {},
     hostChoices = [],
+    allowedTags,
     submitLabel = 'Create',
     submitting = false,
     error = null,
@@ -91,6 +96,7 @@
     mode: 'create' | 'edit';
     initialValue?: PlanMetadataFormInitialValue;
     hostChoices?: PlanHostChoice[];
+    allowedTags?: string[];
     submitLabel?: string;
     submitting?: boolean;
     error?: string | null;
@@ -108,6 +114,8 @@
   let hostId = $state(untrack(() => initialValue.hostId ?? ''));
   let simple = $state(untrack(() => initialValue.simple ?? false));
   let tagsInput = $state(untrack(() => (initialValue.tags ?? []).join(', ')));
+  let selectedTags = $state(untrack(() => [...new Set(initialValue.tags ?? [])]));
+  let tags = $derived(allowedTags === undefined ? parsePlanMetadataTags(tagsInput) : selectedTags);
   let parentPlan = $state<PlanPickerOption | null>(untrack(() => initialValue.parent ?? null));
   let basePlan = $state<PlanPickerOption | null>(untrack(() => initialValue.basePlan ?? null));
   let dependencies = $state<PlanPickerOption[]>(untrack(() => initialValue.dependencies ?? []));
@@ -125,7 +133,7 @@
         status: initialValue.status ?? 'pending',
         hostId: initialValue.hostId ?? '',
         simple: initialValue.simple ?? false,
-        tagsInput: (initialValue.tags ?? []).join(', '),
+        tags,
         parentPlan: initialValue.parent ?? null,
         basePlan: initialValue.basePlan ?? null,
         dependencies: initialValue.dependencies ?? [],
@@ -143,7 +151,7 @@
         status,
         hostId,
         simple,
-        tagsInput,
+        tags,
         parentPlan,
         basePlan,
         dependencies,
@@ -198,7 +206,7 @@
       status,
       hostId,
       simple,
-      tagsInput,
+      tags,
       parentPlan,
       basePlan,
       dependencies,
@@ -318,7 +326,11 @@
     </label>
     <div class="space-y-2 sm:col-span-3">
       <Label for="plan-tags" class="text-sm font-medium text-foreground">Tags</Label>
-      <Input id="plan-tags" placeholder="e.g. frontend, bugfix, urgent" bind:value={tagsInput} />
+      {#if allowedTags !== undefined}
+        <PlanTagPicker id="plan-tags" {allowedTags} bind:selected={selectedTags} />
+      {:else}
+        <Input id="plan-tags" placeholder="e.g. frontend, bugfix, urgent" bind:value={tagsInput} />
+      {/if}
     </div>
   </div>
 

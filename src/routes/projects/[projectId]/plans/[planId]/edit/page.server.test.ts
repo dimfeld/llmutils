@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -26,14 +29,19 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
   let db: Database;
   let projectId: number;
   let otherProjectId: number;
+  let projectRoot: string;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    projectRoot = await mkdtemp(join(tmpdir(), 'tim-edit-plan-route-'));
+    const configDir = join(projectRoot, '.tim', 'config');
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, 'tim.yml'), 'tags:\n  allowed: [Web, backend, WEB]\n');
     db = openDatabase(':memory:');
     testContext.db = db;
     projectId = getOrCreateProject(db, 'edit-route-repo', {
       origin: 'created',
       remoteUrl: 'https://example.com/edit-route-repo.git',
-      lastGitRoot: '/tmp/edit-route-repo',
+      lastGitRoot: projectRoot,
     }).id;
     otherProjectId = getOrCreateProject(db, 'edit-route-other-repo', {
       origin: 'created',
@@ -42,9 +50,10 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
     }).id;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     testContext.db = null;
     db.close(false);
+    await rm(projectRoot, { recursive: true, force: true });
   });
 
   test('loads existing plan metadata through the real detail query path', async () => {
@@ -85,6 +94,7 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
       title: 'Edit target',
       routeProjectId: String(projectId),
       actualProjectId: projectId,
+      allowedTags: ['backend', 'web'],
       cancelHref: `/projects/${projectId}/plans/target-plan-uuid`,
       initialValue: {
         title: 'Edit target',
@@ -239,6 +249,7 @@ describe('projects/[projectId]/plans/[planId]/edit/+page.server', () => {
       planUuid: 'target-plan-uuid',
       routeProjectId: 'all',
       actualProjectId: projectId,
+      allowedTags: ['backend', 'web'],
       cancelHref: '/projects/all/plans/target-plan-uuid',
     });
   });

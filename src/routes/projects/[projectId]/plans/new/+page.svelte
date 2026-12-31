@@ -50,6 +50,7 @@
   <PlanMetadataForm
     projectId={data.numericProjectId}
     hostChoices={data.hostChoices}
+    allowedTags={data.allowedTags}
     mode="create"
     submitLabel="Create"
     {submitting}

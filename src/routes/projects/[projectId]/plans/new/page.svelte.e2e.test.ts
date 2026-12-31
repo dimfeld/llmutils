@@ -30,7 +30,7 @@ import NewPlanPage from './+page.svelte';
 function renderPage() {
   return render(NewPlanPage, {
     props: {
-      data: { numericProjectId: 7 },
+      data: { numericProjectId: 7, allowedTags: undefined },
     },
   });
 }

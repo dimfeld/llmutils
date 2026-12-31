@@ -3,7 +3,7 @@ import { error, redirect } from '@sveltejs/kit';
 import type { PlanMetadataFormInitialValue } from '#lib/components/PlanMetadataForm.svelte';
 import { getServerContext } from '#lib/server/init.js';
 import type { EnrichedPlanDependency } from '#lib/server/db_queries.js';
-import { getPlanDetailRouteData } from '#lib/server/plans_browser.js';
+import { getPlanDetailRouteData, loadAllowedPlanTags } from '#lib/server/plans_browser.js';
 import { listPlanHostChoices } from '#lib/server/plan_host_options.js';
 import { getRunnerHub } from '#lib/server/session_context.js';
 import type { PlanPickerOption } from '#lib/server/plan_picker_queries.js';
@@ -71,6 +71,7 @@ export const load: PageServerLoad = async ({ params }) => {
     actualProjectId: planDetail.projectId,
     cancelHref: `/projects/${params.projectId}/plans/${planDetail.uuid}`,
     initialValue,
+    allowedTags: await loadAllowedPlanTags(db, planDetail.projectId),
     hostChoices: listPlanHostChoices(
       db,
       planDetail.projectId,

@@ -9,7 +9,7 @@ export interface PlanMetadataFormState {
   status: string;
   hostId: string;
   simple: boolean;
-  tagsInput: string;
+  tags: string[];
   parentPlan: PlanPickerOption | null;
   basePlan: PlanPickerOption | null;
   dependencies: PlanPickerOption[];
@@ -49,7 +49,7 @@ export function normalizePlanMetadataFormPayload(
     status: state.status,
     hostId: state.hostId || null,
     simple: state.simple,
-    tags: parsePlanMetadataTags(state.tagsInput),
+    tags: state.tags,
     parentUuid: state.parentPlan?.uuid ?? null,
     basePlanUuid: state.basePlan?.uuid ?? null,
     dependencyUuids: state.dependencies.map((dependency) => dependency.uuid),

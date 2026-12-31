@@ -1,3 +1,4 @@
+import { loadAllowedPlanTags } from '#lib/server/plans_browser.js';
 import { redirect } from '@sveltejs/kit';
 import { getServerContext } from '#lib/server/init.js';
 import { listPlanHostChoices } from '#lib/server/plan_host_options.js';
@@ -21,6 +22,7 @@ export const load: PageServerLoad = async ({ parent }) => {
 
   return {
     numericProjectId,
+    allowedTags: await loadAllowedPlanTags(db, numericProjectId),
     hostChoices: listPlanHostChoices(
       db,
       numericProjectId,

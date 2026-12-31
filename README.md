@@ -845,6 +845,8 @@ The main workflow is:
 
    Open the project, go to **Plans**, and either click **New Plan** to fill in a plan's title, goal, details, priority, status, tags, and parent/base/dependency relationships directly, or click **Import Issue** to pull one in from a tracker. For import, paste a Linear issue ID such as `TEAM-123`, a Linear URL, a GitHub issue URL, a Boardflow issue URL, or another identifier supported by the configured tracker. Both actions are available only for a concrete project, not the **All Projects** view. To edit an existing plan's metadata later, open it and click the **Edit** button in the plan detail header — this reuses the same form to update those fields.
 
+   If the project config sets `tags.allowed`, type in **Tags** to filter the list and select a tag. Each selected tag has a badge with a remove button. With no allowlist, enter tags separated by commas.
+
    You can also create a plan using `tim add` in the CLI.
 
 2. **Select issue content**

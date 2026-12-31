@@ -29,6 +29,7 @@ describe('new plan page', () => {
       props: {
         data: {
           numericProjectId: 7,
+          allowedTags: undefined,
         },
       },
     });
