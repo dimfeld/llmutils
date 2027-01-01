@@ -970,7 +970,7 @@ export function registerGenerateMode(
     server.addTool({
       name: 'attach_plan_artifact',
       description:
-        'Attach a local file to a tim plan as an artifact. filePath must be a readable regular file; tim copies it into artifact storage, so later changes to the source file are not included. Set reference=true for reference material (specs, schemas, designs) that planning and implementation agents should read; tim then gives the file to those agents under .tim/reference-artifacts, and message becomes its description. Returns JSON with the artifact uuid, filename, mimeType, and size.',
+        'Attach a local file to a tim plan as an artifact. filePath must be a readable regular file; tim copies it into artifact storage, so later changes to the source file are not included. Set reference=true for reference material (specs, schemas, designs) that planning and implementation agents should read; tim then gives the file to those agents under .tim/reference-artifacts, and message becomes its description. Set evidence=true for a file that shows the result of the work, such as a screenshot. Returns JSON with the artifact uuid, filename, mimeType, and size.',
       parameters: attachPlanArtifactParameters,
       annotations: {
         destructiveHint: false,

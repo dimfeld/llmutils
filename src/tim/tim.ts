@@ -649,6 +649,7 @@ artifactCommand
     'Attach as a reference artifact (materialized into the workspace during planning and execution)'
   )
   .option('--proof', 'Attach as a proof artifact')
+  .option('--evidence', 'Attach as evidence of the completed work, such as a screenshot')
   .option('--zip', 'Zip the given files (or directory contents) and attach a single ZIP archive')
   .option('--json', 'Output structured JSON')
   .action(async (planIdArg, files, options, command) => {

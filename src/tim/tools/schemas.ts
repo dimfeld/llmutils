@@ -18,6 +18,15 @@ export const attachPlanArtifactParameters = z
       .boolean()
       .optional()
       .describe('Attach as a reference artifact; message becomes the reference description'),
+    evidence: z
+      .boolean()
+      .optional()
+      .describe(
+        'Attach as evidence of the completed work, such as a screenshot. Do not combine with reference'
+      ),
+  })
+  .refine((args) => !(args.reference && args.evidence), {
+    message: 'An artifact cannot be both reference and evidence',
   })
   .describe('Attach a file artifact to a plan');
 

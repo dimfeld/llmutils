@@ -285,7 +285,7 @@ export async function buildExecutionPromptWithoutSteps(
   }
 
   // Add execution guidelines
-  const executionGuidelines = buildExecutionGuidelines(executor);
+  const executionGuidelines = buildExecutionGuidelines(executor, planData.id);
   promptParts.push(executionGuidelines);
 
   return appendQualityGuidance(promptParts.join('\n'), config.quality);
@@ -294,7 +294,7 @@ export async function buildExecutionPromptWithoutSteps(
 /**
  * Build execution guidelines section
  */
-function buildExecutionGuidelines(executor: Executor): string {
+function buildExecutionGuidelines(executor: Executor, planId: number): string {
   let todoDirections = executor.todoDirections;
   if (todoDirections) {
     todoDirections = `### Track Your Progress
@@ -313,5 +313,12 @@ ${todoDirections}
 ${todoDirections || ''}
 
 ### Verify Your Work
-After implementing changes, run the build, tests, and linting, and fix any issues before considering the task complete. Keep changes focused on the task: no debug code and no modifications to unrelated parts of the code.`;
+After implementing changes, run the build, tests, and linting, and fix any issues before considering the task complete. Keep changes focused on the task: no debug code and no modifications to unrelated parts of the code.
+
+### Evidence Artifacts
+Evidence is optional. You do not have to make evidence for a task. But if your work or verification produces output that helps a person check the result, such as a screenshot, a rendered image or video of a game or UI, or a sample of generated output, we encourage you to attach it to the plan:
+
+\`tim artifact add ${planId} <file> --evidence -m "<what the file shows>"\`
+
+The \`-m\` message is optional. Each command adds a new artifact and keeps the earlier ones. Do not commit these files to the repository only to attach them.`;
 }

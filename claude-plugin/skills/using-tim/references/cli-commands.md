@@ -520,7 +520,7 @@ tim correct review
 
 ## Artifact Commands
 
-Use `tim artifact` to attach files to a plan. Artifacts are either **reference** artifacts (inputs the plan needs — specs, screenshots, sample data) or **proof** artifacts (outputs produced while working the plan — test results, screenshots of a working feature). Reference artifacts are materialized into the plan's workspace automatically before generation and execution, so code and executors can read them from disk; proof artifacts are not materialized and exist only for review/upload.
+Use `tim artifact` to attach files to a plan. Artifacts are **reference** artifacts (inputs the plan needs — specs, screenshots, sample data), **evidence** artifacts (output that shows the result of the work — screenshots, rendered images, videos, output samples), or **proof** artifacts (files of a proof run). Reference artifacts are materialized into the plan's workspace automatically before generation and execution, so code and executors can read them from disk; evidence and proof artifacts are not materialized and exist only for review/upload. Evidence is optional, but attach it when the work produces output that helps a person check the result. Each upload adds an artifact and keeps the earlier ones, and `-m` is optional. Use `--evidence` for this, not `--proof`, because a new proof run deletes the earlier proof artifacts.
 
 ### tim artifact add
 
@@ -528,13 +528,14 @@ Attach one or more files to a plan.
 
 ```bash
 tim artifact add 123 ./spec.pdf --reference -m "API spec to implement against"
+tim artifact add 123 ./screenshot.png --evidence -m "Level 2 with the new lighting"
 tim artifact add 123 ./screenshot.png --proof -m "Feature working in browser"
 tim artifact add 123 ./fixtures --reference --zip -m "Sample fixture data"   # zip a directory
 tim artifact add 123 ./a.png ./b.png --proof --zip                          # zip multiple files
 tim artifact add 123 ./spec.pdf --reference --json                          # structured output
 ```
 
-Exactly one of `--reference` or `--proof` is required. Multiple files can only be attached together with `--zip`, which archives them (or a directory's contents) into a single ZIP artifact.
+Exactly one of `--reference`, `--evidence`, or `--proof` is required. Multiple files can only be attached together with `--zip`, which archives them (or a directory's contents) into a single ZIP artifact.
 
 ### tim artifact list
 

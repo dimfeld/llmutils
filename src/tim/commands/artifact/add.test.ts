@@ -4,6 +4,7 @@ import * as path from 'node:path';
 
 import { getArtifactByUuid } from '../../db/artifact.js';
 import { MAX_ARTIFACT_BYTES } from '../../artifacts/constants.js';
+import { listArtifacts } from '../../artifacts/service.js';
 import { extractZip } from '../../artifacts/zip.js';
 import { handleArtifactAddCommand } from './add.js';
 import {
@@ -76,12 +77,12 @@ describe('tim artifact add command', () => {
     expect(output).toMatch(/[0-9a-f-]{36}/); // UUID pattern
   });
 
-  test('requires either --reference or --proof', async () => {
+  test('requires --reference, --proof, or --evidence', async () => {
     const sourcePath = path.join(context.sourceDir, 'plain.txt');
     await fs.writeFile(sourcePath, 'plain');
 
     await expect(handleArtifactAddCommand('1', [sourcePath], {})).rejects.toThrow(
-      /--reference or --proof/
+      /--reference, --proof, or --evidence/
     );
   });
 
@@ -91,7 +92,7 @@ describe('tim artifact add command', () => {
 
     await expect(
       handleArtifactAddCommand('1', [sourcePath], { reference: true, proof: true })
-    ).rejects.toThrow(/cannot be both/);
+    ).rejects.toThrow(/only one of/);
   });
 
   test('rejects multiple files without --zip', async () => {
@@ -163,6 +164,43 @@ describe('tim artifact add command', () => {
 
     const payload = lastPayload();
     expect(payload.message).toBe('tim-proof:');
+  });
+
+  test('--evidence writes a tim-evidence: message', async () => {
+    const sourcePath = path.join(context.sourceDir, 'screenshot.png');
+    await fs.writeFile(sourcePath, 'image');
+
+    await handleArtifactAddCommand('1', [sourcePath], {
+      evidence: true,
+      message: 'Level 2',
+      json: true,
+    });
+
+    const payload = JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0]));
+    expect(payload.message).toBe('tim-evidence:Level 2');
+  });
+
+  test('--evidence keeps earlier evidence with the same filename', async () => {
+    const sourcePath = path.join(context.sourceDir, 'screenshot.png');
+    await fs.writeFile(sourcePath, 'first');
+    await handleArtifactAddCommand('1', [sourcePath], { evidence: true, json: true });
+    await fs.writeFile(sourcePath, 'second');
+    await handleArtifactAddCommand('1', [sourcePath], { evidence: true, json: true });
+
+    const artifacts = await listArtifacts({ planId: 1, repoRoot: context.tempDir });
+    expect(artifacts.map((artifact) => artifact.message)).toEqual([
+      'tim-evidence:',
+      'tim-evidence:',
+    ]);
+  });
+
+  test('rejects --evidence together with --proof', async () => {
+    const sourcePath = path.join(context.sourceDir, 'screenshot.png');
+    await fs.writeFile(sourcePath, 'image');
+
+    await expect(
+      handleArtifactAddCommand('1', [sourcePath], { evidence: true, proof: true })
+    ).rejects.toThrow(/only one of/);
   });
 
   test('--zip on a directory zips its contents into a single archive', async () => {

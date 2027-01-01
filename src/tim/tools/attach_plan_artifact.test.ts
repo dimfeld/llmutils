@@ -128,6 +128,24 @@ describe('attachPlanArtifactTool', () => {
     });
   });
 
+  test('evidence: true stores the tim-evidence: prefix', async () => {
+    const sourcePath = path.join(context.sourceDir, 'ref-with-desc.txt');
+    await fs.writeFile(sourcePath, 'reference content');
+    const toolContext: ToolContext = {
+      config: getDefaultConfig(),
+      gitRoot: context.tempDir,
+    };
+
+    const result = await attachPlanArtifactTool(
+      { planId: 1, filePath: sourcePath, message: 'API spec', evidence: true },
+      toolContext
+    );
+
+    expect(getArtifactByUuid(context.db, result.data!.uuid)).toMatchObject({
+      message: 'tim-evidence:API spec',
+    });
+  });
+
   test('without reference flag the message is stored unwrapped', async () => {
     const sourcePath = path.join(context.sourceDir, 'plain.txt');
     await fs.writeFile(sourcePath, 'plain content');

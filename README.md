@@ -1410,7 +1410,7 @@ Agents and humans can attach files (screenshots, logs, generated outputs) to a p
 CLI commands:
 
 ```bash
-tim artifact add 123 ./screenshot.png -m "before fix"
+tim artifact add 123 ./screenshot.png --evidence -m "Level 2 with the new lighting"
 tim artifact add 123 ./spec.md --reference -m "API spec"
 tim artifact list 123
 tim artifact list 123 --include-deleted --json
@@ -1422,12 +1422,16 @@ tim artifact purge --older-than 30 --dry-run
 
 `tim artifact add` prints the new artifact UUID so agents can reference it in subsequent messages.
 
+### Evidence artifacts
+
+An **evidence artifact** shows the result of the work on a plan, for example a rendered screenshot of a game. Implementation prompts encourage agents to attach evidence with `tim artifact add <planId> <file> --evidence -m "..."` when their work produces such output. Evidence is not required, and the `-m` message is optional. Each upload adds an artifact, also when the filename is the same as an earlier one. tim stores it with a `tim-evidence:` message prefix. It is separate from proof, so `tim proof` does not delete it. The plan page lists it with an "Evidence" badge, and `tim pr upload-artifacts` includes it.
+
 ### Reference artifacts
 
 An artifact can be marked as a **reference artifact** — a document (spec, design note, API contract) meant to be surfaced during planning and execution. Classification reuses the `message` column the same way proof artifacts do: reference artifacts store a `tim-reference:` prefix, with any user-provided description following the prefix (`tim-reference:<description>`, or exactly `tim-reference:` when no description is given). No schema/migration change is involved — the prefix is the only discriminator, and it is stripped for display.
 
-- **CLI:** `tim artifact add` requires exactly one of `--reference` or `--proof` (supplying neither, or both, is a usage error). `--reference` composes with `-m/--message`, which becomes the reference description; `--proof` writes the `tim-proof:` marker instead. Pass `--zip` to bundle the given files — or the contents of a given directory — into a single ZIP artifact (multiple positional paths require `--zip`).
-- **MCP:** the `attach_plan_artifact` tool accepts `reference?: boolean`, applying the same wrapping.
+- **CLI:** `tim artifact add` requires exactly one of `--reference`, `--evidence`, or `--proof` (supplying none, or more than one, is a usage error). `--reference` composes with `-m/--message`, which becomes the reference description; `--proof` writes the `tim-proof:` marker instead. Pass `--zip` to bundle the given files — or the contents of a given directory — into a single ZIP artifact (multiple positional paths require `--zip`).
+- **MCP:** the `attach_plan_artifact` tool accepts `reference?: boolean`, applying the same wrapping. It also accepts `evidence?: boolean`.
 - **Web:** the artifact uploader has a "Reference artifact" checkbox (checked by default) that wraps the message before posting.
 - **Display:** `PlanArtifactsList` renders a "Reference" badge parallel to the proof badge and shows the description with the prefix stripped.
 

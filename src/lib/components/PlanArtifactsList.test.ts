@@ -340,6 +340,24 @@ describe('PlanArtifactsList', () => {
     expect(body).not.toContain('tim-reference:');
   });
 
+  test('renders the Evidence badge for an evidence artifact', () => {
+    const { body } = render(PlanArtifactsList, {
+      props: {
+        artifacts: [
+          makeArtifact({
+            uuid: 'bbbbbbbb-9999-9999-9999-999999999999',
+            message: 'tim-evidence:API spec',
+          }),
+        ],
+      },
+    });
+
+    expect(body).toContain('data-testid="evidence-badge"');
+    expect(body).toContain('Evidence');
+    expect(body).toContain('API spec');
+    expect(body).not.toContain('tim-evidence:');
+  });
+
   test('does not render the Reference badge for a plain artifact', () => {
     const { body } = render(PlanArtifactsList, {
       props: {

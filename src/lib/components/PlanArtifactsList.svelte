@@ -14,6 +14,7 @@
 
   import { compareArtifactsByFilename } from '$common/artifact_sort.js';
   import type { PlanDetailArtifact } from '#lib/server/db_queries.js';
+  import { isEvidenceArtifact, parseEvidenceArtifactDescription } from '$tim/artifacts/evidence.js';
   import {
     isReferenceArtifact,
     parseReferenceArtifactDescription,
@@ -52,6 +53,7 @@
   function shouldOpenInViewMode(artifact: PlanDetailArtifact): boolean {
     return (
       isProofArtifact(artifact.message) ||
+      isEvidenceArtifact(artifact.message) ||
       canPreviewArtifactAsText(artifact.filename, artifact.mimeType)
     );
   }
@@ -165,7 +167,8 @@
             {@const isPending = pendingUuids.has(artifact.uuid)}
             {@const isProof = isProofArtifact(artifact.message)}
             {@const isReference = isReferenceArtifact(artifact.message)}
-            {@const hasBadge = fileMissing || isDeleted || isProof || isReference}
+            {@const isEvidence = isEvidenceArtifact(artifact.message)}
+            {@const hasBadge = fileMissing || isDeleted || isProof || isReference || isEvidence}
             <li
               class="group flex flex-col gap-2 rounded border border-border bg-card p-3 text-sm {isDeleted
                 ? 'opacity-60'
@@ -277,6 +280,13 @@
                     >
                       Reference
                     </span>
+                  {:else if isEvidence}
+                    <span
+                      class="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950/50 dark:text-blue-400"
+                      data-testid="evidence-badge"
+                    >
+                      Evidence
+                    </span>
                   {/if}
                 </div>
               {/if}
@@ -284,7 +294,9 @@
               {#if artifact.message}
                 {@const displayMessage = isReference
                   ? parseReferenceArtifactDescription(artifact.message) || ''
-                  : artifact.message}
+                  : isEvidence
+                    ? parseEvidenceArtifactDescription(artifact.message) || ''
+                    : artifact.message}
                 {#if displayMessage}
                   <p class="line-clamp-2 text-xs text-foreground" title={displayMessage}>
                     {displayMessage}

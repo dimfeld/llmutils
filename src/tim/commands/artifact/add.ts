@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { log } from '../../../logging.js';
 import { parsePlanIdFromCliArg } from '../../plans.js';
+import { buildEvidenceArtifactMessage } from '../../artifacts/evidence.js';
 import { buildProofArtifactMessage } from '../../artifacts/proof.js';
 import { buildReferenceArtifactMessage } from '../../artifacts/reference.js';
 import { addArtifact } from '../../artifacts/service.js';
@@ -15,6 +16,7 @@ export interface ArtifactAddOptions {
   message?: string;
   reference?: boolean;
   proof?: boolean;
+  evidence?: boolean;
   zip?: boolean;
   json?: boolean;
 }
@@ -25,11 +27,14 @@ export async function handleArtifactAddCommand(
   options: ArtifactAddOptions = {},
   command?: Command
 ): Promise<void> {
-  if (!options.reference && !options.proof) {
-    throw new Error('Specify how to attach the artifact: pass either --reference or --proof.');
+  const kinds = [options.reference, options.proof, options.evidence].filter(Boolean).length;
+  if (kinds === 0) {
+    throw new Error(
+      'Specify how to attach the artifact: pass --reference, --proof, or --evidence.'
+    );
   }
-  if (options.reference && options.proof) {
-    throw new Error('An artifact cannot be both --reference and --proof.');
+  if (kinds > 1) {
+    throw new Error('Pass only one of --reference, --proof, and --evidence.');
   }
   if (files.length === 0) {
     throw new Error('At least one file is required.');
@@ -40,9 +45,12 @@ export async function handleArtifactAddCommand(
 
   const planId = parsePlanIdFromCliArg(planIdArg);
   const context = await resolveArtifactCommandContext(command);
-  const message = options.reference
-    ? buildReferenceArtifactMessage(options.message)
-    : buildProofArtifactMessage(options.message);
+  const buildMessage = options.reference
+    ? buildReferenceArtifactMessage
+    : options.proof
+      ? buildProofArtifactMessage
+      : buildEvidenceArtifactMessage;
+  const message = buildMessage(options.message);
 
   const prepared = options.zip
     ? await buildZipArtifactFile(files)
