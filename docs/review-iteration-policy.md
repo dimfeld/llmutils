@@ -79,6 +79,10 @@ For findings from ordinary reviews inside the iteration loop, severity is a defa
   follow-up item in the bounded handoff.
   They never by themselves trigger an implementer round or a review rerun. A
   rejection is recorded on the plan — see the rejected-findings ledger below.
+- If a valid finding is pre-existing and out of scope for the plan, and the
+  orchestrator will not fix it, the orchestrator files a new plan for it with
+  `tim add --discovered-from <planId>`. It does not add a follow-up item to the
+  current plan.
 - Legacy free-text reviewer output uses `CRITICAL`/`MAJOR` as a default blocking
   signal and `MINOR` as a default non-blocking signal.
 - When the orchestrator reviews a chunk of work itself instead of running the reviewer

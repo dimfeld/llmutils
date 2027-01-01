@@ -213,5 +213,6 @@ ${reviewLimitGuidance}
 - New blocking findings extend the loop until the four-review bound. A finding captured in a follow-up item is handled for purposes of completing this review loop. Include the original finding, relevant files or locations, why it matters, and any consolidation analysis or proposed consolidation discovered during this review cycle.
 - **Be careful where you file follow-up work:** ${followUpConsequence} When you file a finding as a follow-up item with \`tim follow-up add ${planId} "<title>" --description "..." --review\`, always pass \`--review\` so the item is marked as review cleanup and the completed-structural-review marker is not cleared, which would re-trigger the full final review sequence. If it depends on work scheduled for a later sibling plan, add it to that existing sibling plan instead. In rare cases, feedback that genuinely belongs at the end of the entire sibling-plan chain may require a new sibling plan.
 ${finalHandoffGuidance}
+- When review finds a valid issue that you will not fix because it is pre-existing and out of scope for this plan, file a new plan for it with \`tim add "<title>" --discovered-from ${planId} --details "..."\` so that it is not lost. Do not add it as a follow-up item in the current plan. Include the finding, the relevant files or locations, and why it matters.
 `;
 }
