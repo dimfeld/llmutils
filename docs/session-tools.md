@@ -48,6 +48,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `ReadTimScheduledTask`         | Only for agents: read one run, with its result or failure and its proposals                                          |
 | `MarkTimInboxRead`             | Only for agents: mark local inbox items as read                                                                      |
 | `AcknowledgeTimBoardflowItems` | Only for agents: acknowledge items in Boardflow                                                                      |
+| `AnswerTimHelpRequest`         | Only for agents: answer the [help request](agent-conversations.md#help-requests) of a session that is stuck          |
 | `ListTimProjects`              | Only for the overseer: list all projects, also archived and discovered ones                                          |
 | `CreateTimProject`             | Only for the overseer: create a project on the server or on a runner host                                            |
 | `UpdateTimProject`             | Only for the overseer: name, description, archive, unarchive, adopt                                                  |
@@ -88,8 +89,8 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
-- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), the [inbox and scheduled task tools](#inbox-and-scheduled-tasks), and the [project and host tools](#project-and-host-tools). An ordinary chat gets this set.
-- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, the inbox and scheduled task tools, and `EscalateTimEvent`. A project agent gets this set.
+- `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), the [inbox and scheduled task tools](#inbox-and-scheduled-tasks), the [project and host tools](#project-and-host-tools), and `AnswerTimHelpRequest`. An ordinary chat gets this set.
+- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, the inbox and scheduled task tools, `AnswerTimHelpRequest`, and `EscalateTimEvent`. A project agent gets this set.
 - `overseer`: the tools of `agent` except `EscalateTimEvent`, plus `DelegateToTimAgent` and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 

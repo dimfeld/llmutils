@@ -66,7 +66,7 @@ describe('orchestrator_prompt failure protocol', () => {
       expect(out).toContain('pre-existing error');
       expect(out).toContain('cannot be resolved without a user decision');
       expect(out).toContain('major expected functionality is missing');
-      expect(out).toContain('Only after deciding that the failure is real should you stop');
+      expect(out).toContain('Only after deciding that the failure is real');
     }
   });
 
@@ -88,9 +88,7 @@ describe('orchestrator_prompt failure protocol', () => {
     ];
 
     for (const out of outputs) {
-      expect(out).toContain(
-        'If a new finding blocks the task and requires an owner decision, update the `### Risks / Blockers` section'
-      );
+      expect(out).toContain('update the `### Risks / Blockers` section');
       expect(out).toContain('Print the finding with a first line starting `FAILED:`');
       expect(out).toContain('without it, the run looks like a normal successful exit');
     }

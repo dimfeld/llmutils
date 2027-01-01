@@ -33,6 +33,7 @@
  * ```
  */
 
+import type { RequestHelpOptions } from './commands/request_help.js';
 import { Command, InvalidArgumentError, Option } from 'commander';
 import * as z from 'zod/v4';
 import { loadEnv } from '../common/env.js';
@@ -3256,6 +3257,21 @@ addReviewCommandOptions(
     await handleReviewCommand(planId, options, reviewCommand);
   }).catch(handleCommandError);
 });
+
+program
+  .command('request-help')
+  .description(
+    'For the agent of a tim session that is stuck: ask the project agent and the user for help, and wait for the answer'
+  )
+  .option('--input <text>', 'The question, with the context that is necessary to answer it')
+  .option('--input-file <paths...>', 'Read the question from files (use "-" to read from stdin)')
+  .option('--timeout <minutes>', 'How long to wait for an answer (default: 240)', Number)
+  .action(async (options: RequestHelpOptions) => {
+    const { handleRequestHelpCommand } = await import('./commands/request_help.js');
+    await runWithCommandTunnelAdapter(async () => {
+      console.log(await handleRequestHelpCommand(options));
+    }).catch(handleCommandError);
+  });
 
 async function run() {
   installStdinDebugTracing();

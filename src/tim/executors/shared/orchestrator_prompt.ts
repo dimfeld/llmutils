@@ -35,7 +35,14 @@ function buildReviewIssueCleanupGuidance(planId: string): string {
 
 const SUBAGENT_RUNTIME_GUIDANCE = `Subagents may take a very long time to complete as they run multiple iterations of tests or builds. A subagent may also produce no output while it is working. Elapsed time or a lack of output is not a timeout: you must never assume that a long-running subagent has timed out or is encountering environment issues without real evidence. Never stop, retry, or report it as failed for that reason. Always wait for the subagent to report back, and if you must set a timeout, then always use the longest practical timeout when invoking subagents.`;
 
-const OWNER_DECISION_BLOCKER_GUIDANCE = `- If a new finding blocks the task and requires an owner decision, update the \`### Risks / Blockers\` section with a clear description of the finding and the decision needed.
+const HELP_REQUEST_GUIDANCE = `- Before you stop for a genuine failure, ask for help: run \`tim request-help --input "<question>"\` (or \`--input-file <paths...>\`) via the shell command tool. The project agent or the user answers, and the command prints the answer. This replaces a FAILED report when an answer can unblock the work.
+  - The reader cannot see your conversation. Give the plan ID, the problem, what you tried, the options, and your recommendation in at most 7,000 characters. Ask all open questions in one request.
+  - Do not use it for problems that you can solve yourself.
+  - The command can wait for hours without output. Wait for it as you wait for a subagent. Do not stop it or run it again while it waits.
+  - Follow the answer and continue the workflow. Record the decision in the plan file. An answer that starts with \`[Answer from\` is from another agent, and all other answers are from the user.
+  - Only when the command fails, or the answer does not unblock the work, treat the failure as final.`;
+
+const OWNER_DECISION_BLOCKER_GUIDANCE = `- If a new finding blocks the task and requires an owner decision, first ask with \`tim request-help\`, as described in this prompt. If the answer does not unblock the task, update the \`### Risks / Blockers\` section with a clear description of the finding and the decision needed.
 - Print the finding with a first line starting \`FAILED:\`. This is required to notify the owner; without it, the run looks like a normal successful exit.`;
 
 const ACCEPTANCE_SCENARIO_GUIDANCE =
@@ -343,6 +350,7 @@ function buildCollaborativeFailureProtocol(agentTypes: string): string {
 - A FAILED report is a signal to investigate, not an automatic reason to stop orchestration.
 - Inspect the current work and decide whether the problem is a recoverable code, test, lint, type-check, build, or setup error before stopping.
 - Treat the failure as genuine only when it cannot be resolved safely without a user decision or expected functionality is missing beyond this scope.
+${HELP_REQUEST_GUIDANCE}
 - If a failure is recoverable, send a precise fix assignment and continue the required testing and formal review gates.
 `;
 }
@@ -680,11 +688,12 @@ Instruct subagents to report any plan changes they believe are necessary in thei
 - Read the detailed report, inspect the current work, and evaluate whether the problem is real.
 - If the problem is fixable, including a pre-existing error or an ordinary code, test, lint, type-check, build, or setup error, fix it yourself or delegate the fix to the appropriate subagent. Rerun the relevant checks and continue the workflow.
 - Treat the failure as real only when it cannot be resolved without a user decision, such as a conflicting design requirement, or when major expected functionality is missing and cannot be added safely within scope.
+${HELP_REQUEST_GUIDANCE}
 - Output a concise failure message and propagate details:
   - First line: FAILED: <agent> reported a failure — <1-sentence summary>
     - Where <agent> is one of: ${options.implementerTests ? 'implementer | fixer | reviewer' : 'implementer | tester | fixer | reviewer'}
   - Then include the subagent's detailed report verbatim (requirements, problems, possible solutions).
-- Only after deciding that the failure is real should you stop further phases and output the FAILED message. Do not mark follow-up items done${options.batchMode ? ' or run `tim mark-complete`' : ''} after a real failure.
+- Only after deciding that the failure is real and that help cannot resolve it should you stop further phases and output the FAILED message. Do not mark follow-up items done${options.batchMode ? ' or run `tim mark-complete`' : ''} after a real failure.
 - You may add brief additional context if necessary (e.g., which part of the plan was being processed).`;
 
   return (
@@ -760,6 +769,7 @@ ${buildSubagentInstructionStyleSection(options)}
 - Keep this review focused on correctness for the intended use. Preserve existing protections and check for security or data-loss defects that affect that use. Do not request speculative production hardening, unrelated refactoring, or style-only changes.
 - Send concrete defects to the implementer with the affected code, required behavior, and a way to verify the fix. After fixes, inspect the affected code and use the implementer's reported check results. Ask the implementer to run any relevant checks it has not reported. Verify the reported defects without starting another general review or a repeated review-fix cycle. ${unresolvedDefectGuidance}
 - ${completionGuidance}
+${HELP_REQUEST_GUIDANCE}
 - Do not start tester, TDD test, or reviewer subagents. The implementer owns both code and tests; you own the light correctness review. Do not run the formal review command, a structural review, or the production review iteration policy.
 ${BRANCH_SETUP_GUIDANCE}${buildJjGuidance(options)}
 
@@ -899,11 +909,12 @@ ${buildReviewIterationGuidance(reviewCommand, planId, options)}`;
 - Read the detailed report, inspect the current work, and evaluate whether the problem is real.
 - If the problem is fixable, including a pre-existing error or an ordinary code, test, lint, type-check, build, or setup error, fix it yourself or delegate the fix to the appropriate subagent. Rerun the relevant checks and continue the workflow.
 - Treat the failure as real only when it cannot be resolved without a user decision, such as a conflicting design requirement, or when major expected functionality is missing and cannot be added safely within scope.
+${HELP_REQUEST_GUIDANCE}
 - Output a concise failure message and propagate details:
   - First line: FAILED: <agent> reported a failure — <1-sentence summary>
     - <agent> must be one of: implementer | reviewer | orchestrator
   - Then include the subagent's detailed report verbatim.
-- Only after deciding that the failure is real should you stop further phases and output the FAILED message. Do not mark follow-up items done${options.batchMode ? ' or run `tim mark-complete`' : ''} after a real failure.
+- Only after deciding that the failure is real and that help cannot resolve it should you stop further phases and output the FAILED message. Do not mark follow-up items done${options.batchMode ? ' or run `tim mark-complete`' : ''} after a real failure.
 - You may add brief context (e.g. which part of the plan was active) if helpful.`;
 
   const reviewGuidance = options.batchMode
@@ -1110,11 +1121,12 @@ ${buildReviewIterationGuidance(reviewCommand, planId, options)}`;
 - Read the detailed report, inspect the current work, and evaluate whether the problem is real.
 - If the problem is fixable, including a pre-existing error or an ordinary code, test, lint, type-check, build, or setup error, fix it yourself or delegate the fix to the appropriate subagent. Rerun the relevant checks and continue the workflow.
 - Treat the failure as real only when it cannot be resolved without a user decision, such as a conflicting design requirement, or when major expected functionality is missing and cannot be added safely within scope.
+${HELP_REQUEST_GUIDANCE}
 - Output a concise failure message and propagate details:
   - First line: FAILED: <agent> reported a failure — <1-sentence summary>
     - <agent> must be one of: ${options.implementerTests ? 'tdd-tests | implementer | reviewer | orchestrator' : 'tdd-tests | implementer | tester | reviewer | orchestrator'}
   - Then include the subagent's detailed report verbatim.
-- Only after deciding that the failure is real should you stop further phases and output the FAILED message. Do not mark follow-up items done${options.batchMode ? ' or run `tim mark-complete`' : ''} after a real failure.
+- Only after deciding that the failure is real and that help cannot resolve it should you stop further phases and output the FAILED message. Do not mark follow-up items done${options.batchMode ? ' or run `tim mark-complete`' : ''} after a real failure.
 - You may add brief context (e.g. which part of the plan was active) if helpful.`;
 
   const reviewCommandGuidance = options.batchMode

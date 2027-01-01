@@ -140,6 +140,16 @@ export class TestSession {
     this.structured({ type: 'user_terminal_input', content, source });
   }
 
+  /** The agent runs `tim request-help`. */
+  requestHelp(requestId: string, message: string): void {
+    this.structured({
+      type: 'prompt_request',
+      requestId,
+      promptType: 'input',
+      promptConfig: { header: 'Help request', message, helpRequest: true },
+    });
+  }
+
   prompt(requestId: string, message: string): void {
     this.structured({
       type: 'prompt_request',

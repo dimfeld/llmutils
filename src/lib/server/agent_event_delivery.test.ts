@@ -499,6 +499,91 @@ describe('AgentEventDelivery', () => {
     expect(permitted.text).not.toBe(EVENT_TURN_REFUSAL);
   });
 
+  describe('help requests', () => {
+    const answers = (target: TestSession) =>
+      target.received.flatMap((message) => (message.type === 'prompt_response' ? [message] : []));
+
+    /** A `tim agent` run that the user started. It has no record, as each such run. */
+    function planRun(): TestSession {
+      const run = session('run-connection', { command: 'agent' });
+      run.startAgent();
+      return run;
+    }
+
+    test('the project agent answers a stuck session, also without the category', async () => {
+      enableProjectAgent({ sessions: false });
+      const user = userSession();
+      user.prompt('p1', 'Run the command?');
+      user.requestHelp('h1', 'Array or map?');
+      await waitUntil(() => launches.length === 1);
+      const { agent, prompt } = launches[0];
+      expect(prompt).toContain('Help request ID: h1');
+      expect(prompt).toContain('Array or map?');
+      // The selection still applies to the other prompt.
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0].conversation_id).toBe(projectMain().id);
+
+      const args = { requestId: 'h1', answer: 'Use an array.' };
+      expect((await agent.request('AnswerTimHelpRequest', args)).ok).toBe(true);
+      const [answer] = answers(user);
+      expect(answer.requestId).toBe('h1');
+      expect(answer.value).toMatch(
+        /^\[Answer from the tim agent of project .*\n\nUse an array\.$/s
+      );
+
+      expect((await agent.request('AnswerTimHelpRequest', args)).ok).toBe(false);
+      expect(answers(user)).toHaveLength(1);
+    });
+
+    test('an agent cannot answer another prompt or a request of a different agent', async () => {
+      const run = planRun();
+      enableProjectAgent();
+      const agent = await runTurn(projectMain(), 'start');
+      const user = userSession();
+      user.prompt('p1', 'Run the command?');
+      // The run has no project, so the request goes to the overseer.
+      run.requestHelp('h1', 'Which one?');
+      await waitUntil(() => rows().length === 2 && launches.length === 2);
+
+      for (const requestId of ['p1', 'h1', 'unknown']) {
+        const result = await agent.request('AnswerTimHelpRequest', { requestId, answer: 'yes' });
+        expect(result.ok).toBe(false);
+      }
+      expect([...answers(user), ...answers(run)]).toEqual([]);
+
+      const overseer = launches[1].agent;
+      const permission = { requestId: 'p1', answer: 'yes' };
+      expect((await overseer.request('AnswerTimHelpRequest', permission)).ok).toBe(false);
+      const help = { requestId: 'h1', answer: 'The first.' };
+      expect((await overseer.request('AnswerTimHelpRequest', help)).ok).toBe(true);
+      expect(answers(run)).toHaveLength(1);
+    });
+
+    test('a request that the user answered accepts no answer of the agent', async () => {
+      enableProjectAgent();
+      const user = userSession();
+      user.requestHelp('h1', 'Array or map?');
+      await waitUntil(() => launches.length === 1);
+      user.answerPrompt('h1');
+
+      const args = { requestId: 'h1', answer: 'Use an array.' };
+      expect((await launches[0].agent.request('AnswerTimHelpRequest', args)).ok).toBe(false);
+      expect(answers(user)).toEqual([]);
+    });
+
+    test('a child chat asks the conversation that started it', async () => {
+      const parent = await runTurn(overseerMain(), 'start');
+      const worker = child(launches[0].chatId);
+      worker.requestHelp('h1', 'Array or map?');
+      await waitUntil(() => parent.inputs.length === 1);
+      expect(parent.inputs[0].content).toContain('Help request ID: h1');
+
+      const args = { requestId: 'h1', answer: 'Use an array.' };
+      expect((await parent.request('AnswerTimHelpRequest', args)).ok).toBe(true);
+      expect(answers(worker)).toHaveLength(1);
+    });
+  });
+
   describe('tracked actions', () => {
     function launch(hostId: string | null = null, requestId: string = crypto.randomUUID()) {
       const origin = service.createTask(OVERSEER);

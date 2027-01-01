@@ -41,8 +41,8 @@ import {
   cutTextStart,
   formatSessionNotice,
   LaunchedChatLookup,
-  NEEDS_INPUT_EVENT,
   OTHER_AGENT_TEXT_NOTE,
+  promptEventForAgent,
   promptNoticeDetails,
   readTurnHistory,
   sessionDisplayName,
@@ -266,8 +266,12 @@ export class AgentEventReports {
     const session = row.session_id ? this.deps.manager.getStoredSession(row.session_id) : null;
     if (session?.status === 'active' && !session.isReplaying) {
       for (const prompt of session.activePrompts) {
-        this.reportLaunch(row, 'needs_input', `prompt:${prompt.requestId}`, NEEDS_INPUT_EVENT, () =>
-          promptNoticeDetails(prompt)
+        this.reportLaunch(
+          row,
+          'needs_input',
+          `prompt:${prompt.requestId}`,
+          promptEventForAgent(prompt),
+          () => promptNoticeDetails(prompt)
         );
       }
     }
@@ -338,8 +342,10 @@ export class AgentEventReports {
         session,
         'needs_input',
         `prompt:${prompt.requestId}`,
-        NEEDS_INPUT_EVENT,
-        () => promptNoticeDetails(prompt)
+        promptEventForAgent(prompt),
+        () => promptNoticeDetails(prompt),
+        // The session asked for help, so the selection of categories does not apply.
+        prompt.promptConfig.helpRequest ? null : 'sessions'
       );
     }
   }
@@ -368,7 +374,8 @@ export class AgentEventReports {
     kind: AgentEventAttribution['kind'],
     key: string,
     event: string,
-    details: () => string[]
+    details: () => string[],
+    category: AgentEvent | null = 'sessions'
   ): void {
     const target = this.targetOf(session);
     const { hostId, sessionInfo } = session;
@@ -376,7 +383,7 @@ export class AgentEventReports {
     this.reportToOwner(
       `session:${hostId ?? 'server'}:${sessionInfo.sessionId}:${key}`,
       target.row?.project_id ?? session.projectId,
-      'sessions',
+      category,
       () => {
         const automation = linkedPrUrl ? automationLine(this.deps, linkedPrUrl) : null;
         return {
@@ -395,23 +402,27 @@ export class AgentEventReports {
   /**
    * The agent that reports an event: the agent of the project when it is enabled, else the
    * overseer. Null when that agent does not report this category; the other agent does not get the
-   * event then.
+   * event then. Without a category, the event always has an owner.
    */
-  private ownerOf(projectId: number | null, category: AgentEvent): AgentOwner | null {
+  private ownerOf(projectId: number | null, category: AgentEvent | null): AgentOwner | null {
     const { db } = this.deps;
     const project: Project | null = projectId === null ? null : getProjectById(db, projectId);
     const settings = project ? getProjectAgentSettings(db, project.id) : null;
     if (settings?.enabled) {
-      return settings.events[category] ? { role: 'project', projectUuid: project!.uuid } : null;
+      return category === null || settings.events[category]
+        ? { role: 'project', projectUuid: project!.uuid }
+        : null;
     }
-    return getOverseerEventSettings(db)[category] ? { role: 'overseer' } : null;
+    return category === null || getOverseerEventSettings(db)[category]
+      ? { role: 'overseer' }
+      : null;
   }
 
   /** Report to the main conversation of the agent that owns the event. */
   private reportToOwner(
     eventKey: string,
     projectId: number | null,
-    category: AgentEvent,
+    category: AgentEvent | null,
     build: () => Omit<AgentEventInput, 'conversationId' | 'eventKey'>
   ): void {
     const { db, conversations } = this.deps;

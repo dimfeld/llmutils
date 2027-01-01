@@ -31,6 +31,10 @@ After each iteration, the loop reads the plan status:
 - A work-complete status ends the loop and runs the post-completion steps.
 - Any other status starts another iteration, up to `--steps`. When the step limit ends the loop, tim logs that the plan is not complete, and no post-completion steps run.
 
+## Help before a failure
+
+When the orchestrator has a problem that it cannot resolve, it first runs `tim request-help` and waits for an answer of the project agent or the user. With an answer, the same iteration continues. It reports `FAILED` only when no answer arrives or the answer does not help. See [help requests](agent-conversations.md#help-requests).
+
 ## Refresh on a remote host
 
 On a [remote host](runner.md#plan-data-on-a-remote-host), the plan data comes from the server. The loop calls `refreshBeforeRead()` at these points:

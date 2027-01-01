@@ -34,6 +34,7 @@ import {
   LaunchedChatLookup,
   NEEDS_INPUT_EVENT,
   OTHER_AGENT_TEXT_NOTE,
+  promptEventForAgent,
   promptNoticeDetails,
   readTurnHistory,
   sessionDisplayName,
@@ -297,16 +298,15 @@ export class ChildSessionNotices {
     }
 
     for (const requestId of promptIds) {
+      const prompt = session!.activePrompts.find((active) => active.requestId === requestId)!;
       const sent = notify({
         kind: 'needs_input',
         key: `prompt:${requestId}`,
-        event: NEEDS_INPUT_EVENT,
+        // Only an agent conversation has the tool for an answer.
+        event: 'conversationId' in target ? promptEventForAgent(prompt) : NEEDS_INPUT_EVENT,
         claim: () => claimPromptNotice(db, chatId, requestId),
         restore: () => restorePromptNotice(db, chatId, requestId),
-        details: () =>
-          promptNoticeDetails(
-            session!.activePrompts.find((active) => active.requestId === requestId)!
-          ),
+        details: () => promptNoticeDetails(prompt),
       });
       if (!sent) return;
     }

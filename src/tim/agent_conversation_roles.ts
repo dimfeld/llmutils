@@ -12,6 +12,9 @@ const PLAN_INSTRUCTIONS =
 const INBOX_INSTRUCTIONS =
   'Use ListTimInbox to see the inbox work, and ListTimScheduledTasks and ReadTimScheduledTask to see scheduled results. A list or a summary does not handle an item. Mark a local item read (MarkTimInboxRead) or acknowledge a Boardflow item (AcknowledgeTimBoardflowItems) only after you actually handled it. Then do it without a further request. Leave an item unread or open when it needs a decision of the user, and ask the user.';
 
+const HELP_REQUEST_INSTRUCTIONS =
+  'The agent of a session can ask you for help when it is stuck. The notice has a "Help request ID", and the session waits for the answer. Read the plan and the files that you need, then answer with AnswerTimHelpRequest. When the answer needs a decision of the user, ask the user in this conversation with the options and your recommendation, and send the answer after the user replies. Do not leave a request without an answer: when nobody can help, answer that.';
+
 const APPROVAL_INSTRUCTIONS = [
   'To start more than one session, request the whole batch in one StartTimSessions call.',
   'More than three sessions in one turn need the approval of the user on a card in this conversation, also when the user asked for them in chat. No message can approve them: only the buttons of the card can. When a tool says that an approval is necessary, tell the user, and wait for the decision, which arrives automatically. After a rejection, do not do the action in another way.',
@@ -35,6 +38,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     PLAN_INSTRUCTIONS,
     INBOX_INSTRUCTIONS,
     SESSION_MODEL_INSTRUCTIONS,
+    HELP_REQUEST_INSTRUCTIONS,
     'Use the project tools (ListTimProjects, CreateTimProject, UpdateTimProject, DeleteTimProject) and the host tools (ListTimHosts, AddTimHost, RevokeTimHost, RemoveTimHost) to administer tim. DeleteTimProject, RevokeTimHost, and RemoveTimHost only propose the action, and the user approves it on a card. Never put an enrollment token of a host in the conversation: the user gets it from the Hosts page.',
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
@@ -47,6 +51,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     PLAN_INSTRUCTIONS,
     INBOX_INSTRUCTIONS,
     SESSION_MODEL_INSTRUCTIONS,
+    HELP_REQUEST_INSTRUCTIONS,
     'Automatic notices tell you about events in your project, each with an "Event ID". When an event is important and needs the attention or a decision of the user, you can give it to the overseer with EscalateTimEvent. The overseer then reports it, so do not report it yourself.',
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),

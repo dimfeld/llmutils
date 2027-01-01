@@ -507,6 +507,27 @@ describe('tunnel integration', () => {
       });
     });
 
+    it('aborts the signal of a prompt when its client disconnects', async () => {
+      const sp = uniqueSocketPath();
+      const { adapter } = createRecordingAdapter();
+      let signal: AbortSignal | undefined;
+
+      await runWithLogger(adapter, async () => {
+        tunnelServer = await createTunnelServer(sp, {
+          onPromptRequest: (_message, _respond, disconnected) => {
+            signal = disconnected;
+          },
+        });
+        clientAdapter = await createTunnelAdapter(sp);
+        clientAdapter.sendPromptRequest(makePromptRequest('int-req-gone')).catch(() => {});
+        await vi.waitFor(() => expect(signal).toBeDefined());
+        expect(signal!.aborted).toBe(false);
+
+        await clientAdapter.destroy();
+        await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+      });
+    });
+
     it('should handle prompt handler that responds with an error', async () => {
       const sp = uniqueSocketPath();
       const { adapter } = createRecordingAdapter();

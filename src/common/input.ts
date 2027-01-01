@@ -458,6 +458,26 @@ export async function promptInput(options: {
 }
 
 /**
+ * Asks the project agent and the user for help, and waits for the first answer. It works only in a
+ * command that the agent of a tim session runs, because the session carries the question.
+ */
+export async function promptForHelp(options: {
+  question: string;
+  timeoutMs: number;
+}): Promise<string> {
+  const tunnelAdapter = getTunnelAdapter();
+  if (!tunnelAdapter) {
+    throw new Error('This command works only inside a tim session.');
+  }
+  const promptMessage = buildPromptRequest(
+    'input',
+    { header: 'Help request', message: options.question, helpRequest: true },
+    options.timeoutMs
+  );
+  return sendTunneledPrompt<string>(tunnelAdapter, promptMessage, options.timeoutMs, undefined);
+}
+
+/**
  * Prompts the user to select multiple options from a list.
  *
  * When running inside a tunnel (subagent), the prompt is transparently forwarded

@@ -183,9 +183,21 @@ Producers store each transition in the table `project_event` (`src/tim/db/projec
 - **Owner.** The owner of an event is the enabled agent of its project, or else the overseer. An event without a project goes to the overseer. The report goes to the main conversation of the owner, never to a task conversation.
 - **Categories.** Each agent has a selection of [event categories](../src/tim/agent_events.ts). All are selected by default. The selection of a project agent is in the `events` of its project setting. The selection of the overseer is on the Overseer page, behind the button next to **New conversation**. It is stored in the server database. When the owner does not select a category, nobody gets the report, and the other agent does not get it. The item stays in its source, such as the inbox.
 - The selections do not apply to work that an agent started: it always gets those reports.
-- tim never answers a prompt. The report says that the user answers it in the web interface.
+- tim never answers a prompt. The report says that the user answers it in the web interface. Only a [help request](#help-requests) also accepts an answer of an agent.
 
 A session of the user that ends while the server is down gives no report.
+
+### Help requests
+
+An agent that cannot continue can ask for help instead of a `FAILED` report. It runs `tim request-help --input "<question>"` (or `--input-file`). The command waits for the first answer, prints it, and the work continues. The prompts of the plan orchestrators (`orchestrator_prompt.ts`) tell the orchestrator to do this before it stops for a genuine failure. A subagent still reports `FAILED` to its orchestrator, which decides if help is necessary.
+
+- **Transport.** The question is an `input` prompt with `promptConfig.helpRequest`. It uses the same path as each other prompt, so it also works on runner hosts and after a reconnect. The user can answer it in the web interface or in the terminal of the session.
+- **Routing.** The report goes to the conversation in the table above, with a `Help request ID` line. A request of a session that no agent started is always delivered, also when its owner does not select the `sessions` category, because the session asked for it.
+- **Answer.** The agent answers with the session tool `AnswerTimHelpRequest`. When the user must decide, the agent asks the user in its conversation first. A project agent can also escalate the event to the overseer. An answer of an agent starts with a line that says that the user did not write it.
+- **Permission.** A project agent can answer only a request that tim reported to it. The overseer can answer each request. No agent can answer a different prompt, for example a permission prompt. The first answer is used, and a later one is refused.
+- **No answer.** The command fails after the timeout (`--timeout <minutes>`, 240 by default), or at once when the session has no terminal and no connection to a server. It also fails outside a tim session. The agent then uses its failure protocol. When the command is stopped, its prompt is cancelled.
+
+The turn that the report starts has the limits of an [event turn](session-tools.md#turns-that-an-event-started). `AnswerTimHelpRequest` starts no work, so it is permitted.
 
 ### Escalation
 

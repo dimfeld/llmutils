@@ -454,6 +454,50 @@ describe('tunnel_prompt_handler', () => {
     });
   });
 
+  describe('client disconnect and help requests', () => {
+    it('cancels the prompt when the client disconnects', async () => {
+      mockInput.mockImplementation(
+        (_config, context) =>
+          new Promise((_resolve, reject) => {
+            context!.signal!.addEventListener('abort', () => reject(new Error('aborted')));
+          })
+      );
+      const disconnected = new AbortController();
+      const { promise, respond } = collectResponse();
+      const msg = makePromptRequest({ promptType: 'input' });
+      const handled = createPromptRequestHandler()(msg, respond, disconnected.signal);
+      disconnected.abort();
+      await handled;
+
+      expect((await promise).error).toBe('aborted');
+      expect(mockSendStructured).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'prompt_cancelled', requestId: msg.requestId })
+      );
+    });
+
+    it('refuses a help request at once when nobody can answer it', async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+      Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+      try {
+        const { promise, respond } = collectResponse();
+        const msg = makePromptRequest({
+          promptType: 'input',
+          promptConfig: { message: 'Which one?', helpRequest: true },
+        });
+        await createPromptRequestHandler()(msg, respond);
+
+        expect((await promise).error).toContain('no connection to a tim server');
+        expect(mockInput).not.toHaveBeenCalled();
+        expect(mockSendStructured).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'prompt_cancelled', requestId: msg.requestId })
+        );
+      } finally {
+        if (descriptor) Object.defineProperty(process.stdin, 'isTTY', descriptor);
+        else delete (process.stdin as { isTTY?: boolean }).isTTY;
+      }
+    });
+  });
+
   describe('input source pause/resume', () => {
     it('pauses the active input source before prompt and resumes after', async () => {
       const pauseSpy = vi.fn(() => {});

@@ -269,6 +269,8 @@ export function describePrompts(session: Pick<StoredSession, 'activePrompts'>): 
     );
     const choices = config.choices?.map((choice) => choice.name).join(', ');
     return [
+      // Only an agent uses the ID, to answer the request.
+      ...(config.helpRequest ? [`Help request ID: ${prompt.requestId}`] : []),
       `${prompt.promptType}: ${config.message}`,
       ...details.map((detail) => `  ${detail}`),
       ...(choices ? [`  Choices: ${choices}`] : []),
@@ -295,6 +297,16 @@ export function formatSessionNotice(
 
 export const NEEDS_INPUT_EVENT =
   'The session needs input. The user answers it in the web interface.';
+
+const HELP_REQUEST_EVENT = [
+  'The agent of the session is stuck and asks you for help. It waits for an answer.',
+  'Answer with AnswerTimHelpRequest when the project, the plan, or an earlier decision of the user gives the answer. When the user must decide, ask the user in this conversation, and send the answer after the user replies. The user can also answer directly in the web interface.',
+].join('\n');
+
+/** The event line of a report to an agent conversation about one open prompt. */
+export function promptEventForAgent(prompt: StoredSession['activePrompts'][number]): string {
+  return prompt.promptConfig.helpRequest ? HELP_REQUEST_EVENT : NEEDS_INPUT_EVENT;
+}
 
 /** The part of a report that shows the text of one open prompt. */
 export function promptNoticeDetails(prompt: StoredSession['activePrompts'][number]): string[] {

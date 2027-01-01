@@ -24,18 +24,40 @@ function getHeadlessAdapter(): HeadlessAdapter | undefined {
  * the prompt can be answered from either channel.
  *
  * Supports: confirm, select, input, checkbox, prefix_select.
- * Handles optional timeoutMs via AbortController.
+ * Handles optional timeoutMs via AbortController. A prompt is cancelled when its client disconnects.
+ *
+ * A help request fails at once when no terminal and no connected client can answer it.
  */
 export function createPromptRequestHandler(): PromptRequestHandler {
   return async (
     message: PromptRequestMessage,
-    respond: (response: TunnelPromptResponseMessage) => void
+    respond: (response: TunnelPromptResponseMessage) => void,
+    disconnectSignal?: AbortSignal
   ) => {
     const { requestId, promptType, promptConfig, timeoutMs } = message;
+    const headlessAdapter = getHeadlessAdapter();
+
+    if (
+      promptConfig.helpRequest &&
+      process.stdin.isTTY !== true &&
+      !headlessAdapter?.hasConnectedClients()
+    ) {
+      respond({
+        type: 'prompt_response',
+        requestId,
+        error: 'The session has no terminal and no connection to a tim server.',
+      });
+      sendStructured({
+        type: 'prompt_cancelled',
+        timestamp: new Date().toISOString(),
+        requestId,
+      });
+      return;
+    }
 
     // Set up abort controller for timeout if specified
     let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutSignals: AbortSignal[] = [];
+    const timeoutSignals: AbortSignal[] = disconnectSignal ? [disconnectSignal] : [];
     if (timeoutMs != null && timeoutMs > 0) {
       const controller = new AbortController();
       timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
@@ -43,7 +65,6 @@ export function createPromptRequestHandler(): PromptRequestHandler {
     }
 
     // If the headless adapter is active, race against websocket responses
-    const headlessAdapter = getHeadlessAdapter();
     let cancelWs: (() => void) | undefined;
     let wsPromise: Promise<unknown> | undefined;
 

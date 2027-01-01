@@ -129,7 +129,13 @@ The agents get reports about sessions, PRs, the inbox, Boardflow, and scheduled 
 
 In the conversation, an event starts as one line. Select the line to show the full event and its links. Select it again to hide the details.
 
-From an event, an agent can start at most one PR fix or CI fix, or delegate one request. It starts no fix when the shepherd bot, draft preparation, or other work already owns the PR. A report never answers a prompt. See [automatic actions](agent-conversations.md#automatic-actions).
+From an event, an agent can start at most one PR fix or CI fix, or delegate one request. It starts no fix when the shepherd bot, draft preparation, or other work already owns the PR. A report never answers a prompt, except a [help request](#help-requests). See [automatic actions](agent-conversations.md#automatic-actions).
+
+## Help requests
+
+When the agent of a `tim agent` run is stuck, for example because two requirements conflict, it asks for help and waits. The question goes to the agent that started the run, or else to the project agent when it is enabled, or else to the overseer. That agent answers when the project or the plan gives the answer. When you must decide, it asks you in its conversation, and sends your decision to the run. You can also answer directly on the page of the session.
+
+The run waits four hours. Without an answer, it stops with a failure report, as before. See [help requests](agent-conversations.md#help-requests).
 
 ## Notifications
 
@@ -153,6 +159,7 @@ A dot shows on **Overseer**, or on the **Agent** tab and the project in the side
 | Messages fail after two minutes                    | The process does not get ready. Stop its session on the Sessions page. A server restart also clears the mark of a process that did not end |
 | The state is `waiting`                             | Answer the prompt, or decide the approval card                                                                                             |
 | A project has no **Agent** tab                     | Enable the project agent in the project settings                                                                                           |
+| A run cannot get an answer from an agent           | The agent conversation started before this function. Answer on the page of the session, and create a new conversation                      |
 | A report does not arrive                           | Check the event categories of the owner. A conversation with a failure gets no report until it works again                                 |
 | A new instruction has no effect                    | The process started before the change. Create a new conversation, or wait for the idle stop                                                |
 | A conversation from an earlier version has no tool | A Codex thread keeps the tools of its start. Create a new conversation                                                                     |

@@ -66,6 +66,22 @@ export function hasAgentEvent(db: Database, eventKey: string): boolean {
   return !!db.prepare('SELECT 1 FROM agent_event_delivery WHERE event_key = ?').get(eventKey);
 }
 
+/** Whether a conversation of this agent got a report about the prompt with this request ID. */
+export function wasPromptReportedToAgent(
+  db: Database,
+  agentId: string,
+  promptRequestId: string
+): boolean {
+  const suffix = `:prompt:${promptRequestId}`;
+  return !!db
+    .prepare(
+      `SELECT 1 FROM agent_event_delivery AS event
+       JOIN agent_conversation AS conversation ON conversation.id = event.conversation_id
+       WHERE conversation.agent_id = ? AND substr(event.event_key, -length(?)) = ?`
+    )
+    .get(agentId, suffix, suffix);
+}
+
 /** The oldest report of a conversation that is not delivered. */
 export function getNextUndeliveredAgentEvent(
   db: Database,

@@ -50,6 +50,7 @@ import {
   type readScheduledTaskArgumentsSchema,
   type markInboxReadArgumentsSchema,
   type acknowledgeBoardflowItemsArgumentsSchema,
+  type answerHelpRequestArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 
 import {
@@ -69,6 +70,7 @@ import {
 } from './agent_action_policy.js';
 import { findAutomationOwner } from './automation_ownership.js';
 import { escalateAgentEvent } from './agent_event_escalation.js';
+import { answerHelpRequest } from './agent_help_requests.js';
 import { AgentInboxTools } from './agent_inbox_tools.js';
 import { AgentPlanTools, type PlanDeletion } from './agent_plan_tools.js';
 import {
@@ -390,6 +392,8 @@ export class SessionToolService {
         return this.inboxTools(caller).acknowledgeBoardflow(
           args as z.infer<typeof acknowledgeBoardflowItemsArgumentsSchema>
         );
+      case 'AnswerTimHelpRequest':
+        return this.answerHelp(caller, args as z.infer<typeof answerHelpRequestArgumentsSchema>);
       case 'ListTimProjects':
         return this.adminTools(caller).listProjects();
       case 'CreateTimProject':
@@ -440,6 +444,23 @@ export class SessionToolService {
     );
     this.deps.onAgentEvent?.();
     return result;
+  }
+
+  /** `toolSetOf()` permits this tool only for agents. */
+  private answerHelp(
+    caller: Caller,
+    args: z.infer<typeof answerHelpRequestArgumentsSchema>
+  ): string {
+    const { access, row } = caller;
+    if (row.agent_id === null) throw new Error(NO_PERMISSION_ERROR);
+    const project =
+      access.kind === 'project' ? getProjectById(this.deps.db, access.projectId) : null;
+    return answerHelpRequest(
+      this.deps,
+      isOverseer(caller) ? null : row.agent_id,
+      project ? `the tim agent of project ${projectLabel(project)}` : 'the tim overseer',
+      args
+    );
   }
 
   /** `toolSetOf()` permits the plan tools only for agents. */

@@ -33,7 +33,7 @@ export const SESSION_TOOL_LIMITS = {
 
 /**
  * `manager` is the tools for sessions. `agent`, for a project agent, also has `StartTimSessions`,
- * the plan tools, the inbox tools, and `EscalateTimEvent`.
+ * the plan tools, the inbox tools, `AnswerTimHelpRequest`, and `EscalateTimEvent`.
  * `overseer` is `agent` without `EscalateTimEvent`, with `DelegateToTimAgent` and the project and
  * host tools. `child` is only
  * the message to the parent.
@@ -67,6 +67,7 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'ReadTimScheduledTask',
   'MarkTimInboxRead',
   'AcknowledgeTimBoardflowItems',
+  'AnswerTimHelpRequest',
   'DelegateToTimAgent',
   'ListTimProjects',
   'CreateTimProject',
@@ -210,6 +211,20 @@ export const escalateEventArgumentsSchema = z
       .max(2000)
       .optional()
       .describe('Why the user must hear about it from the overseer'),
+  })
+  .strict();
+
+export const answerHelpRequestArgumentsSchema = z
+  .object({
+    requestId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .describe('The "Help request ID" line of an automatic notice'),
+    answer: messageSchema.describe(
+      'The complete answer. The session cannot see this conversation. Say which parts the user decided'
+    ),
   })
   .strict();
 
@@ -662,6 +677,12 @@ const AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...PLAN_TOOLS,
   ...ACTION_TOOLS,
   ...INBOX_TOOLS,
+  {
+    name: 'AnswerTimHelpRequest',
+    description:
+      'Answer the help request of a session whose agent is stuck and waits. Use it for the "Help request ID" of an automatic notice. The session continues its work with your answer, so give a clear decision or instruction. Do not decide for the user: ask the user first when the answer changes the requirements, is hard to undo, or needs a permission. Each request accepts one answer. It cannot answer other prompts.',
+    schema: answerHelpRequestArgumentsSchema,
+  },
 ];
 
 const PROPOSAL_ONLY_TEXT =

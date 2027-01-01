@@ -34,6 +34,7 @@ describe('session management tools', () => {
           name !== 'StartTimSessions' &&
           name !== 'DelegateToTimAgent' &&
           name !== 'EscalateTimEvent' &&
+          name !== 'AnswerTimHelpRequest' &&
           !/Tim(Plan|PlanAction|PrStatus|PrAction|Pr|Action|Project|Host|Inbox|InboxRead|ScheduledTask|BoardflowItem)s?$/.test(
             name
           )

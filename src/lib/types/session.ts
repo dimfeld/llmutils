@@ -133,6 +133,8 @@ export interface PromptConfig {
   pageSize?: number;
   command?: string;
   validationHint?: string;
+  /** An agent is stuck and asks for help. Only these prompts can be answered by another agent. */
+  helpRequest?: boolean;
 }
 
 export interface ActivePrompt {

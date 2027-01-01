@@ -356,6 +356,7 @@ function isValidStructuredMessagePayload(message: unknown): message is Structure
       if (config.validationHint != null && typeof config.validationHint !== 'string') return false;
       if (config.header != null && typeof config.header !== 'string') return false;
       if (config.question != null && typeof config.question !== 'string') return false;
+      if (config.helpRequest != null && typeof config.helpRequest !== 'boolean') return false;
 
       // Validate choices array if present
       if (config.choices != null) {
@@ -575,11 +576,12 @@ function indentArgs(values: string[], shouldIndent: boolean): string[] {
 /**
  * Handler function for prompt requests received from tunnel clients.
  * The handler should render the prompt (e.g. via inquirer) and call `respond`
- * with the result or error.
+ * with the result or error. `signal` aborts when the client disconnects, so nobody waits anymore.
  */
 export type PromptRequestHandler = (
   message: PromptRequestMessage,
-  respond: (response: TunnelPromptResponseMessage) => void
+  respond: (response: TunnelPromptResponseMessage) => void,
+  signal?: AbortSignal
 ) => void | Promise<void>;
 
 export type TunnelClientChannel = TunnelProcessChannel;
@@ -788,6 +790,7 @@ export function createTunnelServer(
       const state = createClientChannel(socket);
       const { channel } = state;
       const splitLines = createLineSplitter();
+      const disconnected = new AbortController();
 
       try {
         onClientConnect?.(channel);
@@ -859,7 +862,7 @@ export function createTunnelServer(
             // Handle both sync throws and async rejections so that handler errors
             // send an error response back to the client instead of leaving it hanging.
             try {
-              const result = onPromptRequest(promptMessage, writeResponse);
+              const result = onPromptRequest(promptMessage, writeResponse, disconnected.signal);
               if (result && typeof result.catch === 'function') {
                 result.catch((err: unknown) => {
                   writeResponse({
@@ -887,6 +890,7 @@ export function createTunnelServer(
       });
       socket.on('close', () => {
         disconnectClient(channel.id);
+        disconnected.abort();
       });
     });
 

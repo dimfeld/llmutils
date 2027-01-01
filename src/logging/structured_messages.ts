@@ -253,6 +253,8 @@ export interface PromptConfig {
   command?: string;
   /** Human-readable description of validation rules (validation runs on the receiving end) */
   validationHint?: string;
+  /** An agent is stuck and asks for help. Only these prompts can be answered by another agent. */
+  helpRequest?: boolean;
 }
 
 export interface PromptRequestMessage extends StructuredMessageBase {
