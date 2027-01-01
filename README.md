@@ -50,6 +50,8 @@ bun run dev-install
 tim --help
 ```
 
+On macOS, set `TIM_CODESIGN_IDENTITY` to a code signing identity before you build. The build then signs `dist/tim`, so that macOS can keep your file access approvals after a rebuild. To list your identities, run `security find-identity -v -p codesigning`.
+
 During development you can also run the CLI without global installation:
 
 ```bash

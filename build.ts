@@ -1,6 +1,11 @@
 #!/usr/bin/env bun
 import type { BuildConfig } from 'bun';
-import { bunBuildSettings, cliBuildConfigs, getSourceRevision } from './src/common/cli_build.ts';
+import {
+  bunBuildSettings,
+  CLI_OUTPUT,
+  cliBuildConfigs,
+  getSourceRevision,
+} from './src/common/cli_build.ts';
 
 const sourceRoot = import.meta.dirname;
 const revision = await getSourceRevision(sourceRoot);
@@ -29,8 +34,6 @@ function buildServer(name: string) {
   });
 }
 
-process.env.BUN_NO_CODESIGN_MACHO_BINARY = '1';
-
 const output = await Promise.all([
   ...cliBuildConfigs({ ...buildInfo, sourceRoot, outDir: 'dist' }).map(buildOne),
   buildServer('webhooks'),
@@ -41,4 +44,26 @@ console.log(output.map((o) => o?.outputs.flatMap((o) => o.path)).join('\n'));
 
 if (output.some((o) => !o)) {
   process.exit(1);
+}
+
+// macOS keeps the file access approvals of a binary across rebuilds only when each build has the
+// same signing identity and identifier.
+const signingIdentity = process.env.TIM_CODESIGN_IDENTITY;
+if (process.platform === 'darwin' && signingIdentity) {
+  const codesign = Bun.spawn(
+    [
+      'codesign',
+      '--force',
+      '--sign',
+      signingIdentity,
+      '--identifier',
+      'com.dimfeld.tim',
+      `dist/${CLI_OUTPUT}`,
+    ],
+    { stdout: 'inherit', stderr: 'inherit' }
+  );
+  if ((await codesign.exited) !== 0) {
+    console.error(`Signing dist/${CLI_OUTPUT} failed`);
+    process.exit(1);
+  }
 }
