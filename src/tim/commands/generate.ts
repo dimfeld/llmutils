@@ -18,7 +18,7 @@ import {
 import { loadPlansFromDb } from '../plans_db.js';
 import { resolvePlanPathContext } from '../path_resolver.js';
 import { watchPlanFile } from '../plan_file_watcher.js';
-import { savePlanFileAfterRun, setPlanFieldAfterRun } from '../plan_run_save.js';
+import { savePlanFileAfterRun } from '../plan_run_save.js';
 import { refreshBeforeRead } from '../plan_server/activation.js';
 import type { PlanSchema } from '../planSchema.js';
 import {
@@ -206,6 +206,7 @@ export async function handleGenerateCommand(
   let roundTripContext: Awaited<ReturnType<typeof prepareWorkspaceRoundTrip>> = null;
   let generationError: unknown;
   let planSavePending = false;
+  let generatedPlanResult: PlanSchema | undefined;
   let planWatcher: ReturnType<typeof watchPlanFile> | undefined;
 
   await runWithHeadlessAdapterIfEnabled({
@@ -388,33 +389,7 @@ export async function handleGenerateCommand(
         await refreshBeforeRead();
         const updatedPlan = await savePlanFileAfterRun(currentPlanId, currentBaseDir, { config });
 
-        // Report generation result
-        const updatedPlanId = updatedPlan.id ?? currentPlanId;
-        if (isPlanPlanned(updatedPlan)) {
-          log(chalk.green(`✓ Plan ${updatedPlanId} is planned`));
-        } else if (detailsGainedPlanSections(parsedPlan.details, updatedPlan.details)) {
-          // The planner wrote the plan but did not mark it planned.
-          const planUuid = updatedPlan.uuid;
-          if (!planUuid) {
-            throw new Error(`Plan ${updatedPlanId} is missing a UUID`);
-          }
-          await withPlanAutoSync(currentPlanId, currentBaseDir, () =>
-            setPlanFieldAfterRun(planUuid, 'plan_generated_at', new Date().toISOString(), config)
-          );
-          log(
-            chalk.green(
-              `✓ Plan ${updatedPlanId} has new plan details; tim marked it planned because the planner did not`
-            )
-          );
-        } else if (updatedPlan.epic) {
-          log(chalk.green('✓ Plan was created as an epic'));
-        } else {
-          warn(
-            chalk.yellow(
-              `⚠️  Plan ${updatedPlanId} was not marked planned. Check the plan, and when it is complete, run \`tim set ${updatedPlanId} --planned\`.`
-            )
-          );
-        }
+        generatedPlanResult = updatedPlan;
       } catch (err) {
         generationError = err;
         error(err);
@@ -454,6 +429,11 @@ export async function handleGenerateCommand(
           } catch (err) {
             warn(`Failed to update workspace last used time: ${err as Error}`);
           }
+        }
+
+        // This is after the workspace sync, so that the result is at the bottom of the output.
+        if (generatedPlanResult) {
+          await reportGenerationResult(generatedPlanResult, currentBaseDir);
         }
 
         if (generationError) {
@@ -539,20 +519,26 @@ export async function handleGenerateCommand(
   }
 }
 
-const PLAN_SECTION_HEADING_PATTERNS: RegExp[] = [
-  /^## Implementation Guide\s*$/m,
-  /^## Acceptance Scenarios\s*$/m,
-];
-
 /**
- * Returns true when `after` contains an `## Implementation Guide` or
- * `## Acceptance Scenarios` heading that `before` did not contain.
+ * Logs the state of the plan after generation. Only the planner marks a plan as planned, because
+ * the user can end the session before the plan is complete.
  */
-export function detailsGainedPlanSections(before?: string, after?: string): boolean {
-  if (!after) {
-    return false;
+async function reportGenerationResult(plan: PlanSchema, baseDir: string): Promise<void> {
+  if (isPlanPlanned(plan)) {
+    log(chalk.green(`✓ Plan ${plan.id} is planned`));
+    return;
   }
-  return PLAN_SECTION_HEADING_PATTERNS.some(
-    (pattern) => pattern.test(after) && !pattern.test(before ?? '')
+  if (plan.epic) {
+    log(chalk.green('✓ Plan was created as an epic'));
+    return;
+  }
+
+  const { repository } = await resolveProjectContext(baseDir);
+  const allPlans = loadPlansFromDb(baseDir, repository.repositoryId).plans;
+  const noChildren = getChildPlans(plan.id, allPlans).length === 0;
+  warn(
+    chalk.yellow(
+      `⚠️  Plan ${plan.id} was not marked planned${noChildren ? ' and no child plans were created' : ''}. Check the plan, and when it is complete, run \`tim set ${plan.id} --planned\`.`
+    )
   );
 }

@@ -107,7 +107,7 @@ vi.mock('./plan_discovery.js', () => ({
   findLatestPlanFromDb: vi.fn(async () => null),
 }));
 
-import { detailsGainedPlanSections, handleGenerateCommand } from './generate.js';
+import { handleGenerateCommand } from './generate.js';
 import { resolveProjectContext } from '../plan_materialize.js';
 import { loadPlansFromDb } from '../plans_db.js';
 import { generateResearchPhaseInstructions } from '../prompt.js';
@@ -400,39 +400,19 @@ describe('handleGenerateCommand', () => {
     expect(setPlanFieldAfterRunSpy).not.toHaveBeenCalled();
   });
 
-  test('marks the plan planned when the details gained an implementation guide', async () => {
+  test('does not mark the plan planned when the details gained an implementation guide', async () => {
     const planPath = await createStubPlan(116);
 
     mockExecutorExecute.mockImplementationOnce(async () => {
       const plan = await readPlanFile(planPath);
-      plan.details =
-        'Test details\n\n## Implementation Guide\n\n1. Do it.\n\n## Acceptance Scenarios\n';
+      plan.details = 'Test details\n\n## Implementation Guide\n\n1. Do it.';
       await writePlanFile(planPath, plan);
-    });
-
-    const before = Date.now();
-    await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
-
-    expect(warnSpy).not.toHaveBeenCalled();
-    const logMessages = logSpy.mock.calls.map((args) => String(args[0]));
-    expect(logMessages.some((msg) => msg.includes('tim marked it planned'))).toBe(true);
-    expect(setPlanFieldAfterRunSpy).toHaveBeenCalledTimes(1);
-    const [planUuid, field, plannedAt] = setPlanFieldAfterRunSpy.mock.calls[0];
-    expect(planUuid).toBe((await readPlanFile(planPath)).uuid);
-    expect(field).toBe('plan_generated_at');
-    expect(Date.parse(plannedAt as string)).toBeGreaterThanOrEqual(before - 1000);
-    expect(plannedAt).toBe(new Date(plannedAt as string).toISOString());
-  });
-
-  test('does not mark the plan planned when the guide heading was already there', async () => {
-    const planPath = await createStubPlan(117, {
-      details: 'Test details\n\n## Implementation Guide\n\nOld guide',
     });
 
     await handleGenerateCommand(undefined, { plan: planPath }, buildCommand());
 
     const warnMessages = warnSpy.mock.calls.map((args) => String(args[0]));
-    expect(warnMessages.some((msg) => msg.includes('was not marked planned'))).toBe(true);
+    expect(warnMessages.some((msg) => msg.includes('no child plans were created'))).toBe(true);
     expect(setPlanFieldAfterRunSpy).not.toHaveBeenCalled();
   });
 
@@ -1298,29 +1278,5 @@ describe('blocking subissue prompts', () => {
     expect(prompt).toContain('### Discovered Issues');
     expect(prompt).toContain('tim add "Discovered Issue Title" --discovered-from 42');
     expect(prompt).toContain('## Discovered Issue: [Title]');
-  });
-});
-
-describe('detailsGainedPlanSections', () => {
-  test('returns true when an implementation guide heading is new', () => {
-    expect(detailsGainedPlanSections('Intro', 'Intro\n\n## Implementation Guide\n\nSteps')).toBe(
-      true
-    );
-  });
-
-  test('returns true when an acceptance scenarios heading is new', () => {
-    expect(detailsGainedPlanSections(undefined, '## Acceptance Scenarios\n\n### AS-1')).toBe(true);
-  });
-
-  test('returns false when the heading was already present', () => {
-    const details = '## Implementation Guide\n\nOld';
-    expect(detailsGainedPlanSections(details, `${details}\n\nMore`)).toBe(false);
-  });
-
-  test('returns false for missing details or headings that are not line-anchored or match case', () => {
-    expect(detailsGainedPlanSections('x', undefined)).toBe(false);
-    expect(detailsGainedPlanSections('', 'See the ## Implementation Guide below')).toBe(false);
-    expect(detailsGainedPlanSections('', '## implementation guide')).toBe(false);
-    expect(detailsGainedPlanSections('', '### Implementation Guide')).toBe(false);
   });
 });
