@@ -55,6 +55,8 @@ const createProjectSchema = z.intersection(
   z.object({
     name: optionalTrimmed,
     description: optionalTrimmed,
+    /** False disables the agent of a new or adopted project. */
+    projectAgent: z.boolean().optional(),
     /** Only for a runner host. The default is `required` with that host. */
     hostPolicy: hostPolicySchema.optional(),
   })
@@ -125,7 +127,14 @@ export const detectNewProject = command(
 /** Creates (or adopts or converts) a project. Refusals become 400 errors with the reason. */
 export const createProject = command(
   createProjectSchema,
-  async ({ hostId, hostPolicy, name, description, ...source }): Promise<CreatedProjectSummary> => {
+  async ({
+    hostId,
+    hostPolicy,
+    name,
+    description,
+    projectAgent,
+    ...source
+  }): Promise<CreatedProjectSummary> => {
     const { db, config } = await getServerContext();
     const result = await withAdminErrors(() =>
       createProjectFromRequest(db, config, getProjectHostSetupDeps(), {
@@ -133,6 +142,7 @@ export const createProject = command(
         hostId,
         name,
         description,
+        projectAgent,
         hostPolicy,
       })
     );

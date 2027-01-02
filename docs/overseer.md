@@ -24,13 +24,17 @@ The conversation follows new messages while you are near the bottom. Scroll up t
 
 ## Enable a project agent
 
-Open **Settings** of the project and turn on **Project Agent**. There you can also select the default agent and model and the [event categories](agent-conversations.md#routing). The values are in the project setting `projectAgent`:
+A new project has an enabled project agent. The opt-out is `--no-project-agent` on `tim project create`, `tim project adopt`, and `tim init`, the **Enable the project agent** checkbox of the New Project page, and `projectAgent: false` of `CreateTimProject`.
+
+tim also enables the agent when it makes a project as part of other work, for example for the first plan in a repository or for `tim workspace register`, and when a discovered project becomes user-created, also with **Adopt** in the web interface. These paths have no opt-out. Disable the agent in the project settings after that.
+
+Other projects keep their settings. To change the agent of an existing project, open **Settings** of the project and use **Project Agent**. There you can also select the default agent and model and the [event categories](agent-conversations.md#routing). The values are in the project setting `projectAgent`:
 
 ```json
 { "enabled": true, "provider": "codex", "model": null, "events": { "sessions": false } }
 ```
 
-Without a setting, the agent is disabled. A category without a value is selected.
+Without a setting, the agent is disabled. This is the case for user-created projects that existed before tim enabled the agent of new projects. A category without a value is selected.
 
 When you disable the agent, its processes stop, also during a turn, and it gets no messages or requests. Its history, notes, instructions, and the sessions that it started stay. See [disable](agent-conversations.md#disable).
 
@@ -40,7 +44,7 @@ When you disable the agent, its processes stop, also during a turn, and it gets 
 | ---------------- | ------------------------------------------------------------------------------------------- |
 | Provider         | Codex                                                                                       |
 | Model            | The default model of the provider: the one of the Codex configuration, or `opus` for Claude |
-| Project agent    | Disabled                                                                                    |
+| Project agent    | Enabled for a new project, disabled for a project without the setting                       |
 | Event categories | All selected                                                                                |
 | Idle stop        | 30 minutes after the last activity. You cannot change it                                    |
 

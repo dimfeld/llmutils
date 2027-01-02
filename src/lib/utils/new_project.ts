@@ -98,7 +98,12 @@ function buildSourceInput(form: NewProjectSourceForm): NewProjectSourceInput | n
 export function buildCreateRequest(
   detected: NewProjectSourceRequest,
   detection: Pick<NewProjectDetection, 'targetDirectory'>,
-  fields: { name: string; description: string; hostPolicy?: HostPolicy | null }
+  fields: {
+    name: string;
+    description: string;
+    projectAgent?: boolean;
+    hostPolicy?: HostPolicy | null;
+  }
 ): NewProjectCreateRequest {
   const { hostId } = detected;
   const base: NewProjectSourceInput =
@@ -115,6 +120,7 @@ export function buildCreateRequest(
     ...base,
     ...(name ? { name } : {}),
     ...(description ? { description } : {}),
+    ...(fields.projectAgent === false ? { projectAgent: false } : {}),
     ...(hostId ? { hostId, ...(fields.hostPolicy ? { hostPolicy: fields.hostPolicy } : {}) } : {}),
   };
 }

@@ -32,9 +32,13 @@ describe('project delete summary', () => {
     db = openDatabase(':memory:');
     project = getOrCreateProject(db, 'github.com__example__repo', {
       origin: 'created',
+      projectAgent: null,
       name: 'Repo',
     });
-    other = getOrCreateProject(db, 'github.com__example__other', { origin: 'created' });
+    other = getOrCreateProject(db, 'github.com__example__other', {
+      origin: 'created',
+      projectAgent: null,
+    });
   });
 
   afterEach(() => {

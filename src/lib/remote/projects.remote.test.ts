@@ -164,6 +164,19 @@ describe('projects remote functions', () => {
     expect(getPrimaryWorkspacePath(currentDb, project.id)).toBe(repo);
   });
 
+  test('create passes the project agent opt-out', async () => {
+    const result = await invokeCommand(createProject, {
+      source: 'directory',
+      path: path.join(tempRoot, 'quiet'),
+      create: true,
+      projectAgent: false,
+    });
+
+    expect(getProjectSetting(currentDb, result.projectId, 'projectAgent')).toEqual({
+      enabled: false,
+    });
+  });
+
   test('directory source with create makes the directory', async () => {
     const target = path.join(tempRoot, 'plain', 'kb');
 
@@ -395,6 +408,7 @@ describe('projects remote functions', () => {
     function makeProjectWithPlan(repositoryId: string, name: string | null) {
       const project = getOrCreateProject(currentDb, repositoryId, {
         origin: 'created',
+        projectAgent: null,
         ...(name ? { name } : {}),
       });
       upsertPlanInTransaction(currentDb, project.id, {

@@ -1321,7 +1321,7 @@ tim project create --server --url git@github.com:acme/app.git     # clone on thi
 tim project create --server --host-policy default --name "App"
 ```
 
-With `--server`, `tim project create` makes the project on the server. The project has a location on this host and no location on the server. Without `--server`, the command stops on a [remote host](#plan-data-on-a-remote-host) and shows `--server`, because the server would not have the project.
+With `--server`, `tim project create` makes the project on the server. The project has a location on this host and no location on the server. The new project has an enabled [project agent](agent-conversations.md#setting), unless you give `--no-project-agent`. A server that is older than this flag ignores it. Without `--server`, the command stops on a [remote host](#plan-data-on-a-remote-host) and shows `--server`, because the server would not have the project.
 
 1. The command checks the source on this machine.
 2. It asks the server to check the create. The server writes nothing.

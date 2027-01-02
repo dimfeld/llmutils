@@ -256,6 +256,7 @@ export function importFromJsonFiles(db: Database, configRoot: string): void {
       const repositoryData = repositories.get(repositoryId);
       const project = getOrCreateProject(db, repositoryId, {
         origin: 'created',
+        projectAgent: null,
         remoteUrl: repositoryData?.assignments?.repositoryRemoteUrl ?? null,
         lastGitRoot: repositoryData?.metadata?.lastGitRoot ?? null,
         externalConfigPath: repositoryData?.metadata?.externalConfigPath ?? null,
@@ -288,6 +289,7 @@ export function importFromJsonFiles(db: Database, configRoot: string): void {
         projectIds.get(repositoryId) ??
         getOrCreateProject(db, repositoryId, {
           origin: 'created',
+          projectAgent: null,
           remoteUrl: repositoryData.assignments?.repositoryRemoteUrl ?? null,
           lastGitRoot: repositoryData.metadata?.lastGitRoot ?? null,
           externalConfigPath: repositoryData.metadata?.externalConfigPath ?? null,

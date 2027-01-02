@@ -149,7 +149,12 @@ describe('refreshPlanData', () => {
     name: string | null = null,
     options: { uuid?: string; kind?: 'repository' | 'directory' } = {}
   ): Project {
-    const project = getOrCreateProject(db, repositoryId, { origin: 'created', name, ...options });
+    const project = getOrCreateProject(db, repositoryId, {
+      origin: 'created',
+      projectAgent: null,
+      name,
+      ...options,
+    });
     // `getOrCreateProject()` makes a name for a created project. These tests set it exactly.
     db.prepare('UPDATE project SET name = ? WHERE id = ?').run(name, project.id);
     return getProjectById(db, project.id)!;

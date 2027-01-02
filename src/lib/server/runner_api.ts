@@ -458,6 +458,7 @@ async function checkOrCreateProject(
       facts,
       name: body.name,
       description: body.description,
+      projectAgent: body.projectAgent,
       hostPolicy: toHostPolicy(body.hostPolicy?.mode ?? 'required', host.host_id),
     }
   );

@@ -32,6 +32,7 @@ describe('projects/[projectId]/settings/+page.server', () => {
     currentDb = openDatabase(path.join(tempDir, `${crypto.randomUUID()}-${DATABASE_FILENAME}`));
     projectId = getOrCreateProject(currentDb, 'repo-project-settings-page', {
       origin: 'created',
+      projectAgent: null,
       remoteUrl: 'https://example.com/repo-project-settings-page.git',
       lastGitRoot: '/tmp/repo-project-settings-page',
     }).id;

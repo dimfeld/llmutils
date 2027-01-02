@@ -65,6 +65,7 @@ describe('automatic agent actions', () => {
     config = { githubUsername: 'me' };
     project = getOrCreateProject(db, 'github.com__acme__app', {
       origin: 'created',
+      projectAgent: null,
       remoteUrl: 'git@github.com:acme/app.git',
     });
     const workspacePath = path.join(tempDir, 'app');

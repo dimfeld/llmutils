@@ -1,6 +1,13 @@
 import type { Database } from 'bun:sqlite';
 import { deleteProjectSetting, setProjectSetting } from '../db/project_settings.js';
-import { getProject, isProjectKind, isProjectOrigin, type Project } from '../db/project.js';
+import {
+  getProject,
+  isProjectKind,
+  isProjectOrigin,
+  type Project,
+  getProjectByUuid,
+  storeNewProjectAgentSetting,
+} from '../db/project.js';
 import { SQL_NOW_ISO_UTC } from '../db/sql_utils.js';
 import type { ApplyOperationOptions, BaseRevisions, ProjectRow } from './apply_types.js';
 import { applyArtifactOperationToDb } from './artifact_operations.js';
@@ -44,7 +51,10 @@ export function applyOperationInTransaction(
           `so an operation for project ${op.projectUuid} cannot use it`
       );
     }
-    upsertSyncedProject(db, {
+    // A promotion is a new user-created project. Snapshot merges do not come through here.
+    const promoted =
+      op.origin === 'created' && getProjectByUuid(db, op.projectUuid)?.origin === 'discovered';
+    const upserted = upsertSyncedProject(db, {
       uuid: op.projectUuid,
       repositoryId: op.repositoryId,
       remoteUrl: op.remoteUrl ?? null,
@@ -52,6 +62,7 @@ export function applyOperationInTransaction(
       highestPlanId: op.highestPlanId ?? 0,
       ...pickProjectMetadata(op),
     });
+    if (promoted) storeNewProjectAgentSetting(db, upserted.id, true);
     return undefined;
   }
 

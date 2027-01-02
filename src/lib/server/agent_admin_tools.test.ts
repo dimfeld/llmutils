@@ -150,11 +150,26 @@ describe('project and host tools of the overseer', () => {
     const [project] = listProjects(db);
     expect(created.text).toContain(`Notes (ID: ${project.id}, UUID: ${project.uuid})`);
     expect(fs.existsSync(path.join(directory, '.git'))).toBe(false);
-    expect(getProjectAgentSettings(db, project.id).enabled).toBeFalsy();
+    expect(getProjectAgentSettings(db, project.id).enabled).toBe(true);
 
     const plan = await agent.request('CreateTimPlan', { project: project.uuid, title: 'First' });
     expect(plan.text).toContain('The plan was created');
     expect(getPlansByProject(db, project.id).map((row) => row.title)).toEqual(['First']);
+  });
+
+  test('creates a directory project without an agent', async () => {
+    const { agent } = await working();
+
+    const created = await agent.request('CreateTimProject', {
+      source: 'directory',
+      path: path.join(tempDir, 'quiet'),
+      create: true,
+      projectAgent: false,
+    });
+
+    expect(created).toMatchObject({ ok: true });
+    const [project] = listProjects(db);
+    expect(getProjectAgentSettings(db, project.id).enabled).toBe(false);
   });
 
   test('changes metadata and the archive state, and refuses an ambiguous reference', async () => {

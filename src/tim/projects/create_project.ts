@@ -19,6 +19,7 @@ import {
   getProjectByName,
   getProjectNameUsername,
   pickUniqueProjectName,
+  storeNewProjectAgentSetting,
   updateProject,
   type Project,
   type ProjectKind,
@@ -89,7 +90,12 @@ export interface ProjectDetection {
   problems: string[];
 }
 
-export type CreateProjectInput = ProjectSourceInput & { name?: string; description?: string };
+export type CreateProjectInput = ProjectSourceInput & {
+  name?: string;
+  description?: string;
+  /** False disables the agent of a new or adopted project. */
+  projectAgent?: boolean;
+};
 
 export interface CreatedProjectResult {
   project: Project;
@@ -497,6 +503,8 @@ export interface CreatedProjectRecordInput {
   name: string;
   /** Undefined keeps the description of an existing project. */
   description?: string;
+  /** False disables the agent. A stored setting of an existing project stays. */
+  projectAgent?: boolean;
 }
 
 /**
@@ -512,6 +520,10 @@ export async function writeCreatedProjectRecord(
   let project: Project;
   if (input.existingProjectId !== undefined) {
     project = getProjectById(db, input.existingProjectId)!;
+    // Before the update, because the promotion of the update enables an agent with no setting.
+    if (input.projectAgent === false && project.origin === 'discovered') {
+      storeNewProjectAgentSetting(db, project.id, false);
+    }
   } else {
     const uuid = crypto.randomUUID();
     project = getOrCreateProject(db, input.repositoryId ?? localRepositoryIdForUuid(uuid), {
@@ -520,6 +532,7 @@ export async function writeCreatedProjectRecord(
       kind,
       name,
       remoteUrl: input.remoteUrl,
+      projectAgent: input.projectAgent,
     });
   }
   await writeProjectUpdate(db, config, project.uuid, {
@@ -584,7 +597,10 @@ export async function createProject(
         `${target} now belongs to project ${identity.repositoryId}.`
       );
     }
-    existingProjectId = getOrCreateProjectForIdentity(db, identity, { origin: 'created' }).id;
+    existingProjectId = getOrCreateProjectForIdentity(db, identity, {
+      origin: 'created',
+      projectAgent: input.projectAgent,
+    }).id;
   }
 
   const project = await writeCreatedProjectRecord(db, config, {
@@ -594,6 +610,7 @@ export async function createProject(
     kind: detection.kind,
     name,
     description: input.description,
+    projectAgent: input.projectAgent,
   });
   updateProject(db, project.id, { lastGitRoot: target });
   setPrimaryWorkspace(db, project.id, target);

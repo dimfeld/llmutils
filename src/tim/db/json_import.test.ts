@@ -7,6 +7,7 @@ import { DATABASE_FILENAME, openDatabase } from './database.js';
 import { importFromJsonFiles, markImportCompleted, shouldRunImport } from './json_import.js';
 import { getPermissions } from './permission.js';
 import { getOrCreateProject, getProject, updateProject } from './project.js';
+import { getProjectSetting } from './project_settings.js';
 import { getWorkspaceByPath, getWorkspaceIssues } from './workspace.js';
 
 async function createTempDir(prefix: string): Promise<string> {
@@ -101,6 +102,8 @@ describe('tim db/json_import', () => {
     expect(project?.external_config_path).toBe('/repo/.tim');
     expect(project?.external_tasks_dir).toBe('/repo/tasks');
     expect(project?.remote_label).toBe('github.com/example/test-repo-1');
+    // An imported project exists already, so it does not get the agent default of a new one.
+    expect(getProjectSetting(db, project!.id, 'projectAgent')).toBeNull();
 
     const workspace = getWorkspaceByPath(db, workspacePath);
     expect(workspace).not.toBeNull();

@@ -208,7 +208,7 @@ function createRequest(
   source: ProjectSourceInput['source'],
   facts: SourceFacts,
   mode: RunnerHostPolicyMode,
-  options: Pick<ProjectCreateOptions, 'name' | 'description'>
+  options: Pick<ProjectCreateOptions, 'name' | 'description' | 'projectAgent'>
 ): Omit<ProjectCreateRequest, 'check'> {
   return {
     source,
@@ -219,6 +219,7 @@ function createRequest(
     path: facts.targetDirectory,
     name: options.name,
     description: options.description,
+    projectAgent: options.projectAgent,
     hostPolicy: { mode },
   };
 }

@@ -471,6 +471,10 @@ export const createProjectArgumentsSchema = z
     create: z.boolean().optional().describe('Only for directory: create it when it does not exist'),
     name: shortText.optional(),
     description: z.string().trim().max(10_000).optional(),
+    projectAgent: z
+      .boolean()
+      .optional()
+      .describe('Enable the project agent of a new or adopted project. Default: true'),
     host: hostReferenceSchema
       .optional()
       .describe('Host ID or name of a runner host. Without it, the project is on the server'),
@@ -699,7 +703,7 @@ const ADMIN_TOOLS: readonly SessionManagementToolDefinition[] = [
   {
     name: 'CreateTimProject',
     description:
-      'Create a tim project on the server or on a runner host. The new project has no project agent.',
+      'Create a tim project on the server or on a runner host. The new project has an enabled project agent, unless `projectAgent` is false.',
     schema: createProjectArgumentsSchema,
   },
   {

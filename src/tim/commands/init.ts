@@ -16,12 +16,16 @@ import { recordWorkspace } from '../db/workspace.js';
 import { getWorkspaceInfoByPath } from '../workspace/workspace_info.js';
 import { generateAlphanumericId } from '../id_utils.js';
 import { loadEffectiveConfig } from '../configLoader.js';
+import { getPlanServer } from '../plan_server/mode.js';
 import { ensureProjectForWorkspace } from '../plan_server/project.js';
+import { getProjectAgentSettings } from '../project_agent/load.js';
 
 interface InitOptions {
   force?: boolean;
   minimal?: boolean;
   yes?: boolean;
+  /** False with `--no-project-agent`. */
+  projectAgent?: boolean;
 }
 
 export async function handleInitCommand(options: InitOptions, _command: any) {
@@ -89,7 +93,7 @@ export async function handleInitCommand(options: InitOptions, _command: any) {
     // Update .gitignore
     await updateGitignore(gitRoot);
 
-    await registerPrimaryWorkspace(gitRoot);
+    await registerPrimaryWorkspace(gitRoot, options.projectAgent);
 
     // Show success message with next steps
     log(chalk.green('\n✓ Initialization complete!'));
@@ -106,7 +110,7 @@ export async function handleInitCommand(options: InitOptions, _command: any) {
   }
 }
 
-async function registerPrimaryWorkspace(gitRoot: string): Promise<void> {
+async function registerPrimaryWorkspace(gitRoot: string, projectAgent?: boolean): Promise<void> {
   const identity = await getRepositoryIdentity({ cwd: gitRoot });
   // Read the workspace before the project write: for a repository without a remote, the project
   // write already records the primary workspace row.
@@ -115,7 +119,24 @@ async function registerPrimaryWorkspace(gitRoot: string): Promise<void> {
   // With a remote, this creates or promotes the remote-based project. Without a remote, it creates
   // a `local__<uuid>` project (kind `repository`) with the Git root as primary workspace.
   const db = getDatabase();
-  const project = await ensureProjectForWorkspace(db, await loadEffectiveConfig(), identity);
+  const project = await ensureProjectForWorkspace(db, await loadEffectiveConfig(), identity, {
+    projectAgent,
+  });
+  if (projectAgent === false) {
+    if (getPlanServer(db)) {
+      log(
+        chalk.yellow(
+          '--no-project-agent has no effect: the tim server holds the project settings. Change the project agent there.'
+        )
+      );
+    } else if (getProjectAgentSettings(db, project.id).enabled) {
+      log(
+        chalk.yellow(
+          '--no-project-agent has no effect on an existing project. Change the project agent in the project settings.'
+        )
+      );
+    }
+  }
 
   if (existing?.workspaceType === 'primary') {
     log(chalk.green('✓ Primary workspace already registered:'), identity.gitRoot);

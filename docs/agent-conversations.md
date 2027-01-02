@@ -16,7 +16,7 @@ The user cannot rename, close, or delete a conversation. A conversation is archi
 
 ## Project agents
 
-The user enables a project agent in the settings of the project. The project has one agent identity (`getOrCreateProjectAgent()`), and the title of its main conversation is the project name with `agent`.
+A new project has an enabled agent, and the user can enable or disable the agent in the settings of the project. The project has one agent identity (`getOrCreateProjectAgent()`), and the title of its main conversation is the project name with `agent`.
 
 ### Setting
 
@@ -27,6 +27,7 @@ The project setting `projectAgent` (`src/tim/project_agent/settings.ts`) is the 
 ```
 
 - A missing or invalid value means: disabled, Codex with its default model, and every event selected.
+- A project that becomes user-created gets a stored `{ "enabled": true }`, or `{ "enabled": false }` with an opt-out. This applies to a new row and to a promotion of a `discovered` row. A stored value stays. See [the project metadata rules](database.md#project-metadata).
 - A write through the web server checks the provider and model. A read does not, so a stored value stays readable.
 - `events` holds the selection of the user for each [event category](#routing). A category without a value is selected.
 - The setting is synced like the other project settings, so runners see it. It has no paths, history, or notes. Notes, conversations, and processes stay on the server.

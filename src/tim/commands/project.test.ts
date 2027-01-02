@@ -132,6 +132,21 @@ describe('tim project commands in a directory with no project', () => {
       expect(text).toContain(`Primary workspace: ${repo}`);
     });
 
+    test('--no-project-agent stores a disabled agent', async () => {
+      const notes = path.join(tempRoot, 'notes');
+
+      await handleProjectCreateCommand(
+        notes,
+        { directory: true, createDir: true, yes: true, projectAgent: false },
+        command
+      );
+
+      const [project] = listProjects(getDatabase());
+      expect(getProjectSetting(getDatabase(), project.id, 'projectAgent')).toEqual({
+        enabled: false,
+      });
+    });
+
     test('--yes creates a directory project and makes the directory', async () => {
       const notes = path.join(tempRoot, 'notes');
 

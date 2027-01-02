@@ -226,7 +226,7 @@ Only the overseer has these tools. The server verifies on each call that the cal
 
 - A project is named by its UUID, ID, name, or repository ID. A reference that matches more than one project is refused, and the error lists the candidates.
 - A host is named by its ID or name.
-- A new project has no project agent. The tools cannot change the [settings](web-interface.md#available-settings) of a project. `CreateTimProject` can set the host policy, but only for a project on a runner host.
+- A new project has an enabled project agent, unless `CreateTimProject` gets `projectAgent: false`. The tools cannot change the [settings](web-interface.md#available-settings) of an existing project. `CreateTimProject` can set the host policy, but only for a project on a runner host.
 - `AddTimHost` never returns the enrollment token, because the result goes into the model transcript. The user opens the Hosts page and selects **New token** on the host. tim shows the token and the configure command one time. Only a host that never connected can get a new token.
 - `DeleteTimProject`, `RevokeTimHost`, and `RemoveTimHost` only create an [approval card](agent-conversations.md#approvals). The card of a project shows the counts of the records that the delete removes. A change of the target or of a count before the decision makes the approval stale. Thus, when work in the project adds a plan or a job while the card waits, the agent must propose the delete again.
 - `RemoveTimHost` refuses the host of a managed machine that is not destroyed, and creates no card. `RevokeTimHost` can propose to revoke it, with [permanent effects](runner.md#difference-from-ephemeral-hosts) that the card does not show.

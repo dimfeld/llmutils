@@ -45,6 +45,8 @@ export const projectCreateRequestSchema = z.object({
   name: z.string().optional(),
   description: z.string().optional(),
   hostPolicy: z.strictObject({ mode: runnerHostPolicyModeSchema }).optional(),
+  /** False disables the agent of a new or adopted project. */
+  projectAgent: z.boolean().optional(),
   /** Only finds what the create would do, and writes nothing. */
   check: z.boolean().optional(),
 });

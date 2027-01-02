@@ -21,7 +21,7 @@ import {
 import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectById } from '$tim/db/project.js';
 import { readLatestProofRun } from '$tim/db/proof_run.js';
-import { writePlanCreate } from '$tim/sync/write_router.js';
+import { writePlanCreate, writePlanSetScalar } from '$tim/sync/write_router.js';
 
 import { resetLaunchLockState } from '../launch_lock.js';
 import { launchStandardAction } from '../plan_launch.js';
@@ -72,6 +72,16 @@ vi.mock('../init.js', () => ({
 }));
 
 const plan = () => getPlanByUuid(fixture.guest.db, planUuid)!;
+
+/** `tim generate` does not mark a plan as planned, and `agent` needs this. */
+async function markPlanned(): Promise<void> {
+  const { db, projectId } = fixture.guest;
+  await writePlanSetScalar(db, SERVER_CONFIG, getProjectById(db, projectId)!.uuid, {
+    planUuid,
+    field: 'plan_generated_at',
+    value: new Date().toISOString(),
+  });
+}
 const status = (requestId: string) => getManagedPlanLaunchStatus(fixture.guest.db, requestId)!;
 
 /** The output of the `tim` processes on the machine, for a failed test. */
@@ -219,8 +229,8 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
     const { db } = fixture.guest;
     const generate = await run('generate');
     expect(plan().details).toContain('## Implementation Guide');
-    expect(plan().plan_generated_at).not.toBeNull();
     await waitForRelease(generate);
+    await markPlanned();
 
     const agent = await run('agent');
     expect(plan().status).toBe('needs_review');
@@ -275,6 +285,7 @@ describe.skipIf(process.platform !== 'linux')('managed plan actions', { timeout:
     const origin = path.join(directory, 'remotes/owner/repo.git');
     const hook = path.join(origin, 'hooks/pre-receive');
     await waitForRelease(await run('generate'));
+    await markPlanned();
     await writeExecutable(hook, '#!/bin/sh\necho "push is not permitted" >&2\nexit 1\n');
     const overview = () =>
       getManagedOverview({

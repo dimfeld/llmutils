@@ -3,11 +3,13 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { deriveProjectNameFromRepositoryId } from '../../common/project_display.js';
 import type { RepositoryIdentity } from '../assignments/workspace_identifier.js';
+import { PROJECT_AGENT_SETTING_KEY } from '../project_agent/settings.js';
 import {
   findDirectoryProjectForPath,
   findLocalProjectByWorkspacePath,
   localRepositoryIdForUuid,
 } from './project_location.js';
+import { getProjectSetting, setProjectSetting } from './project_settings.js';
 import { SQL_NOW_ISO_UTC } from './sql_utils.js';
 import { getWorkspaceByPath, recordWorkspace } from './workspace.js';
 
@@ -60,6 +62,11 @@ export interface CreateProjectOptions {
   externalTasksDir?: string | null;
   remoteLabel?: string | null;
   highestPlanId?: number;
+  /**
+   * The `projectAgent` setting to store when the row becomes user-created (a new `created` row, or
+   * a promotion). Default `true`. `null` stores nothing, for an import of existing projects.
+   */
+  projectAgent?: boolean | null;
 }
 
 export interface UpdateProjectOptions {
@@ -160,6 +167,20 @@ export function assignUniqueProjectName(db: Database, projectId: number): void {
   );
 }
 
+/**
+ * Stores the `projectAgent` setting of a project that becomes user-created. A stored value stays.
+ * This writes no sync operation: readers of the setting use only the `project_setting` table.
+ */
+export function storeNewProjectAgentSetting(
+  db: Database,
+  projectId: number,
+  enabled: boolean
+): void {
+  if (getProjectSetting(db, projectId, PROJECT_AGENT_SETTING_KEY) === null) {
+    setProjectSetting(db, projectId, PROJECT_AGENT_SETTING_KEY, { enabled });
+  }
+}
+
 export function getOrCreateProject(
   db: Database,
   repositoryId: string,
@@ -172,7 +193,8 @@ export function getOrCreateProject(
     throw new Error(`Invalid project kind: ${String(options.kind)}`);
   }
 
-  // The other options apply only to the insert. For an existing row, only the origin can change.
+  // The other options apply only to the insert. For an existing row, only the origin can change,
+  // and a promotion stores the project agent setting.
   const createOrGet = db.transaction(
     (repoId: string, createOptions: CreateProjectOptions): Project => {
       const inserted =
@@ -213,6 +235,14 @@ export function getOrCreateProject(
       let project = getProject(db, repoId);
       if (!project) {
         throw new Error(`Failed to create or fetch project for repository ${repoId}`);
+      }
+
+      if (
+        createOptions.origin === 'created' &&
+        createOptions.projectAgent !== null &&
+        (inserted || project.origin === 'discovered')
+      ) {
+        storeNewProjectAgentSetting(db, project.id, createOptions.projectAgent ?? true);
       }
 
       // A new created row gets a name. A promoted row gets a name if it has none.

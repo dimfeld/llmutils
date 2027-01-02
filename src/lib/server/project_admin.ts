@@ -36,6 +36,8 @@ export interface CreateProjectRequest {
   hostId?: string;
   name?: string;
   description?: string;
+  /** False disables the agent of a new or adopted project. */
+  projectAgent?: boolean;
   /** Only for a runner host. The default is `required` with that host. */
   hostPolicy?: HostPolicy;
 }
@@ -79,7 +81,7 @@ export async function createProjectFromRequest(
   db: Database,
   config: TimConfig,
   deps: ProjectHostSetupDeps,
-  { source, hostId, name, description, hostPolicy }: CreateProjectRequest
+  { source, hostId, name, description, projectAgent, hostPolicy }: CreateProjectRequest
 ): Promise<{ project: Project; action: Exclude<ProjectCreateAction, 'refuse'> }> {
   return withCreateRefusals(async () => {
     if (resolveLaunchHostRow(db, deps.hub, hostId).kind === 'server') {
@@ -88,13 +90,14 @@ export async function createProjectFromRequest(
           'A host policy can be set here only for a project on a runner host.'
         );
       }
-      return createProjectOnServer(db, config, { ...source, name, description });
+      return createProjectOnServer(db, config, { ...source, name, description, projectAgent });
     }
     return createProjectOnHost(db, config, deps, {
       hostId: hostId!,
       source,
       name,
       description,
+      projectAgent,
       hostPolicy: hostPolicy ?? { mode: 'required', hostId: hostId! },
     });
   });

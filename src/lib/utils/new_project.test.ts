@@ -100,6 +100,18 @@ describe('buildDetectRequest', () => {
 });
 
 describe('buildCreateRequest', () => {
+  test('sends the project agent choice only for an opt-out', () => {
+    const build = (projectAgent: boolean) =>
+      buildCreateRequest(
+        { source: 'local', path: '/repo' },
+        { targetDirectory: '/repo' },
+        { name: 'A', description: '', projectAgent }
+      );
+
+    expect(build(true)).not.toHaveProperty('projectAgent');
+    expect(build(false)).toMatchObject({ projectAgent: false });
+  });
+
   test('pins the Git URL clone target to the detected directory', () => {
     expect(
       buildCreateRequest(

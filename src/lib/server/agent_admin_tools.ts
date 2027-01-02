@@ -74,6 +74,7 @@ export class AgentAdminTools {
       hostId: host?.host_id,
       name: args.name,
       description: args.description || undefined,
+      projectAgent: args.projectAgent,
       hostPolicy:
         !args.hostPolicy || !host
           ? undefined

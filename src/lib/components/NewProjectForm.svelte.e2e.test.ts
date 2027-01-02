@@ -125,6 +125,26 @@ describe('NewProjectForm', () => {
     });
   });
 
+  test('the project agent is on by default, and the user can turn it off', async () => {
+    vi.mocked(detectNewProject).mockResolvedValue(detection() as never);
+    vi.mocked(createProject).mockResolvedValue({
+      projectId: 12,
+      displayName: 'App',
+      action: 'create',
+    } as never);
+    render(NewProjectForm);
+
+    await detectLocal('/src/app');
+    const checkbox = page.getByRole('checkbox', { name: 'Enable the project agent' });
+    await expect.element(checkbox).toBeChecked();
+    await checkbox.click();
+    await createButton.click();
+
+    await vi.waitFor(() => {
+      expect(createProject).toHaveBeenCalledWith(expect.objectContaining({ projectAgent: false }));
+    });
+  });
+
   test('a blocking problem disables the create and links to the existing project', async () => {
     vi.mocked(detectNewProject).mockResolvedValue(
       detection({

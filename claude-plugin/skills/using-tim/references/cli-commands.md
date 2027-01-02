@@ -701,6 +701,7 @@ tim init                               # Interactive
 tim init --yes                         # Use defaults
 tim init --minimal                     # Minimal config
 tim init --force                       # Overwrite existing
+tim init --no-project-agent            # Create a new project with its project agent off (default: on)
 ```
 
 ### tim shell

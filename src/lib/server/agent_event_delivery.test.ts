@@ -97,6 +97,7 @@ describe('AgentEventDelivery', () => {
     runMigrations(db);
     project = getOrCreateProject(db, constructGitHubRepositoryId('acme', 'app'), {
       origin: 'created',
+      projectAgent: null,
     });
     launches = [];
     connectionCount = 0;

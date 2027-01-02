@@ -1349,7 +1349,10 @@ describe('AgentConversationService', () => {
     });
 
     test('refuses a task of a disabled project agent', async () => {
-      const project = getOrCreateProject(db, 'github.com/acme/app', { origin: 'created' });
+      const project = getOrCreateProject(db, 'github.com/acme/app', {
+        origin: 'created',
+        projectAgent: null,
+      });
       const task = createTaskConversation(db, getOrCreateProjectAgent(db, project.uuid).id, {
         title: 'New task',
         provider: 'codex',

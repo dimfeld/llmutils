@@ -13,10 +13,13 @@ import {
   type Project,
 } from '../db/project.js';
 import { isLocalRepositoryId } from '../db/project_location.js';
+import { getProjectSetting } from '../db/project_settings.js';
 import { getPrimaryWorkspacePath } from '../db/workspace.js';
+import { PROJECT_AGENT_SETTING_KEY } from '../project_agent/settings.js';
 import { getProjectDeleteSummary, type ProjectDeleteSummary } from '../sync/project_delete.js';
 import {
   writeProjectDelete,
+  writeProjectSettingSet,
   writeProjectUpdate,
   type ProjectUpdateFields,
 } from '../sync/write_router.js';
@@ -146,6 +149,8 @@ function defaultProjectBaseName(db: Database, project: Project): string {
 export interface AdoptProjectInput {
   /** The name to use. When absent, a project with no name gets a unique default name. */
   name?: string;
+  /** False disables the agent. A stored setting of the project stays. */
+  projectAgent?: boolean;
 }
 
 /**
@@ -171,6 +176,21 @@ export async function adoptProject(
     }
   } else if (!project.name) {
     fields.name = pickUniqueProjectName(db, defaultProjectBaseName(db, project), project.id);
+  }
+
+  // The promotion enables an agent with no setting, so the opt-out goes first.
+  if (
+    input.projectAgent === false &&
+    getProjectSetting(db, project.id, PROJECT_AGENT_SETTING_KEY) === null
+  ) {
+    await writeProjectSettingSet(
+      db,
+      config,
+      project.id,
+      PROJECT_AGENT_SETTING_KEY,
+      { enabled: false },
+      'latest'
+    );
   }
 
   return applyProjectUpdate(db, config, project, fields);

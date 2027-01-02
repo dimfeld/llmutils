@@ -275,7 +275,10 @@ Interactive `tim init` asks for the agent quality level, development workflow, a
 dependency install command. It suggests the install command from the project lockfile
 or `package.json` package manager. The command is saved in `lifecycle.commands` when
 provided. Init also registers the current checkout as the primary workspace, also when the
-repository has no origin remote, and marks the project as user-created.
+repository has no origin remote, and marks the project as user-created. A new project has an
+enabled [project agent](#project-agents). Use `tim init --no-project-agent` to create it with the
+agent off. The flag does not change an existing project. With a plan server, `tim init` creates no
+project on the server, so the flag has no effect.
 
 ### Create a Project
 
@@ -304,6 +307,8 @@ Rules for existing projects:
 - Project names are unique (case-insensitive). tim refuses a `--name` that another project uses. When you give no name, the suggested name does not collide with other names.
 
 tim checks all of this before it clones, creates a directory, or writes to the database.
+
+A new project has an enabled [project agent](#project-agents). To turn it off, use `tim project create --no-project-agent` (also with `--server`), or clear **Enable the project agent** on the New Project page. The same applies when the create adopts a discovered project. A stored `projectAgent` setting stays. Projects that existed before this default keep their settings, so an agent that was off stays off.
 
 In the web interface, select **+** below the project list in the sidebar (or **New project** in the project switcher on a small screen, or on the **Settings → Projects** page). Choose the source and enter the path or the Git URL, then select **Check**. The page shows the detected values and any problems. Edit the name and the description, and select **Create project**. The same rules apply. A clone can take some time; the page shows that it is busy. After the create, the page opens the Sessions tab of the new project, and the project shows in the sidebar also when it has no plans.
 
@@ -379,7 +384,7 @@ tim project host-policy app default --provider sprites   # use managed machines
 tim project host-policy notes any               # clear it
 tim project archive notes              # hide the project in lists and launch choices
 tim project unarchive notes
-tim project adopt 42 --name "Scratch"  # make a discovered project user-created
+tim project adopt 42 --name "Scratch"  # make a discovered project user-created, with its agent on (--no-project-agent: off)
 tim project delete notes               # shows what it removes, then asks
 ```
 
@@ -829,7 +834,7 @@ An agent can start at most three sessions in one turn without your approval. For
 
 ### Project agents
 
-You can also enable one agent for each project, in **Settings** of the project. It gets an **Agent** tab with the same conversation view and instructions editor as the overseer. Its session tools show only its project. It runs on the web server: in the primary workspace of the project when the server has one, or else in its own directory. Its memory and instructions are in `~/.config/tim/agents/projects/<project UUID>`, never in the checkout.
+Each project can have its own agent. It is on by default for a new project (see [Create a Project](#create-a-project)). For other projects, enable it in **Settings** of the project. The agent gets an **Agent** tab with the same conversation view and instructions editor as the overseer. Its session tools show only its project. It runs on the web server: in the primary workspace of the project when the server has one, or else in its own directory. Its memory and instructions are in `~/.config/tim/agents/projects/<project UUID>`, never in the checkout.
 
 The settings have the default agent and model, and the event categories of the agent. The agents get [reports about events](docs/agent-conversations.md#events): the results and prompts of sessions and actions, PR changes (ready to merge, reviews and requested changes, merge conflicts, CI failures and recoveries), Boardflow and other inbox items, scheduled task results, proposals, and `tim correct` reports. A sleeping agent wakes up for a report. An event of a project goes to its agent when the agent is enabled, and otherwise to the overseer. You select the categories of the overseer on its page. An event of a category that its agent does not select gives no report. A project agent can escalate an important event to the overseer. A report never answers a prompt. From a report about something that the agent did not start, an agent can start at most one PR fix or CI fix (or delegate one request) without a message from you. It does not do this when the shepherd bot, draft preparation, or other work already owns the PR. When you disable the agent, its processes stop, also during a turn. Its history, notes, and instructions stay, and other sessions that it started continue. See [project agents](docs/agent-conversations.md#project-agents).
 

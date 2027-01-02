@@ -37,6 +37,7 @@ describe('project settings remote actions', () => {
     currentConfig = {} as TimConfig;
     projectId = getOrCreateProject(currentDb, 'repo-project-settings-remote', {
       origin: 'created',
+      projectAgent: null,
       remoteUrl: 'https://example.com/repo-project-settings-remote.git',
       lastGitRoot: '/tmp/repo-project-settings-remote',
     }).id;

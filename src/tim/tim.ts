@@ -368,6 +368,10 @@ program
   .option('--force', 'Overwrite existing configuration file if it exists')
   .option('--minimal', 'Create a minimal configuration with only essential settings')
   .option('-y, --yes', 'Use default values without prompting')
+  .option(
+    '--no-project-agent',
+    'Do not enable the agent of a new project. Existing projects and projects of a plan server keep their settings'
+  )
   .action(async (options, command) => {
     const { handleInitCommand } = await import('./commands/init.js');
     await handleInitCommand(options, command).catch(handleCommandError);
@@ -1351,6 +1355,7 @@ projectCommand
   .option('--create-dir', 'With --directory: create the directory when it does not exist')
   .option('--name <name>', 'The project name (default: the suggested name)')
   .option('--description <text>', 'A description of the project')
+  .option('--no-project-agent', 'Do not enable the agent of a new or adopted project')
   .option('--host-policy <mode>', 'Where chats run: any, default, or required')
   .option('--host <host>', 'The host ID or name for the default or required policy')
   .option(
@@ -1424,6 +1429,7 @@ projectCommand
   .command('adopt <project>')
   .description('Make a discovered project a user-created project')
   .option('--name <name>', 'The project name (default: a name derived from the project)')
+  .option('--no-project-agent', 'Do not enable the project agent')
   .action(async (projectRef, options, command) => {
     const { handleProjectAdoptCommand } = await import('./commands/project.js');
     await handleProjectAdoptCommand(projectRef, options, command).catch(handleCommandError);

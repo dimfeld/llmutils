@@ -161,6 +161,15 @@ describe('tim project commands on a runner machine', () => {
     });
   });
 
+  test('create --server passes --no-project-agent to the server', async () => {
+    vi.mocked(promptConfirm).mockResolvedValue(true);
+
+    await create('notes', { directory: true, createDir: true, projectAgent: false });
+
+    const [project] = listProjects(serverDb);
+    expect(getProjectSetting(serverDb, project.id, 'projectAgent')).toEqual({ enabled: false });
+  });
+
   describe('location add', () => {
     test('records the Git root of the current directory after a confirmation', async () => {
       const app = addServerProject(APP_ID, 'App');

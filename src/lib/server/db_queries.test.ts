@@ -55,11 +55,13 @@ describe('lib/server/db_queries', () => {
 
     projectId = getOrCreateProject(db, 'repo-web-1', {
       origin: 'created',
+      projectAgent: null,
       remoteUrl: 'https://example.com/repo-web-1.git',
       lastGitRoot: '/tmp/repo-web-1',
     }).id;
     otherProjectId = getOrCreateProject(db, 'repo-web-2', {
       origin: 'created',
+      projectAgent: null,
       remoteUrl: 'https://example.com/repo-web-2.git',
       lastGitRoot: '/tmp/repo-web-2',
     }).id;

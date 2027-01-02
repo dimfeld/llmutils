@@ -361,6 +361,8 @@ export async function handleProjectArchiveCommand(
 
 export interface ProjectAdoptOptions {
   name?: string;
+  /** False with `--no-project-agent`. */
+  projectAgent?: boolean;
 }
 
 /** Makes a discovered project user-created. */
@@ -375,7 +377,10 @@ export async function handleProjectAdoptCommand(
     return;
   }
   const config = await loadConfigForCommand(command);
-  const adopted = await adoptProject(getDatabase(), config, project, { name: options.name });
+  const adopted = await adoptProject(getDatabase(), config, project, {
+    name: options.name,
+    projectAgent: options.projectAgent,
+  });
   log(chalk.green(`Adopted project ${describeProject(adopted)}`));
 }
 
@@ -518,6 +523,7 @@ export async function handleProjectCreateCommand(
     ...source,
     name: options.name,
     description: options.description,
+    projectAgent: options.projectAgent,
   });
   if (hostPolicy) {
     await setProjectHostPolicy(db, config, result.project.id, hostPolicy);

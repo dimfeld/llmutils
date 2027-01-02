@@ -131,12 +131,16 @@ export async function reservePlanIds(
 export async function ensureProjectForWorkspace(
   db: Database,
   config: TimConfig,
-  identity: RepositoryIdentity
+  identity: RepositoryIdentity,
+  { projectAgent }: { projectAgent?: boolean } = {}
 ): Promise<Project> {
   if (getPlanServer(db)) {
     return getOrCreateProjectForIdentity(db, identity, { origin: 'discovered' });
   }
-  const project = getOrCreateProjectForIdentity(db, identity, { origin: 'created' });
+  const project = getOrCreateProjectForIdentity(db, identity, {
+    origin: 'created',
+    projectAgent,
+  });
   await writeProjectUpsert(db, config, {
     projectUuid: project.uuid,
     repositoryId: project.repository_id,

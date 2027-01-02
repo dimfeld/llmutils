@@ -108,8 +108,8 @@ describe.each(['chat', 'generate'] as const)('plan save of tim %s', (name) => {
     expect(plan.note).toBe('User note');
     expect(plan.details).toContain('First paragraph (user)');
     expect(plan.details).toContain('## Implementation Guide');
-    // Only generate marks the plan as planned.
-    expect(Boolean(plan.planGeneratedAt)).toBe(name === 'generate');
+    // No session command marks the plan as planned.
+    expect(plan.planGeneratedAt).toBeUndefined();
   });
 
   test('on a remote host, keeps a change of the server', async () => {

@@ -16,6 +16,8 @@ export interface ProjectCreateOptions {
   host?: string;
   /** Create the project on the tim server of the runner config. */
   server?: boolean;
+  /** False with `--no-project-agent`. */
+  projectAgent?: boolean;
   yes?: boolean;
 }
 

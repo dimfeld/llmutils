@@ -96,6 +96,7 @@
   let step = $derived(detection ? 2 : 1);
   let name = $state('');
   let description = $state('');
+  let projectAgent = $state(true);
   /** The clone target in step 2. A change needs a new detection before the create. */
   let confirmCloneTarget = $state('');
   /** Null for a project on the server. */
@@ -161,6 +162,7 @@
       const result = await runDetection(detectRequest);
       name = result.suggestedName;
       description = '';
+      projectAgent = true;
       hostPolicy = defaultHostPolicy(hostId);
       createError = null;
     } catch (err) {
@@ -201,7 +203,12 @@
     createError = null;
     try {
       const result = await createProject(
-        buildCreateRequest(detectedRequest, detection, { name, description, hostPolicy })
+        buildCreateRequest(detectedRequest, detection, {
+          name,
+          description,
+          projectAgent,
+          hostPolicy,
+        })
       );
       toast.success(`Project "${result.displayName}" is ready`);
       await goto(`/projects/${result.projectId}/sessions`, { refreshAll: true });
@@ -384,6 +391,19 @@
           rows={3}
         />
       </div>
+      {#if detection.action !== 'convert'}
+        <div>
+          <label class="flex items-center gap-2">
+            <Checkbox bind:checked={projectAgent} disabled={creating} />
+            <span class="text-sm">Enable the project agent</span>
+          </label>
+          {#if detection.action === 'adopt'}
+            <p class="text-xs text-muted-foreground">
+              A stored project agent setting of this project stays.
+            </p>
+          {/if}
+        </div>
+      {/if}
       {#if detection.source === 'git-url'}
         <div class="space-y-2">
           <Label for="new-project-confirm-target" class="text-sm font-medium">

@@ -40,6 +40,8 @@ export interface DetectProjectOnHostInput {
 export interface CreateProjectOnHostInput extends DetectProjectOnHostInput {
   name?: string;
   description?: string;
+  /** False disables the agent of a new or adopted project. */
+  projectAgent?: boolean;
   /** `default` and `required` must name the host of the project. */
   hostPolicy: HostPolicy;
 }
@@ -186,6 +188,7 @@ export async function writeProjectOnHost(
     kind: detection.kind,
     name,
     description: input.description,
+    projectAgent: input.projectAgent,
   });
   setProjectHostLocation(db, {
     projectId: project.id,
@@ -221,7 +224,7 @@ export async function createProjectOnHost(
   deps: ProjectHostSetupDeps,
   input: CreateProjectOnHostInput
 ): Promise<CreatedProjectOnHost> {
-  const { hostId, source, name, description, hostPolicy } = input;
+  const { hostId, source, name, description, projectAgent, hostPolicy } = input;
   const host = requireRunnerHost(db, deps, hostId);
   const sourceHost = remoteSourceHost(deps, host);
   if (hostPolicy.mode !== 'any' && (!('hostId' in hostPolicy) || hostPolicy.hostId !== hostId)) {
@@ -240,6 +243,7 @@ export async function createProjectOnHost(
     facts: finalFacts,
     name,
     description,
+    projectAgent,
     hostPolicy,
   });
 }

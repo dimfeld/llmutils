@@ -108,7 +108,11 @@ describe('plan actions of the runner HTTP API', () => {
     });
     token = createRunnerHost(db, { name: 'Laptop', hostId: 'laptop' }).token;
     createRunnerHost(db, { name: 'Desktop', hostId: 'desktop' });
-    project = getOrCreateProject(db, REPOSITORY_ID, { origin: 'created', name: 'App' });
+    project = getOrCreateProject(db, REPOSITORY_ID, {
+      origin: 'created',
+      projectAgent: null,
+      name: 'App',
+    });
     // Not in the order of the UUIDs.
     for (const planUuid of [PLAN_C, PLAN_A, PLAN_B]) {
       await createPlan(project.uuid, planUuid);

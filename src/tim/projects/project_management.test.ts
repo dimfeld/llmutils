@@ -34,6 +34,7 @@ describe('project management services', () => {
     });
     work = getOrCreateProject(db, 'github.com__example__work', {
       origin: 'created',
+      projectAgent: null,
       name: 'Work',
     });
     upsertPlanInTransaction(db, work.id, { uuid: crypto.randomUUID(), planId: 1, title: 'A plan' });

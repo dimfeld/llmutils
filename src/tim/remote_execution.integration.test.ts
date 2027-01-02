@@ -23,7 +23,7 @@ import { readLatestProofRun } from '$tim/db/proof_run.js';
 import { getLatestReviewRun } from '$tim/db/pr_review_guide_run.js';
 import { DRAFT_PREPARATION_SETTING_KEY } from '$tim/draft_preparation/settings.js';
 import type { PlanAction } from '$tim/launch/action_spec.js';
-import { writePlanCreate } from '$tim/sync/write_router.js';
+import { writePlanCreate, writePlanSetScalar } from '$tim/sync/write_router.js';
 
 // The main flow runs by default. The other cases run with SLOW_TESTS=true.
 const slowTest = test.skipIf(!process.env.SLOW_TESTS);
@@ -199,6 +199,15 @@ describe('remote execution with real runner and CLI processes', () => {
     return getPlanByUuid(fixture.db, planUuid)!;
   }
 
+  /** `tim generate` does not mark a plan as planned, and `agent` needs this. */
+  async function markPlanned(): Promise<void> {
+    await writePlanSetScalar(fixture.db, SERVER_CONFIG, fixture.project.uuid, {
+      planUuid,
+      field: 'plan_generated_at',
+      value: new Date().toISOString(),
+    });
+  }
+
   async function originFile(branch: string, file: string): Promise<string> {
     return await $`git show ${`${branch}:${file}`}`.cwd(fixture.origin).text();
   }
@@ -232,6 +241,7 @@ describe('remote execution with real runner and CLI processes', () => {
   async function runAgent(host: TestHost): Promise<void> {
     expect(await launch('generate')).toMatchObject({ status: 'started' });
     expect(await jobEnd(host, 'generate')).toBe('completed');
+    await markPlanned();
     expect(await launchWhenFree('agent')).toMatchObject({ status: 'started' });
     expect(await jobEnd(host, 'agent'), await host.logs()).toBe('completed');
   }
@@ -243,7 +253,7 @@ describe('remote execution with real runner and CLI processes', () => {
     expect(await launch('generate')).toMatchObject({ status: 'started', hostId: 'laptop' });
     expect(await jobEnd(host, 'generate')).toBe('completed');
     expect(plan().details).toContain('## Implementation Guide');
-    expect(plan().plan_generated_at).not.toBeNull();
+    await markPlanned();
 
     await host.hold('agent');
     expect(await launchWhenFree('agent')).toMatchObject({ status: 'started' });

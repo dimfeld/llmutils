@@ -713,7 +713,11 @@ describe('write_router integration: writes from remote hosts', () => {
     vi.stubEnv('XDG_DATA_HOME', tempDir);
     hosts = [];
     serverDb = openDatabase(':memory:');
-    project = getOrCreateProject(serverDb, REPOSITORY_ID, { origin: 'created', name: 'App' });
+    project = getOrCreateProject(serverDb, REPOSITORY_ID, {
+      origin: 'created',
+      projectAgent: null,
+      name: 'App',
+    });
     for (const [planUuid, title] of [
       [PARENT, 'Parent'],
       [PLAN, 'Plan'],

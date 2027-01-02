@@ -12,6 +12,7 @@ import {
   getProjectByUuid,
   listProjects,
 } from '../db/project.js';
+import { getProjectSetting } from '../db/project_settings.js';
 import { attachPlanServer } from '../plan_server/mode.js';
 import { refreshPlanData } from '../plan_server/refresh.js';
 
@@ -206,6 +207,20 @@ describe('tim init command', () => {
     const workspace = getWorkspaceByPath(db, tempDir);
     expect(workspace?.project_id).toBe(discovered.id);
     expect(workspace?.workspace_type).toBe(1);
+  });
+
+  test('--no-project-agent stores a disabled agent for a new project only', async () => {
+    const command = { parent: { opts: () => ({}) } };
+
+    await handleInitCommand({ minimal: true, projectAgent: false }, command);
+
+    const [project] = listProjects(getDatabase());
+    const stored = () => getProjectSetting(getDatabase(), project.id, 'projectAgent');
+    expect(stored()).toEqual({ enabled: false });
+
+    // A later init without the flag keeps the stored setting.
+    await handleInitCommand({ minimal: true, force: true }, command);
+    expect(stored()).toEqual({ enabled: false });
   });
 
   test('refuses to overwrite existing configuration without --force', async () => {
