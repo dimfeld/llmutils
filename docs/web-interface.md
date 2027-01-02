@@ -135,6 +135,12 @@ env -i PATH="$PATH" HOME="$T" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cac
 
 `MessageBox.svelte` is the text box with the send button. `MessageInput.svelte` (session input) and `AgentConversation.svelte` use it.
 
+## Plan File Links in Agent Replies
+
+Agents often link to materialized plan files (`.tim/plans/<number>.plan.md`). With the `planLinkProjectId` prop, `MarkdownContent.svelte` changes these links at render time to the in-app page of the plan with that number in that project. `plan_file_links.ts` has the accepted link formats, and `getPlanFileLinkTargets` gets the plan links. Session transcripts (`SessionMessage.svelte`) and project agent replies (`AgentConversation.svelte`) use it. A link stays as written when the session has no project, the project has no such plan, or for the overseer. The stored text does not change.
+
+Only the plan number of the path is used. An absolute path to a plan file in the repository of another project thus opens the plan with that number in the project of the session, which can be the wrong plan. For a plan of another project, use the in-app link.
+
 ## Review Guide Viewer Pages
 
 Two routes render stored review guides, both backed by the shared `src/lib/components/ReviewGuideView.svelte` presentational component:

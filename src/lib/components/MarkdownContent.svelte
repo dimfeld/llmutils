@@ -3,7 +3,12 @@
   import type { Snippet } from 'svelte';
 
   import Diff from './Diff.svelte';
-  import { parseMarkdownWithDiffs, type MarkdownSegment } from '#lib/utils/markdown_parser.js';
+  import { getPlanFileLinkTargets } from '#lib/remote/plan_file_links.remote.js';
+  import {
+    findPlanFileLinkNumbers,
+    parseMarkdownWithDiffs,
+    type MarkdownSegment,
+  } from '#lib/utils/markdown_parser.js';
 
   /**
    * Overrides are passed to each rendered Diff instance. Annotation metadata is
@@ -36,6 +41,7 @@
     heading,
     isSegmentHidden,
     openExternalLinksInNewTab = false,
+    planLinkProjectId = null,
   }: {
     content: string;
     class?: string;
@@ -57,10 +63,23 @@
     isSegmentHidden?: (segment: MarkdownSegment, index: number) => boolean;
     /** Open absolute links in a new tab (outside the app when running as a PWA). */
     openExternalLinksInNewTab?: boolean;
+    /** With a project, links to plan files of `content` go to the plans of that project. */
+    planLinkProjectId?: number | null;
   } = $props();
 
+  let planNumbers = $derived(planLinkProjectId == null ? [] : findPlanFileLinkNumbers(content));
+  let planLinksQuery = $derived(
+    planLinkProjectId != null && planNumbers.length > 0
+      ? getPlanFileLinkTargets({ projectId: planLinkProjectId, planNumbers })
+      : null
+  );
+
   let segments = $derived(
-    parsedSegments ?? parseMarkdownWithDiffs(content, { openExternalLinksInNewTab })
+    parsedSegments ??
+      parseMarkdownWithDiffs(content, {
+        openExternalLinksInNewTab,
+        planLinks: planLinksQuery?.current,
+      })
   );
 </script>
 

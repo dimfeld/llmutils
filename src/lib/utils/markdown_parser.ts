@@ -3,8 +3,9 @@ import remarkParse from 'remark-parse';
 import remarkRehype, { defaultHandlers, type Options as RemarkRehypeOptions } from 'remark-rehype';
 import remarkGfm from 'remark-gfm';
 import { unified } from 'unified';
-import type { Code, Heading, InlineCode, Root, RootContent } from 'mdast';
+import type { Code, Definition, Heading, InlineCode, Link, Root, RootContent } from 'mdast';
 import { unquoteGitPath } from '../../common/review_guide_patch.js';
+import { planFileLinkNumber } from './plan_file_links.js';
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -245,6 +246,8 @@ export interface ParseMarkdownWithDiffsOptions {
    * `data-line` attributes and the `guide-file-link` class.
    */
   fileLinkPaths?: ReadonlySet<string>;
+  /** In-app links by plan number. Links to the files of these plans change to them. */
+  planLinks?: Record<number, string>;
   /**
    * Add `target="_blank"` and `rel="noopener noreferrer"` to links with an
    * absolute URL, so they open outside the app (for example in the regular
@@ -348,6 +351,36 @@ function applyFileLinks(tree: Root, paths: ReadonlySet<string>): void {
 /** True for URLs with a scheme (`https:`, `mailto:`, ...) or protocol-relative `//host` URLs. */
 function isAbsoluteUrl(url: string): boolean {
   return /^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//');
+}
+
+/** Calls `visit` for each node that has a link target: inline links and reference definitions. */
+function visitLinkTargets(
+  node: Root | RootContent,
+  visit: (node: Link | Definition) => void
+): void {
+  if (node.type === 'link' || node.type === 'definition') visit(node);
+  if ('children' in node && Array.isArray(node.children)) {
+    for (const child of node.children) visitLinkTargets(child as RootContent, visit);
+  }
+}
+
+/** The plan numbers of the links to plan files in the content. */
+export function findPlanFileLinkNumbers(content: string): number[] {
+  if (!content.includes('.plan.md')) return [];
+  const numbers = new Set<number>();
+  visitLinkTargets(parser.parse(content), (node) => {
+    const planNumber = planFileLinkNumber(node.url);
+    if (planNumber !== null) numbers.add(planNumber);
+  });
+  return [...numbers].sort((a, b) => a - b);
+}
+
+/** Changes the links to plan files that have an in-app link. Other links stay as written. */
+function applyPlanFileLinks(tree: Root, planLinks: Record<number, string>): void {
+  visitLinkTargets(tree, (node) => {
+    const planNumber = planFileLinkNumber(node.url);
+    if (planNumber !== null) node.url = planLinks[planNumber] ?? node.url;
+  });
 }
 
 function applyExternalLinkTargets(tree: Root): void {
@@ -687,6 +720,10 @@ export function parseMarkdownWithDiffsAndToc(
   if (!content.trim()) return { segments: [], toc: [] };
 
   const tree = parser.parse(content);
+  // Before the external link targets, which would include `file:` links.
+  if (options.planLinks) {
+    applyPlanFileLinks(tree, options.planLinks);
+  }
   if (options.fileLinkPaths && options.fileLinkPaths.size > 0) {
     applyFileLinks(tree, options.fileLinkPaths);
   }

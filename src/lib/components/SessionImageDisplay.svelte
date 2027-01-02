@@ -6,10 +6,13 @@
   let {
     message,
     connectionId,
+    projectId = null,
   }: {
     message: Extract<StructuredMessagePayload, { type: 'show_image' }>;
     /** The session that showed the image. */
     connectionId?: string;
+    /** The project of the session, for links to plan files in the caption. */
+    projectId?: number | null;
   } = $props();
 
   let failed = $state(false);
@@ -20,7 +23,11 @@
 <figure class="mt-1 inline-block max-w-full align-top">
   {#if message.caption}
     <figcaption class="mb-1">
-      <MarkdownContent content={message.caption} openExternalLinksInNewTab />
+      <MarkdownContent
+        content={message.caption}
+        openExternalLinksInNewTab
+        planLinkProjectId={projectId}
+      />
     </figcaption>
   {/if}
   {#if failed}

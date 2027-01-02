@@ -38,6 +38,8 @@ Without a setting, the agent is disabled. This is the case for user-created proj
 
 When you disable the agent, its processes stop, also during a turn, and it gets no messages or requests. Its history, notes, instructions, and the sessions that it started stay. See [disable](agent-conversations.md#disable).
 
+When the overseer or a project agent reports plans, it links each plan number to the plan page. Replies of a project agent also open the plan page from a link to a plan file.
+
 ## Defaults
 
 | Item             | Default                                                               |

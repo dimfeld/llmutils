@@ -28,6 +28,7 @@ import { filterAndSortReadyPlans } from '$tim/ready_plans.js';
 import { writePlanDelete } from '$tim/sync/write_router.js';
 
 import type { ApprovalAction } from './agent_approvals.js';
+import { planHref } from './object_hrefs.js';
 import { createPlanFromWeb, updatePlanMetadataFromWeb } from './plan_metadata.js';
 import {
   listAvailableProjects,
@@ -83,7 +84,7 @@ export class AgentPlanTools {
     const describe = (uuid: string | null): string => {
       const other = uuid ? getPlanByUuid(this.db, uuid) : null;
       return other
-        ? `#${other.plan_id} ${other.title ?? ''} [${other.status}] (UUID: ${other.uuid})`
+        ? `#${other.plan_id} ${other.title ?? ''} [${other.status}] (UUID: ${other.uuid}, link: ${planLink(other)})`
         : 'none';
     };
     const list = (uuids: string[]): string[] =>
@@ -93,6 +94,7 @@ export class AgentPlanTools {
       `Plan #${plan.plan_id}: ${plan.title ?? ''}`,
       `Project: ${projectLabel(project)} (ID: ${project.id})`,
       `UUID: ${plan.uuid}`,
+      `Link: ${planLink(plan)}`,
       `Revision: ${plan.revision}`,
       `Updated: ${plan.updated_at}`,
       `Status: ${plan.status}`,
@@ -221,8 +223,13 @@ function planNumber(reference: string | number): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** The path of the plan in the web UI. */
+function planLink(plan: PlanRow): string {
+  return planHref(plan.project_id, plan.uuid)!;
+}
+
 function formatPlanLine(project: Project, plan: PlanRow): string {
-  return `- #${plan.plan_id} ${plan.title ?? ''} [${plan.status}, ${plan.priority ?? 'no priority'}] project: ${projectLabel(project)}, UUID: ${plan.uuid}`;
+  return `- #${plan.plan_id} ${plan.title ?? ''} [${plan.status}, ${plan.priority ?? 'no priority'}] project: ${projectLabel(project)}, UUID: ${plan.uuid}, link: ${planLink(plan)}`;
 }
 
 function formatList(lines: string[], empty: string): string {

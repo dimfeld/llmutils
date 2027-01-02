@@ -292,6 +292,7 @@
     <div class="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
       <AgentConversation
         conversation={view}
+        projectId={projectId ?? null}
         selectedId={selectedId ?? null}
         {unavailable}
         draft={uiState.getSessionState(draftKey(view.id)).messageDraft}

@@ -31,6 +31,7 @@
    */
   let {
     conversation,
+    projectId = null,
     selectedId = null,
     unavailable = null,
     draft,
@@ -50,6 +51,8 @@
     unread = { main: false, ids: new Set() },
   }: {
     conversation: AgentConversationView;
+    /** The project of a project agent. Null for the overseer, which has none. */
+    projectId?: number | null;
     /** The conversation that the user selected. Null selects the main conversation. */
     selectedId?: string | null;
     /** Set when `conversation` is not the selected one, which then shows no history or input. */
@@ -610,6 +613,7 @@
                           content={message.content}
                           class="chat-markdown"
                           openExternalLinksInNewTab
+                          planLinkProjectId={projectId}
                         />
                       </div>
                     {:else if message.source === 'user'}

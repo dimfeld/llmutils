@@ -31,8 +31,11 @@
     toolGroupExpanded = false,
     onToggleToolGroup,
     connectionId,
+    projectId = null,
   }: {
     message: DisplayMessage;
+    /** The project of the session. Links to plan files go to the plans of this project. */
+    projectId?: number | null;
     /** The session of the message. Used to fetch images of remote sessions. */
     connectionId?: string;
     disableContentVisibility?: boolean;
@@ -183,7 +186,7 @@
   {:else if message.body.type === 'structured' && message.body.message.type === 'execution_summary'}
     <ExecutionSummaryDisplay message={message.body.message} />
   {:else if message.body.type === 'structured' && message.body.message.type === 'show_image'}
-    <SessionImageDisplay message={message.body.message} {connectionId} />
+    <SessionImageDisplay message={message.body.message} {connectionId} {projectId} />
   {:else if timAgentToolPresentation}
     <div class="mt-1 rounded-lg border border-border bg-muted/40 px-3 py-2">
       <div class="mb-1 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
@@ -203,7 +206,12 @@
     </div>
   {:else if renderBody?.type === 'text'}
     {#if isLlmOutput}
-      <MarkdownContent content={displayText} class="chat-markdown" openExternalLinksInNewTab />
+      <MarkdownContent
+        content={displayText}
+        class="chat-markdown"
+        openExternalLinksInNewTab
+        planLinkProjectId={projectId}
+      />
     {:else}
       <span class="break-words whitespace-pre-wrap">{displayText}</span>
     {/if}

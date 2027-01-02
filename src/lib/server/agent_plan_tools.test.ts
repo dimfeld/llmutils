@@ -184,6 +184,31 @@ describe('plan tools of agents', () => {
     }
   });
 
+  test('gives the in-app link of each plan that it creates, reads, or finds', async () => {
+    addPlan(other, 1);
+    const { agent } = await working('project');
+    const linkOf = (planId: number): string =>
+      `/projects/${app.id}/plans/${getPlanByPlanId(db, app.id, planId)!.uuid}`;
+
+    for (const planId of [1, 2]) {
+      const created = await agent.request('CreateTimPlan', { title: `New work ${planId}` });
+      expect(created.text).toContain(`link: ${linkOf(planId)}`);
+    }
+
+    for (const tool of ['SearchTimPlans', 'ListReadyTimPlans'] as const) {
+      const { text } = await agent.request(tool, {});
+      expect(text).toContain(`link: ${linkOf(1)}`);
+      expect(text).toContain(`link: ${linkOf(2)}`);
+    }
+    expect((await agent.request('GetTimPlan', { plan: 1 })).text).toContain(`Link: ${linkOf(1)}`);
+    const updated = await agent.request('UpdateTimPlan', {
+      plan: 2,
+      revision: getPlanByPlanId(db, app.id, 2)!.revision,
+      priority: 'high',
+    });
+    expect(updated.text).toContain(`link: ${linkOf(2)}`);
+  });
+
   test('creates and edits a plan, and refuses an edit of an old revision', async () => {
     const parent = addPlan(app, 1);
     const dependency = addPlan(app, 2);

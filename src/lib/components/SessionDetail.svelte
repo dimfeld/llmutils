@@ -1114,6 +1114,7 @@
                   toolGroupExpanded={expandedToolGroups.has(message.id)}
                   onToggleToolGroup={toggleToolGroup}
                   connectionId={session.connectionId}
+                  projectId={session.projectId}
                 />
               {/each}
             {/if}

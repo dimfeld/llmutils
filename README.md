@@ -625,6 +625,7 @@ Open the Vite URL printed by the command. The app groups data by project and pro
 
 - **Active** - dashboard for plans needing attention, running sessions, and ready work
 - **Sessions** - live transcripts for `generate`, `agent`, `chat`, `update-docs`, and review sessions
+  In agent replies, a link to a plan file (`.tim/plans/<number>.plan.md`) opens the page of that plan in the project of the session. The overseer and project agents link the plan numbers that they report.
 - **Pull Requests** - PR status and review threads
 - **Activity** - log of recently run jobs (agents, review guides, proofs, plan generation, PR creation, and more), each linking to its primary output (review guide, plan artifacts, PR, or plan). A job of a remote host shows the name of its host
 - **Inbox** - a global toolbar bell for recent PR notifications across projects, with an unread count, popup links, and read controls; plus a full inbox page (per-project or all-project) with a button that starts a PR fix session for comments on your PRs
