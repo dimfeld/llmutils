@@ -13,6 +13,7 @@ import { resolveHostReference } from '$tim/db/host.js';
 import { listChildLaunchedChats, type LaunchedChatRow } from '$tim/db/launched_chat.js';
 import { getManagedLaunch, listWaitingManagedLaunchesOfParent } from '$tim/db/managed_machine.js';
 import { getProjectById, getProjectByUuid, type Project } from '$tim/db/project.js';
+import { setProjectAgentStatus } from '$tim/db/project_agent_status.js';
 import {
   isSessionManagementToolName,
   runSessionManagementTool,
@@ -51,6 +52,7 @@ import {
   type markInboxReadArgumentsSchema,
   type acknowledgeBoardflowItemsArgumentsSchema,
   type answerHelpRequestArgumentsSchema,
+  type setProjectAgentStatusArgumentsSchema,
 } from '$tim/executors/shared/session_management_tools.js';
 
 import {
@@ -425,6 +427,11 @@ export class SessionToolService {
           'remove_host',
           args as z.infer<typeof hostTargetArgumentsSchema>
         );
+      case 'SetTimProjectAgentStatus':
+        return this.setProjectAgentStatus(
+          caller,
+          args as z.infer<typeof setProjectAgentStatusArgumentsSchema>
+        );
       case 'EscalateTimEvent':
         return this.escalateEvent(caller, args as z.infer<typeof escalateEventArgumentsSchema>);
     }
@@ -444,6 +451,18 @@ export class SessionToolService {
     );
     this.deps.onAgentEvent?.();
     return result;
+  }
+
+  /** `toolSetOf()` permits this tool only for project agents. The project is their own. */
+  private setProjectAgentStatus(
+    caller: Caller,
+    { status }: z.infer<typeof setProjectAgentStatusArgumentsSchema>
+  ): string {
+    if (caller.access.kind !== 'project') throw new Error(NO_PERMISSION_ERROR);
+    setProjectAgentStatus(this.deps.db, caller.access.projectId, status);
+    // The agent page loads the status again with this event.
+    this.deps.manager.emitAgentConversationUpdated(this.actionOrigin(caller).conversationId);
+    return status ? 'The status of the project is set.' : 'The status of the project is removed.';
   }
 
   /** `toolSetOf()` permits this tool only for agents. */

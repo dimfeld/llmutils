@@ -131,6 +131,10 @@ In the conversation, an event starts as one line. Select the line to show the fu
 
 From an event, an agent can start at most one PR fix or CI fix, or delegate one request. It starts no fix when the shepherd bot, draft preparation, or other work already owns the PR. A report never answers a prompt, except a [help request](#help-requests). See [automatic actions](agent-conversations.md#automatic-actions).
 
+## Current work of a project
+
+The page of a project agent shows **Current work**, a short text that the agent writes about the plans that are active. The agent gets a notice when a plan action starts, finishes, or fails in its project, and when a plan changes to `in_progress`. These notices go only to the project agent, also when you turn off the event categories. They wake the agent, and they do not let it start work. The agent removes the text when nothing is active. The text is what the agent wrote last, so it can be behind the present state for a short time. See [current status](agent-conversations.md#current-status).
+
 ## Help requests
 
 When the agent of a `tim agent` run is stuck, for example because two requirements conflict, it asks for help and waits. The question goes to the agent that started the run, or else to the project agent when it is enabled, or else to the overseer. That agent answers when the project or the plan gives the answer. When you must decide, it asks you in its conversation, and sends your decision to the run. You can also answer directly on the page of the session.

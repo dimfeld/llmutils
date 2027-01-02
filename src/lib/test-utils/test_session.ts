@@ -25,6 +25,8 @@ export interface TestSessionOptions {
   /** The ID of the plan or PR launch that started the process. */
   launchRequestId?: string;
   linkedPrUrl?: string;
+  /** The plan of the command. */
+  planUuid?: string;
   /** Called for each message that the server sends. */
   onReceive?: (message: HeadlessServerMessage, session: TestSession) => void;
 }
@@ -67,6 +69,7 @@ export class TestSession {
       repositoryId: this.options.repositoryId,
       launchRequestId: this.options.launchRequestId,
       linkedPrUrl: this.options.linkedPrUrl,
+      planUuid: this.options.planUuid,
     };
     this.send({ type: 'session_info', ...info });
     this.send({ type: 'replay_start' });

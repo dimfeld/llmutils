@@ -111,6 +111,40 @@ export function setAgentEventDelivered(db: Database, id: string, delivered: bool
   ).run(id);
 }
 
+/** A plan that changed to `in_progress`. Triggers on `plan` store it, and it is handled one time. */
+export interface PlanStartEventRow {
+  id: number;
+  plan_uuid: string;
+  created_at: string;
+}
+
+export function listPlanStartEvents(db: Database): PlanStartEventRow[] {
+  return db.prepare<PlanStartEventRow, []>('SELECT * FROM plan_start_event ORDER BY id').all();
+}
+
+export function deletePlanStartEvent(db: Database, id: number): void {
+  db.prepare('DELETE FROM plan_start_event WHERE id = ?').run(id);
+}
+
+/**
+ * Whether the conversation got the start notice of a plan action of this plan less than a minute
+ * before `time`, or after it. `planLine` is the line of the notice that names the plan.
+ */
+export function hasRecentPlanActionStart(
+  db: Database,
+  conversationId: string,
+  planLine: string,
+  time: string
+): boolean {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM agent_event_delivery
+       WHERE conversation_id = ? AND event_key LIKE 'plan-action:%:start'
+         AND instr(content, ?) > 0 AND julianday(created_at) >= julianday(?) - 1.0 / 1440`
+    )
+    .get(conversationId, `\n${planLine}\n`, time);
+}
+
 /** The tracked launches that have no report of their final state. */
 export function listUnreportedAgentLaunches(db: Database): AgentLaunchRow[] {
   return db

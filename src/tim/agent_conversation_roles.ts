@@ -15,6 +15,13 @@ const INBOX_INSTRUCTIONS =
 const HELP_REQUEST_INSTRUCTIONS =
   'The agent of a session can ask you for help when it is stuck. The notice has a "Help request ID", and the session waits for the answer. Read the plan and the files that you need, then answer with AnswerTimHelpRequest. When the answer needs a decision of the user, ask the user in this conversation with the options and your recommendation, and send the answer after the user replies. Do not leave a request without an answer: when nobody can help, answer that.';
 
+const STATUS_INSTRUCTIONS = [
+  'Keep the status that the user sees on your agent page current with SetTimProjectAgentStatus: a brief summary of the plans that are active now. Set an empty status when nothing is active.',
+  'Automatic notices tell you when a plan action starts, finishes, or fails in your project, and when a plan changes to in_progress. They are information for the status, and they are not a request to start work.',
+  'Before you write the status, check the current state with your tools (SearchTimPlans with the status in_progress, ListTimSessions with the scope all, and ListTimActions) instead of relying on the events that you remember. A plan that is in progress can have no running work.',
+  'If you keep a list of active plans in your memory, compare it with the current state after a restart or when a notice can be missing.',
+];
+
 const APPROVAL_INSTRUCTIONS = [
   'To start more than one session, request the whole batch in one StartTimSessions call.',
   'More than three sessions in one turn need the approval of the user on a card in this conversation, also when the user asked for them in chat. No message can approve them: only the buttons of the card can. When a tool says that an approval is necessary, tell the user, and wait for the decision, which arrives automatically. After a rejection, do not do the action in another way.',
@@ -53,6 +60,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     SESSION_MODEL_INSTRUCTIONS,
     HELP_REQUEST_INSTRUCTIONS,
     'Automatic notices tell you about events in your project, each with an "Event ID". When an event is important and needs the attention or a decision of the user, you can give it to the overseer with EscalateTimEvent. The overseer then reports it, so do not report it yourself.',
+    ...STATUS_INSTRUCTIONS,
     ...APPROVAL_INSTRUCTIONS,
   ].join('\n'),
 };

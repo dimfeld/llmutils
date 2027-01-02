@@ -30,6 +30,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `StartTimSessions`             | Only for the overseer and project agents: start 1 to 20 child sessions together                                      |
 | `DelegateToTimAgent`           | Only for the overseer: send a request to the agent of a project                                                      |
 | `EscalateTimEvent`             | Only for project agents: [escalate](agent-conversations.md#escalation) a reported event to the overseer              |
+| `SetTimProjectAgentStatus`     | Only for project agents: set or remove the [status](agent-conversations.md#current-status) of the own project        |
 | `SearchTimPlans`               | Only for agents: search plans by text and status                                                                     |
 | `GetTimPlan`                   | Only for agents: read one plan, with its relationships, tasks, details, and revision                                 |
 | `ListReadyTimPlans`            | Only for agents: list the ready plans, as `tim ready` does                                                           |
@@ -90,8 +91,8 @@ The tools get their arguments from `src/tim/executors/shared/session_management_
 `SESSION_TOOL_SETS` has the sets that a chat can install with `--session-tools`:
 
 - `manager`: all tools except `StartTimSessions`, `DelegateToTimAgent`, the [plan tools](#plan-tools), the [plan action tools](#plan-actions), the [PR tools](#pr-status-and-pr-actions), the [inbox and scheduled task tools](#inbox-and-scheduled-tasks), the [project and host tools](#project-and-host-tools), and `AnswerTimHelpRequest`. An ordinary chat gets this set.
-- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, the inbox and scheduled task tools, `AnswerTimHelpRequest`, and `EscalateTimEvent`. A project agent gets this set.
-- `overseer`: the tools of `agent` except `EscalateTimEvent`, plus `DelegateToTimAgent` and the project and host tools.
+- `agent`: the tools of `manager`, `StartTimSessions`, the plan tools, the plan action tools, the PR tools, the inbox and scheduled task tools, `AnswerTimHelpRequest`, `SetTimProjectAgentStatus`, and `EscalateTimEvent`. A project agent gets this set.
+- `overseer`: the tools of `agent` except `SetTimProjectAgentStatus` and `EscalateTimEvent`, plus `DelegateToTimAgent` and the project and host tools.
 - `child`: only `SendTimSessionMessage`, to the parent.
 
 The server selects the set again for each request from the authorization of the chat. Thus an installed tool gives no permission.
@@ -369,7 +370,7 @@ tim starts a turn for each [event](agent-conversations.md#events) report when th
 | `StartTimSession`, `StartTimSessions`, `StartTimPlanAction` | Refused                                                                                       |
 
 - A turn has one action for both permitted tools together. A refused or failed start does not use the action.
-- A report about work that the agent started (a launched action, a child chat, or the reply to a delegated request) starts a turn with no action. This prevents a loop of automatic starts.
+- A report about work that the agent started (a launched action, a child chat, the reply to a delegated request, or a [plan action notice](agent-conversations.md#plan-action-notices)) starts a turn with no action. This prevents a loop of automatic starts.
 - A repeated `StartTimPrAction` request gives the known launch and starts nothing, also without an action.
 - An event never gives an approval. The [approval cards](agent-conversations.md#approvals) and launch limits apply as in other turns.
 - A request that the overseer delegates in such a turn starts a project agent turn with the same limits. The ownership check also applies there.

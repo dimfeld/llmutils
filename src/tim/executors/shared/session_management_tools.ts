@@ -29,12 +29,14 @@ export const SESSION_TOOL_LIMITS = {
   /** The sessions in one `StartTimSessions` request. */
   batchSessions: 20,
   listedPlans: 50,
+  /** The status that a project agent shows to the user. */
+  statusCharacters: 300,
 } as const;
 
 /**
  * `manager` is the tools for sessions. `agent`, for a project agent, also has `StartTimSessions`,
- * the plan tools, the inbox tools, `AnswerTimHelpRequest`, and `EscalateTimEvent`.
- * `overseer` is `agent` without `EscalateTimEvent`, with `DelegateToTimAgent` and the project and
+ * the plan tools, the inbox tools, `AnswerTimHelpRequest`, `SetTimProjectAgentStatus`, and
+ * `EscalateTimEvent`. `overseer` is `agent` without the last two, with `DelegateToTimAgent` and the project and
  * host tools. `child` is only
  * the message to the parent.
  */
@@ -77,6 +79,7 @@ export const SESSION_MANAGEMENT_TOOL_NAMES = [
   'AddTimHost',
   'RevokeTimHost',
   'RemoveTimHost',
+  'SetTimProjectAgentStatus',
   'EscalateTimEvent',
 ] as const;
 export type SessionManagementToolName = (typeof SESSION_MANAGEMENT_TOOL_NAMES)[number];
@@ -211,6 +214,16 @@ export const escalateEventArgumentsSchema = z
       .max(2000)
       .optional()
       .describe('Why the user must hear about it from the overseer'),
+  })
+  .strict();
+
+export const setProjectAgentStatusArgumentsSchema = z
+  .object({
+    status: z
+      .string()
+      .trim()
+      .max(SESSION_TOOL_LIMITS.statusCharacters)
+      .describe('A short text about the current work. An empty text removes the status'),
   })
   .strict();
 
@@ -750,6 +763,12 @@ const OVERSEER_TOOLS: readonly SessionManagementToolDefinition[] = [
 /** Only for project agents. */
 const PROJECT_AGENT_TOOLS: readonly SessionManagementToolDefinition[] = [
   ...AGENT_TOOLS,
+  {
+    name: 'SetTimProjectAgentStatus',
+    description:
+      'Set the short status of your project that the user sees on your agent page. It replaces the earlier status. An empty status removes it.',
+    schema: setProjectAgentStatusArgumentsSchema,
+  },
   {
     name: 'EscalateTimEvent',
     description:

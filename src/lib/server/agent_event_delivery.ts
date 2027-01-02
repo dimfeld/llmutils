@@ -108,7 +108,10 @@ export class AgentEventDelivery {
   private deliverAll(): void {
     if (this.stopped || !this.isDiscovered) return;
     try {
-      if (this.deps.conversations.isReady()) this.reports.routeProjectEvents();
+      if (this.deps.conversations.isReady()) {
+        this.reports.routeProjectEvents();
+        this.reports.routePlanStarts();
+      }
     } catch (err) {
       console.error('[agent_event] Failed to route the project events', err);
     }
@@ -134,7 +137,7 @@ export class AgentEventDelivery {
             content: event.content,
             senderName: event.sender_name,
             // A report about work that the agent started cannot start more work.
-            eventTurn: /^(launch|child):/.test(event.event_key) ? 2 : 1,
+            eventTurn: /^(launch|child|plan-action):/.test(event.event_key) ? 2 : 1,
             attribution: event.attribution
               ? (JSON.parse(event.attribution) as AgentEventAttribution)
               : undefined,

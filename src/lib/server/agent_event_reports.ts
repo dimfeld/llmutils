@@ -9,13 +9,18 @@ import {
 } from '$tim/db/agent_conversation.js';
 import {
   addAgentEvent,
+  deletePlanStartEvent,
   hasAgentEvent,
+  hasRecentPlanActionStart,
+  listPlanStartEvents,
   listUnreportedAgentLaunches,
   type AgentEventInput,
 } from '$tim/db/agent_event.js';
 import { getAgentLaunch, type AgentLaunchRow } from '$tim/db/agent_launch.js';
+import { listJobsForLaunch, listJobsForPlan } from '$tim/db/job.js';
 import { getLaunchedChat } from '$tim/db/launched_chat.js';
 import { getManagedLaunch } from '$tim/db/managed_machine.js';
+import { getPlanByUuid } from '$tim/db/plan.js';
 import { getProjectById, type Project } from '$tim/db/project.js';
 import {
   listUnroutedProjectEvents,
@@ -51,9 +56,32 @@ import {
 
 /**
  * Finds the transitions that no parent chat gets: of the plan and PR actions that agents started,
- * of the sessions that the user started, and of project objects (`project_event`). It only stores
- * reports. The sessions of agent conversations and of child chats never give a report here.
+ * of the sessions that the user started, and of project objects (`project_event`). It also tells
+ * the enabled agent of a project about the start and end of each plan action, and about each plan
+ * that changes to `in_progress`. It only stores reports. The sessions of agent conversations and of child chats never give a report here.
  */
+
+/** The session commands that run a plan action. Chats and other commands are not plan actions. */
+const PLAN_ACTION_COMMANDS: ReadonlySet<string> = new Set([
+  'agent',
+  'generate',
+  'review',
+  'review-guide',
+  'review-guide-comment',
+  'draft-review',
+  'autoreview',
+  'rebase',
+  'merge',
+  'update-docs',
+  'proof',
+  'pr-create',
+  'pr-split',
+  'pr-stack',
+  'pr-fix',
+  'pr-decide',
+  'ci-fix',
+  'pr-rebase',
+]);
 
 const DEFAULT_END_DELAY_MS = 10_000;
 
@@ -69,6 +97,27 @@ export interface AgentEventReportsDeps {
 }
 
 type Session = Readonly<SessionData>;
+
+/** A session that runs a plan action in the project of an enabled agent. */
+interface PlanAction {
+  projectUuid: string;
+  /** `Action:` and `Plan:`. */
+  lines: string[];
+  title: string;
+}
+
+function planActionUuid(session: Session): string | null {
+  const { command, planUuid, linkedPlanUuid } = session.sessionInfo;
+  return PLAN_ACTION_COMMANDS.has(command) ? (planUuid ?? linkedPlanUuid ?? null) : null;
+}
+
+function planLine(planId: number | string, title: string | null | undefined): string {
+  return `Plan: ${`#${planId} ${title ?? ''}`.trim()}`;
+}
+
+function planActionKey({ hostId, sessionInfo }: Session, transition: 'start' | 'end'): string {
+  return `plan-action:${hostId ?? 'server'}:${sessionInfo.sessionId}:${transition}`;
+}
 
 export class AgentEventReports {
   private readonly lookup: LaunchedChatLookup;
@@ -205,6 +254,7 @@ export class AgentEventReports {
     this.endTimers.delete(connectionId);
     if (session.isReplaying || !session.sessionInfo.sessionId) return;
 
+    this.reportPlanActionStart(session);
     const launch = this.launchOf(session);
     if (launch) this.checkLaunch(launch);
     else if (this.isUserSession(session)) this.reportPrompts(session);
@@ -214,7 +264,7 @@ export class AgentEventReports {
     const session = this.deps.manager.getStoredSession(connectionId);
     if (!session?.sessionInfo.sessionId) return;
     const launch = this.launchOf(session);
-    if (!launch && !this.isUserSession(session)) return;
+    if (!launch && !this.isUserSession(session) && !planActionUuid(session)) return;
 
     clearTimeout(this.endTimers.get(connectionId)?.timer);
     const timer = setTimeout(() => {
@@ -239,7 +289,158 @@ export class AgentEventReports {
     const session = manager.getStoredSession(disconnected.connectionId) ?? disconnected;
     const launch = this.launchOf(session);
     if (launch) this.checkLaunch(launch);
-    else this.reportEnd(session);
+    else if (this.isUserSession(session)) this.reportEnd(session);
+    this.reportPlanActionEnd(session, launch);
+  }
+
+  /** The plan action of a session, when an enabled project agent must hear about it. */
+  private planActionOf(session: Session): PlanAction | null {
+    const { db } = this.deps;
+    const planUuid = planActionUuid(session);
+    if (!planUuid) return null;
+    const { command, planId, planTitle, linkedPlanId, linkedPlanTitle } = session.sessionInfo;
+    const plan = getPlanByUuid(db, planUuid);
+    const projectId = plan?.project_id ?? session.projectId;
+    const project = projectId === null ? null : getProjectById(db, projectId);
+    if (!project || !getProjectAgentSettings(db, project.id).enabled) return null;
+    const number = plan?.plan_id ?? planId ?? linkedPlanId;
+    const title = plan?.title ?? planTitle ?? linkedPlanTitle ?? '';
+    const line = planLine(number ?? '?', title);
+    return {
+      projectUuid: project.uuid,
+      lines: [`Action: ${command}`, line],
+      title: `${command} of plan ${line.slice('Plan: '.length)}`,
+    };
+  }
+
+  /**
+   * Tell each enabled project agent about the plans that changed to `in_progress`, also without a
+   * session. There is no second notice when the start notice of a session just named the plan.
+   */
+  routePlanStarts(): void {
+    const { db, conversations } = this.deps;
+    for (const event of listPlanStartEvents(db)) {
+      const plan = getPlanByUuid(db, event.plan_uuid);
+      const project = plan && getProjectById(db, plan.project_id);
+      if (!plan || !project || !getProjectAgentSettings(db, project.id).enabled) {
+        deletePlanStartEvent(db, event.id);
+        continue;
+      }
+      const main = conversations.getOrCreateMain({ role: 'project', projectUuid: project.uuid });
+      const line = planLine(plan.plan_id, plan.title);
+      db.transaction((): void => {
+        deletePlanStartEvent(db, event.id);
+        if (hasRecentPlanActionStart(db, main.id, line, event.created_at)) return;
+        const run = [...this.deps.manager.getStoredSessions()].find(
+          (session) => session.status === 'active' && planActionUuid(session) === plan.uuid
+        );
+        const target = run && this.targetOf(run);
+        const eventKey = `plan-action:plan:${event.id}:in-progress`;
+        const href = planHref(project.id, plan.uuid)!;
+        this.store({
+          conversationId: main.id,
+          eventKey,
+          content: [
+            '[Automatic notice from tim about a plan in your project. The user did not write it.]',
+            'Event: The plan changed to in_progress.',
+            line,
+            ...(run ? [`Action: ${run.sessionInfo.command}`, `Session ID: ${target!.id}`] : []),
+            `Event ID: ${eventKey}`,
+          ].join('\n'),
+          senderName: line.slice('Plan: '.length),
+          attribution: {
+            kind: 'update',
+            sessionHref: run ? sessionHref(run.connectionId) : null,
+            work: { href, label: 'Open plan' },
+          },
+        });
+      }).immediate();
+    }
+  }
+
+  private reportPlanActionStart(session: Session): void {
+    // Before the plan lookup, because each update of a session comes here.
+    if (hasAgentEvent(this.deps.db, planActionKey(session, 'start'))) return;
+    const action = this.planActionOf(session);
+    if (action)
+      this.storePlanAction(session, action, 'start', 'update', 'The plan action started.');
+  }
+
+  /**
+   * The end of a plan action. The agent gets no second notice when the final report of its launch,
+   * or the end report of the session of the user, goes to its main conversation.
+   */
+  private reportPlanActionEnd(session: Session, launch: AgentLaunchRow | null): void {
+    const { conversations } = this.deps;
+    const action = this.planActionOf(session);
+    if (!action) return;
+    if (launch) {
+      const main = conversations.getOrCreateMain({
+        role: 'project',
+        projectUuid: action.projectUuid,
+      });
+      if (launch.conversation_id === main.id) return;
+    } else if (this.isUserSession(session)) {
+      const owner = this.ownerOf(this.projectIdOf(session), 'sessions');
+      if (owner?.role === 'project' && owner.projectUuid === action.projectUuid) return;
+    }
+    const failed = this.hasFailed(session);
+    this.storePlanAction(
+      session,
+      action,
+      'end',
+      failed ? 'failed' : 'finished',
+      failed ? 'The plan action failed.' : 'The plan action finished.'
+    );
+  }
+
+  private storePlanAction(
+    session: Session,
+    action: PlanAction,
+    transition: 'start' | 'end',
+    kind: AgentEventAttribution['kind'],
+    event: string
+  ): void {
+    const eventKey = planActionKey(session, transition);
+    if (hasAgentEvent(this.deps.db, eventKey)) return;
+    const main = this.deps.conversations.getOrCreateMain({
+      role: 'project',
+      projectUuid: action.projectUuid,
+    });
+    const target = this.targetOf(session);
+    this.store({
+      conversationId: main.id,
+      eventKey,
+      content: [
+        '[Automatic notice from tim about a plan action in your project. The user did not write it.]',
+        `Event: ${event}`,
+        ...action.lines,
+        `Session ID: ${target.id}`,
+        `Event ID: ${eventKey}`,
+      ].join('\n'),
+      senderName: action.title,
+      attribution: sessionAttribution(kind, target),
+    });
+  }
+
+  /**
+   * The turns of some commands, such as `agent`, do not have their result, so the job record also
+   * counts. Without a launch ID, it is the newest job of this command for the plan.
+   */
+  private hasFailed(session: Session): boolean {
+    const { db } = this.deps;
+    const { launchRequestId, command } = session.sessionInfo;
+    const jobs = launchRequestId
+      ? listJobsForLaunch(db, launchRequestId)
+      : listJobsForPlan(db, planActionUuid(session)!, command, '').slice(0, 1);
+    return (
+      jobs.some((job) => job.status === 'failed') ||
+      readTurnHistory(session.messages).completed.at(-1)?.success === false
+    );
+  }
+
+  private projectIdOf(session: Session): number | null {
+    return this.targetOf(session).row?.project_id ?? session.projectId;
   }
 
   private launchOf(session: Session): AgentLaunchRow | null {
@@ -352,20 +553,29 @@ export class AgentEventReports {
 
   private reportEnd(session: Session): void {
     const turn = readTurnHistory(session.messages).completed.at(-1);
-    const failed = turn?.success === false;
+    // The report to the agent of the project is also its notice about the end of the plan action.
+    const action = this.planActionOf(session);
+    const owner = this.ownerOf(this.projectIdOf(session), 'sessions');
+    const planLines =
+      action && owner?.role === 'project' && owner.projectUuid === action.projectUuid
+        ? action.lines
+        : [];
+    const failed = planLines.length > 0 ? this.hasFailed(session) : turn?.success === false;
     this.reportUserSession(
       session,
       failed ? 'failed' : 'finished',
       'end',
       failed ? 'The session failed.' : 'The session finished.',
-      () =>
-        turn?.result
+      () => [
+        ...planLines,
+        ...(turn?.result
           ? [
               OTHER_AGENT_TEXT_NOTE,
               '',
               cutTextStart(turn.result, SESSION_TOOL_LIMITS.noticeResultCharacters),
             ]
-          : []
+          : []),
+      ]
     );
   }
 
@@ -382,7 +592,7 @@ export class AgentEventReports {
     const { linkedPrUrl } = sessionInfo;
     this.reportToOwner(
       `session:${hostId ?? 'server'}:${sessionInfo.sessionId}:${key}`,
-      target.row?.project_id ?? session.projectId,
+      this.projectIdOf(session),
       category,
       () => {
         const automation = linkedPrUrl ? automationLine(this.deps, linkedPrUrl) : null;

@@ -187,6 +187,18 @@ Producers store each transition in the table `project_event` (`src/tim/db/projec
 
 A session of the user that ends while the server is down gives no report.
 
+### Plan action notices
+
+The enabled agent of a project gets notices about the work in its project, so that it can keep its [status](#current-status) current. They have no event category, so the selection of `events` does not apply, and the overseer never gets them. Their event keys start with `plan-action:`. They go to the main conversation, and the turn that they start has no action.
+
+A **plan action** is a session that has a plan and runs one of the commands in `PLAN_ACTION_COMMANDS` (`agent_event_reports.ts`), such as `agent`, `generate`, `review`, `proof`, or `pr-fix`. Chats are not plan actions. It does not matter who started it.
+
+- **Start.** When the session is connected and has replayed its history, not when a launch is requested or queued. The notice has the action, the plan number and title, and the session ID for the session tools.
+- **End.** When the session counts as ended. The notice says that the action finished or failed. It failed when the last turn or the job record failed. tim sends no second notice when the final report of the [launch](session-tools.md#tracking), or the report about the end of a session of the user, goes to the same main conversation. The report of the user session then also has the `Action` and `Plan` lines.
+- **Plan status.** A plan that changes to `in_progress` gives a notice, also without a session: a command in a terminal, or a change from sync. Triggers on the `plan` table store the change in `plan_start_event`, and the server handles it within ten seconds. The notice has the action and the session ID when a connected session runs the plan. There is no notice when the start notice of a session of this plan arrived less than a minute before. A duplicate is possible when the session connects after the change.
+
+Each notice is sent one time, also after a restart of the server. A session that ends while the server is down gives no end notice.
+
 ### Help requests
 
 An agent that cannot continue can ask for help instead of a `FAILED` report. It runs `tim request-help --input "<question>"` (or `--input-file`). The command waits for the first answer, prints it, and the work continues. The prompts of the plan orchestrators (`orchestrator_prompt.ts`) tell the orchestrator to do this before it stops for a genuine failure. A subagent still reports `FAILED` to its orchestrator, which decides if help is necessary.
@@ -400,6 +412,10 @@ Other conversations do not change. The child sessions of the old process move to
 A call for a conversation that is archived already returns the current main conversation, or the task that replaced the old task.
 
 ## Web page
+
+### Current status
+
+A project agent describes its current work with the session tool `SetTimProjectAgentStatus`, at most 300 characters. The page of the agent shows it as **Current work**. An empty text removes it. It is in the server database (`project_agent_status`), not in a project setting, and it is not synced. The agent cannot name a project: tim uses the project of the agent. The [instructions](#instructions) of the role ask the agent to keep the status current, and to check the present state with its tools instead of relying on the notices that it remembers.
 
 `/overseer` shows the main conversation of the overseer, its state, its agent and model, and a message box. It needs no project. `/projects/<id>/agent` shows the same for the agent of a project. The [Agents subtab](web-interface.md#agents-subtab) of the Sessions tab shows the same pages next to a list of all agents. All of them use `AgentPage.svelte`, keyed by project. The **Agent** tab shows only for a project with an enabled agent. For a disabled agent, the page shows only a link to the project settings: the history and the instructions editor are not available until the user enables the agent again. The page of the overseer or an enabled agent also shows the open prompt of the live session and a link to its session page. The cards of the [approvals](#approvals) show between the history and the message box, and the selector marks each conversation with a pending one. After a failure it shows the error, a selector for the agent and model (preset to those of the failed conversation), and **Start new conversation**.
 

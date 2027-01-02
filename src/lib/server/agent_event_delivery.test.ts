@@ -17,6 +17,7 @@ import { insertAgentLaunch } from '$tim/db/agent_launch.js';
 import { syncBoardflowInboxItems } from '$tim/db/boardflow_inbox.js';
 import { completeCorrectRun, startCorrectRun } from '$tim/db/correct.js';
 import { listRecentInboxItems } from '$tim/db/inbox_item.js';
+import { markJobFinished, recordJobStart } from '$tim/db/job.js';
 import { recordProjectEvent } from '$tim/db/project_event.js';
 import { enrollPrShepherd } from '$tim/db/pr_shepherd.js';
 import { upsertPrStatus, type UpsertPrStatusInput } from '$tim/db/pr_status.js';
@@ -32,6 +33,7 @@ import type { InboxSignal } from '$common/github/webhook_event_handlers.js';
 import { insertLaunchedChat } from '$tim/db/launched_chat.js';
 import { enqueueManagedLaunch, refuseManagedLaunch } from '$tim/db/managed_machine.js';
 import { runMigrations } from '$tim/db/migrations.js';
+import { nonSyncedUpsertPlan } from '$tim/db/plan.js';
 import { getOrCreateProject, type Project } from '$tim/db/project.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
 import type { SpawnDetachedTimProcessOptions } from '$tim/launch/spawn_process.js';
@@ -655,6 +657,202 @@ describe('AgentEventDelivery', () => {
       onlineHosts.add('laptop');
       await waitUntil(() => rows().length === 1);
       expect(rows()[0].event_key).toBe(`launch:${requestId}:finished`);
+    });
+  });
+
+  describe('plan actions', () => {
+    function plan(planId: number, title: string): string {
+      const uuid = crypto.randomUUID();
+      nonSyncedUpsertPlan(db, project.id, { uuid, planId, title });
+      return uuid;
+    }
+
+    function planSession(
+      name: string,
+      planUuid: string,
+      options: TestSessionOptions = {}
+    ): TestSession {
+      const run = session(`${name}-connection`, {
+        command: 'agent',
+        planUuid,
+        repositoryId: project.repository_id,
+        ...options,
+      });
+      run.startAgent();
+      return run;
+    }
+
+    const planKeys = (): string[] => rows().map((row) => row.event_key);
+    const texts = (): string[] => reports(projectMain()).map((message) => message.content);
+
+    test('reports the start and the end of two concurrent actions one time', async () => {
+      enableProjectAgent({ sessions: false });
+      const first = planSession('first', plan(1, 'First'));
+      const second = planSession('second', plan(2, 'Second'), { command: 'generate' });
+      await waitUntil(() => texts().length === 2);
+      second.endTurn('broke', false);
+      second.disconnect();
+      first.disconnect();
+      await waitUntil(() => texts().length === 4);
+      first.connect();
+      first.disconnect();
+      await settle();
+
+      expect(planKeys().sort()).toEqual([
+        'plan-action:server:first-connection:end',
+        'plan-action:server:first-connection:start',
+        'plan-action:server:second-connection:end',
+        'plan-action:server:second-connection:start',
+      ]);
+      const find = (id: string, event: string) =>
+        texts().find((text) => text.includes(`Session ID: ${id}`) && text.includes(event));
+      expect(find('first-connection', 'started')).toContain('Action: agent\nPlan: #1 First');
+      expect(find('first-connection', 'finished')).toContain('Plan: #1 First');
+      expect(find('second-connection', 'started')).toContain('Action: generate\nPlan: #2 Second');
+      expect(find('second-connection', 'failed')).toContain('Plan: #2 Second');
+      // A notice cannot start more work.
+      expect(getAgentConversation(db, projectMain().id)!.event_turn).toBe(2);
+    });
+
+    test('a new server does not repeat the start notice', async () => {
+      enableProjectAgent();
+      const run = planSession('run', plan(1, 'First'));
+      await waitUntil(() => texts().length === 1);
+      stopServer([run]);
+      startServer();
+      run.connect(manager);
+      await settle();
+
+      expect(planKeys()).toEqual(['plan-action:server:run-connection:start']);
+    });
+
+    test('the end report of a session of the user is also the end notice', async () => {
+      enableProjectAgent();
+      // The turns of `agent` give no result, so use a command that does.
+      const run = planSession('run', plan(1, 'First'), { command: 'generate' });
+      run.endTurn('All done');
+      run.disconnect();
+      await waitUntil(() => texts().length === 2);
+      await settle();
+
+      expect(planKeys()).toEqual([
+        'plan-action:server:run-connection:start',
+        'session:server:run-connection:end',
+      ]);
+      expect(texts()[1]).toContain('Action: generate\nPlan: #1 First');
+      expect(texts()[1]).toContain('All done');
+    });
+
+    test('a failed job makes the action failed', async () => {
+      enableProjectAgent({ sessions: false });
+      const uuid = plan(1, 'First');
+      const run = planSession('run', uuid);
+      await waitUntil(() => texts().length === 1);
+      const jobId = recordJobStart(db, { projectId: project.id, jobType: 'agent', planUuid: uuid });
+      markJobFinished(db, jobId, 'failed');
+      run.disconnect();
+      await waitUntil(() => texts().length === 2);
+
+      expect(texts()[1]).toContain('Event: The plan action failed.');
+    });
+
+    test.each([
+      ['the project agent', true],
+      ['another conversation', false],
+    ])('the final report of a launch of %s', async (_name, isMain) => {
+      enableProjectAgent();
+      const planUuid = plan(1, 'First');
+      const origin = isMain ? projectMain() : service.createTask(OVERSEER);
+      const requestId = crypto.randomUUID();
+      insertAgentLaunch(db, {
+        request_id: requestId,
+        conversation_id: origin.id,
+        chat_id: 'origin-chat',
+        project_id: project.id,
+        plan_uuid: planUuid,
+        pr_number: null,
+        pr_url: null,
+        action: 'agent',
+        caller_request_id: null,
+        host_id: null,
+        state: 'running',
+      });
+      const run = planSession('run', planUuid, { launchRequestId: requestId });
+      await waitUntil(() => rows().length === 1);
+      run.disconnect();
+      await waitUntil(() => rows().length === (isMain ? 2 : 3));
+      await settle();
+
+      expect(planKeys()).toEqual([
+        'plan-action:server:run-connection:start',
+        `launch:${requestId}:finished`,
+        ...(isMain ? [] : ['plan-action:server:run-connection:end']),
+      ]);
+    });
+
+    function setStatus(uuid: string, status: 'pending' | 'in_progress' | 'done'): void {
+      nonSyncedUpsertPlan(db, project.id, { uuid, planId: 1, title: 'First', status });
+      delivery.schedule();
+    }
+
+    test('reports each change of a plan to in_progress, also without a session', async () => {
+      const uuid = plan(1, 'First');
+      // Without an enabled agent, the change is not reported later.
+      setStatus(uuid, 'in_progress');
+      await settle();
+      enableProjectAgent();
+      setStatus(uuid, 'in_progress');
+      await settle();
+      expect(rows()).toEqual([]);
+
+      setStatus(uuid, 'pending');
+      setStatus(uuid, 'in_progress');
+      await waitUntil(() => texts().length === 1);
+      setStatus(uuid, 'done');
+      setStatus(uuid, 'in_progress');
+      await waitUntil(() => texts().length === 2);
+
+      expect(texts()[0]).toContain('Event: The plan changed to in_progress.\nPlan: #1 First');
+      expect(texts()[0]).not.toContain('Session ID');
+      expect(getAgentConversation(db, projectMain().id)!.event_turn).toBe(2);
+    });
+
+    test('a plan change after the start notice of its session is not reported again', async () => {
+      enableProjectAgent();
+      const uuid = plan(1, 'First');
+      planSession('run', uuid);
+      await waitUntil(() => texts().length === 1);
+      setStatus(uuid, 'in_progress');
+      await settle();
+
+      expect(planKeys()).toEqual(['plan-action:server:run-connection:start']);
+    });
+
+    test('a plan change names a session that runs it', async () => {
+      const uuid = plan(1, 'First');
+      planSession('run', uuid);
+      enableProjectAgent();
+      setStatus(uuid, 'in_progress');
+      await waitUntil(() => texts().length === 1);
+
+      expect(texts()[0]).toContain('Action: agent\nSession ID: run-connection');
+    });
+
+    test('chats and disabled agents get no notices', async () => {
+      const planUuid = plan(1, 'First');
+      const disabled = planSession('disabled', planUuid);
+      await settle();
+      expect(rows()).toEqual([]);
+      disabled.disconnect();
+      await waitUntil(() => rows().length === 1);
+      // The usual report of the session of the user to the overseer.
+      expect(planKeys()).toEqual(['session:server:disabled-connection:end']);
+      expect(reports(overseerMain())[0]?.content ?? '').not.toContain('Plan: #1');
+
+      enableProjectAgent();
+      planSession('chat', planUuid, { command: 'chat' });
+      await settle();
+      expect(planKeys()).toHaveLength(1);
     });
   });
 

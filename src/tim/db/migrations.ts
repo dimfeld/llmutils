@@ -3144,6 +3144,36 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 129,
+    // The status that a project agent shows to the user. It is local and not synced.
+    up: `
+      CREATE TABLE IF NOT EXISTS project_agent_status (
+        project_id INTEGER PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE,
+        status TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+
+      -- The plans that started and that the web server did not handle yet. The triggers see each
+      -- write of a plan, from the commands of any process and from sync.
+      CREATE TABLE IF NOT EXISTS plan_start_event (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_uuid TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+      CREATE TRIGGER IF NOT EXISTS plan_start_event_after_insert
+      AFTER INSERT ON plan WHEN NEW.status = 'in_progress'
+      BEGIN
+        INSERT INTO plan_start_event (plan_uuid) VALUES (NEW.uuid);
+      END;
+      CREATE TRIGGER IF NOT EXISTS plan_start_event_after_update
+      AFTER UPDATE OF status ON plan
+      WHEN NEW.status = 'in_progress' AND OLD.status IS NOT 'in_progress'
+      BEGIN
+        INSERT INTO plan_start_event (plan_uuid) VALUES (NEW.uuid);
+      END;
+    `,
+  },
 ];
 
 const WORKSPACE_ID_PREFIX = 'workspace:';

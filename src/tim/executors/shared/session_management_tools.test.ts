@@ -34,6 +34,7 @@ describe('session management tools', () => {
           name !== 'StartTimSessions' &&
           name !== 'DelegateToTimAgent' &&
           name !== 'EscalateTimEvent' &&
+          name !== 'SetTimProjectAgentStatus' &&
           name !== 'AnswerTimHelpRequest' &&
           !/Tim(Plan|PlanAction|PrStatus|PrAction|Pr|Action|Project|Host|Inbox|InboxRead|ScheduledTask|BoardflowItem)s?$/.test(
             name
@@ -49,7 +50,8 @@ describe('session management tools', () => {
     expect(agentNames.at(-1)).toBe('EscalateTimEvent');
     const overseer = { toolSet: 'overseer' } as const;
     expect(getSessionManagementTools(overseer.toolSet).map((tool) => tool.name)).toEqual([
-      ...agentNames.slice(0, -1),
+      // Without SetTimProjectAgentStatus and EscalateTimEvent.
+      ...agentNames.slice(0, -2),
       'DelegateToTimAgent',
       'ListTimProjects',
       'CreateTimProject',
@@ -66,7 +68,11 @@ describe('session management tools', () => {
       createSessionManagementToolProvider({ ...overseer, handler }).definitions.map(
         (tool) => tool.name
       )
-    ).toEqual(SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'EscalateTimEvent'));
+    ).toEqual(
+      SESSION_MANAGEMENT_TOOL_NAMES.filter(
+        (name) => name !== 'EscalateTimEvent' && name !== 'SetTimProjectAgentStatus'
+      )
+    );
     expect(SESSION_MANAGEMENT_TOOL_NAMES).not.toContain(END_SESSION_TOOL_NAME);
 
     const childTools = getSessionManagementTools('child');

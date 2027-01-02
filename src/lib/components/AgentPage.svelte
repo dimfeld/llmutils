@@ -279,6 +279,12 @@
       {/if}
     </p>
   {/if}
+  {#if view?.status && !disabled}
+    <p class="shrink-0 border-b px-4 py-2 text-sm break-words">
+      <span class="text-muted-foreground">Current work:</span>
+      {view.status}
+    </p>
+  {/if}
   {#if view && !disabled}
     <div class="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
       <AgentConversation

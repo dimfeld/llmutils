@@ -673,6 +673,7 @@ describe('Claude tim MCP child server', () => {
           name !== 'StartTimSessions' &&
           name !== 'DelegateToTimAgent' &&
           name !== 'EscalateTimEvent' &&
+          name !== 'SetTimProjectAgentStatus' &&
           name !== 'AnswerTimHelpRequest' &&
           !/Tim(Plan|PlanAction|PrStatus|PrAction|Pr|Action|Project|Host|Inbox|InboxRead|ScheduledTask|BoardflowItem)s?$/.test(
             name
@@ -687,7 +688,9 @@ describe('Claude tim MCP child server', () => {
     ]);
     expect(createClaudeMcpServer({ ...options, sessionToolSet: 'overseer' }).toolNames).toEqual([
       SHOW_IMAGE_TOOL_NAME,
-      ...SESSION_MANAGEMENT_TOOL_NAMES.filter((name) => name !== 'EscalateTimEvent'),
+      ...SESSION_MANAGEMENT_TOOL_NAMES.filter(
+        (name) => name !== 'EscalateTimEvent' && name !== 'SetTimProjectAgentStatus'
+      ),
     ]);
     const child = createClaudeMcpServer({ ...options, sessionToolSet: 'child' });
     expect(child.toolNames).toEqual([SHOW_IMAGE_TOOL_NAME, 'SendTimSessionMessage']);

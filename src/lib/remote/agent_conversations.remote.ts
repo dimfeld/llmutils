@@ -32,6 +32,7 @@ import {
   type AgentModelChoice,
 } from '$tim/db/agent_conversation.js';
 import { getProjectById } from '$tim/db/project.js';
+import { getProjectAgentStatus } from '$tim/db/project_agent_status.js';
 import { getProjectSettingWithMetadata } from '$tim/db/project_settings.js';
 import { getProjectAgentSettings } from '$tim/project_agent/load.js';
 import { PROJECT_AGENT_SETTING_KEY } from '$tim/project_agent/settings.js';
@@ -63,6 +64,8 @@ export interface AgentConversationView {
   modelOptions: AgentModelChoice[];
   /** The events that the overseer reports. Null for a project agent, which has them in its setting. */
   eventSettings: AgentEventSettings | null;
+  /** The current work, as the project agent described it. Null without one. */
+  status: string | null;
   state: AgentConversationState;
   lastError: string | null;
   /** The connection of the live session, for the prompts and the session page. */
@@ -176,6 +179,7 @@ export const getAgentConversationView = query(
       archived: conversation.archived_at !== null,
       choice: { provider: conversation.provider, model: conversation.model },
       eventSettings: projectId === undefined ? getOverseerEventSettings(db) : null,
+      status: projectId === undefined ? null : getProjectAgentStatus(db, projectId),
       defaults: getAgentDefaults(db, conversation.agent_id),
       settingRevision:
         projectId === undefined

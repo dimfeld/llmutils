@@ -30,6 +30,8 @@ import {
 import type { TimConfig } from '$tim/configSchema.js';
 import { enqueueManagedLaunch, listQueuedManagedLaunches } from '$tim/db/managed_machine.js';
 import { getOrCreateProject, type Project } from '$tim/db/project.js';
+import { getProjectAgentStatus, setProjectAgentStatus } from '$tim/db/project_agent_status.js';
+import { SESSION_TOOL_LIMITS } from '$tim/executors/shared/session_management_tools.js';
 import { setProjectHostLocation } from '$tim/db/project_host_location.js';
 import { setProjectSetting } from '$tim/db/project_settings.js';
 import { recordWorkspace } from '$tim/db/workspace.js';
@@ -891,6 +893,39 @@ describe('SessionToolService', () => {
         { project_id: project.id, session_access: null, agent_id: null },
         { project_id: project.id },
       ]);
+    });
+
+    test('a project agent sets and removes only the status of its own project', async () => {
+      const { session: caller } = projectAgent();
+      setProjectAgentStatus(db, other.id, 'Other work');
+
+      const set = await caller.request('SetTimProjectAgentStatus', { status: ' Plan #3 ' });
+      expect(set.ok).toBe(true);
+      expect(getProjectAgentStatus(db, project.id)).toBe('Plan #3');
+
+      for (const input of [
+        { status: 'x'.repeat(SESSION_TOOL_LIMITS.statusCharacters + 1) },
+        { status: 'x', project: String(other.id) },
+      ]) {
+        expect((await caller.request('SetTimProjectAgentStatus', input)).ok).toBe(false);
+      }
+      expect(getProjectAgentStatus(db, project.id)).toBe('Plan #3');
+
+      expect((await caller.request('SetTimProjectAgentStatus', { status: '' })).ok).toBe(true);
+      expect(getProjectAgentStatus(db, project.id)).toBeNull();
+      expect(getProjectAgentStatus(db, other.id)).toBe('Other work');
+    });
+
+    test('the overseer and ordinary chats cannot set a status', async () => {
+      const overseer = agentChat('overseer', getOrCreateGlobalAgent(db)).session;
+
+      for (const caller of [overseer, manager('normal', 'all')]) {
+        expect(await caller.request('SetTimProjectAgentStatus', { status: 'x' })).toEqual({
+          ok: false,
+          text: 'Session tool SetTimProjectAgentStatus is not available for this session',
+        });
+      }
+      expect(getProjectAgentStatus(db, project.id)).toBeNull();
     });
 
     test('the next request fails after the project agent is disabled', async () => {
