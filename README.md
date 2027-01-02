@@ -811,7 +811,7 @@ The overseer can also list, create, change, and delete projects, and list, add, 
 
 When the agent of a `tim agent` run is stuck, it runs `tim request-help --input "<question>"` and waits, instead of an immediate failure. The project agent, or else the overseer, gets the question. It answers, or it asks you first. You can also answer on the page of the session. Without an answer in four hours (`--timeout <minutes>`), the run reports the failure. See [help requests](docs/agent-conversations.md#help-requests).
 
-When an agent reports an event, a dot shows on **Overseer**, or on the **Agent** tab and the project in the sidebar, until you read the conversation. With browser notification permission, you also get one alert for each report. You can turn these alerts off for each browser. See [unread reports](docs/agent-conversations.md#unread-reports).
+When an agent reports an event, a dot shows on **Overseer**, or on the **Agents** subtab and the project in the sidebar, until you read the conversation. With browser notification permission, you also get one alert for each report. You can turn these alerts off for each browser. See [unread reports](docs/agent-conversations.md#unread-reports).
 
 The overseer keeps durable facts, such as your preferences and decisions, as Markdown notes on the server machine: one file for each fact and the index `MEMORY.md`. Each new process of a conversation gets the current index, and you can read or edit the files. By default they are in `~/.config/tim/agents/overseer/memory`. To use a different directory for the overseer, set it in the global config and restart the web server. The notes are then in its `memory` subdirectory, and tim does not move the earlier notes:
 

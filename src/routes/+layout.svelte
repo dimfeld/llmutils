@@ -8,6 +8,7 @@
   import MobileNav from '#lib/components/MobileNav.svelte';
   import MobileProjectSwitcher from '#lib/components/MobileProjectSwitcher.svelte';
   import { page } from '$app/state';
+  import { agentSubtabHref } from '#lib/utils/agent_list.js';
   import type { Snippet } from 'svelte';
   import { goto } from '$app/navigation';
   import { setSessionManager } from '#lib/stores/session_state.svelte.js';
@@ -132,7 +133,7 @@
       ...(agentEnabled && projectId !== 'all'
         ? {
             navigateProjectAgent() {
-              void goto(findAgentUnread(Number(projectId))?.href ?? projectUrl(projectId, 'agent'));
+              void goto(agentSubtabHref(projectId, projectId, findAgentUnread(Number(projectId))));
             },
           }
         : {}),
