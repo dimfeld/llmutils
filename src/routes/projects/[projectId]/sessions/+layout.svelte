@@ -99,7 +99,7 @@
       groups={sessionManager.sessionGroups}
       selectedSessionId={selectedId}
       sessionHref={(connectionId) =>
-        `/projects/${projectId}/sessions/${encodeURIComponent(connectionId)}`}
+        `/projects/${sessionManager.sessions.get(connectionId)?.projectId ?? projectId}/sessions/${encodeURIComponent(connectionId)}`}
     />
   {/if}
   {#snippet detail()}
