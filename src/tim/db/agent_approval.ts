@@ -15,6 +15,7 @@ export const PROTECTED_OPERATIONS = [
   'remove_host',
   'revoke_host',
   'merge_pr',
+  'merge_plan',
   'enable_auto_merge',
   'start_sessions',
   'start_plan_actions',

@@ -852,8 +852,9 @@ export async function createPlanFromWeb(
     { ...input, title: input.title?.trim() || undefined },
     { effectiveConfig: config, projectAlreadyValidated: true }
   );
-  if (normalized.status === 'queued') {
-    fail('validation_failed', 'Generate the plan before setting a new plan to queued', 'status');
+  // A new plan cannot be an epic or have a generated guide, so only a simple one can run.
+  if (normalized.status === 'queued' && !normalized.simple) {
+    fail('validation_failed', 'Only a simple plan can be queued when you create it', 'status');
   }
   const title = normalized.title ?? (await generatePlanTitle(normalized, config));
   if (!title) {

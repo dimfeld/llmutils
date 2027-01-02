@@ -123,125 +123,136 @@ export async function handleMergeCommand(
   const config = await loadEffectiveConfig(globalOpts.config, { cwd: repoRoot });
   const { plan, planPath } = await resolvePlanByNumericId(planId, repoRoot);
 
-  if (config.developmentWorkflow !== 'trunk-based') {
-    throw new Error('tim merge is available only when developmentWorkflow is "trunk-based".');
-  }
-
-  const trunkBranch = await getTrunkBranch(repoRoot);
-  const { repository } = await resolveProjectContext(repoRoot);
-  const { plans } = loadPlansFromDb(repoRoot, repository.repositoryId);
-  plans.set(plan.id, plan);
-  const branchNames = new Map<number, string>();
-  async function branchOf(entry: PlanSchema): Promise<string> {
-    let branchName = branchNames.get(entry.id);
-    if (branchName === undefined) {
-      branchName = await resolvePlanBranchName(entry, repoRoot, config);
-      branchNames.set(entry.id, branchName);
-    }
-    return branchName;
-  }
-
-  // Validate the plan before the stack lookup, which contacts origin.
-  if (!plan.epic && !MERGEABLE_PLAN_STATUSES.has(plan.status)) {
-    throw new Error(
-      `Plan ${plan.id} has the status "${plan.status}". Only plans with the status needs_review, reviewed, or done can be merged.`
-    );
-  }
-  if (!plan.epic && (await branchOf(plan)) === trunkBranch) {
-    throw new Error(`The branch of plan ${plan.id} is the trunk branch "${trunkBranch}".`);
-  }
-
-  const sequence = await resolveMergeSequence({
-    target: plan,
-    plans,
-    hasRemoteBranch: async (entry) => remoteBranchExists(repoRoot, await branchOf(entry)),
-  });
-  for (const entry of sequence) {
-    if ((await branchOf(entry)) === trunkBranch) {
-      throw new Error(`The branch of plan ${entry.id} is the trunk branch "${trunkBranch}".`);
-    }
-  }
-  if (sequence.length === 0) {
-    log(`The work of epic ${plan.id} is already merged to ${trunkBranch}.`);
-    return;
-  }
-  if (sequence.length > 1 || sequence[0].id !== plan.id) {
-    log(
-      `Merging ${sequence.length} plans in this order: ${sequence.map((entry) => entry.id).join(', ')}`
-    );
-  }
-
   await runWithHeadlessAdapterIfEnabled({
     enabled: !isTunnelActive(),
     command: 'merge',
     interactive: options.terminalInput !== false,
     plan: { id: plan.id, uuid: plan.uuid, title: plan.title },
     callback: async () => {
-      let baseDir = repoRoot;
-      let planFile = planPath ?? '';
-      let preparedWorkspace = false;
-
-      if (options.workspace !== undefined || options.autoWorkspace || options.newWorkspace) {
-        const workspaceResult = await setupWorkspace(
-          {
-            workspace: options.workspace,
-            autoWorkspace: options.autoWorkspace,
-            newWorkspace: options.newWorkspace,
-            createBranch: false,
-            planId: plan.id,
-            planUuid: plan.uuid,
-            checkoutBranch: await branchOf(sequence[0]),
-            allowPrimaryWorkspaceWhenLocked: true,
-          },
-          baseDir,
-          planFile || undefined,
-          config,
-          'tim merge'
-        );
-        baseDir = workspaceResult.baseDir;
-        planFile = workspaceResult.planFile;
-        preparedWorkspace = workspaceResult.workspaceTaskId !== undefined;
-        updateHeadlessSessionInfo({ workspacePath: baseDir });
-      }
-
-      const isJj = await getUsingJj(baseDir);
-      await ensureCleanCheckout(baseDir, isJj, preparedWorkspace);
-
-      // The heads of the branches that this run merged, as they were before the merge. A plan
-      // stacked on one of them still has its original commits.
-      const mergedHeads: string[] = [];
-      for (const entry of sequence) {
-        // Read the plan again, because the merge of a plan below it can change it.
-        const resolved = await resolvePlanByNumericId(entry.id, repoRoot);
-        const ctx: MergeContext = {
-          baseDir,
-          isJj,
-          branchName: await branchOf(entry),
-          trunkBranch,
-          trunkRef: isJj ? `${trunkBranch}@origin` : `origin/${trunkBranch}`,
-          plan: resolved.plan,
-          planFile: entry.id === plan.id ? planFile : (resolved.planPath ?? ''),
-          config,
-          options,
-        };
-        try {
-          mergedHeads.push(await mergePlan(ctx, repoRoot, mergedHeads));
-        } catch (err) {
-          if (mergedHeads.length > 0) {
-            const merged = sequence.slice(0, mergedHeads.length).map((done) => done.id);
-            warn(
-              `Plans ${merged.join(', ')} are merged to ${trunkBranch}. Plan ${entry.id} is not. Fix the problem and run "tim merge ${plan.id}" again to merge the rest.`
-            );
-          }
-          throw err;
-        }
-      }
-
-      if (sequence.length > 1) {
-        log(chalk.green(`✓ Merged ${sequence.length} plans to ${trunkBranch}.`));
+      try {
+        await runMerge();
+      } catch (err) {
+        // The session must have the reason, for a caller that reads only the session.
+        warn(`The merge failed: ${(err as Error).message}`);
+        throw err;
       }
     },
   });
+
+  // These checks run in the session, so that a refusal is recorded as a failed job.
+  async function runMerge(): Promise<void> {
+    if (config.developmentWorkflow !== 'trunk-based') {
+      throw new Error('tim merge is available only when developmentWorkflow is "trunk-based".');
+    }
+
+    const trunkBranch = await getTrunkBranch(repoRoot);
+    const { repository } = await resolveProjectContext(repoRoot);
+    const { plans } = loadPlansFromDb(repoRoot, repository.repositoryId);
+    plans.set(plan.id, plan);
+    const branchNames = new Map<number, string>();
+    async function branchOf(entry: PlanSchema): Promise<string> {
+      let branchName = branchNames.get(entry.id);
+      if (branchName === undefined) {
+        branchName = await resolvePlanBranchName(entry, repoRoot, config);
+        branchNames.set(entry.id, branchName);
+      }
+      return branchName;
+    }
+
+    // Validate the plan before the stack lookup, which contacts origin.
+    if (!plan.epic && !MERGEABLE_PLAN_STATUSES.has(plan.status)) {
+      throw new Error(
+        `Plan ${plan.id} has the status "${plan.status}". Only plans with the status needs_review, reviewed, or done can be merged.`
+      );
+    }
+    if (!plan.epic && (await branchOf(plan)) === trunkBranch) {
+      throw new Error(`The branch of plan ${plan.id} is the trunk branch "${trunkBranch}".`);
+    }
+
+    const sequence = await resolveMergeSequence({
+      target: plan,
+      plans,
+      hasRemoteBranch: async (entry) => remoteBranchExists(repoRoot, await branchOf(entry)),
+    });
+    for (const entry of sequence) {
+      if ((await branchOf(entry)) === trunkBranch) {
+        throw new Error(`The branch of plan ${entry.id} is the trunk branch "${trunkBranch}".`);
+      }
+    }
+    if (sequence.length === 0) {
+      log(`The work of epic ${plan.id} is already merged to ${trunkBranch}.`);
+      return;
+    }
+    if (sequence.length > 1 || sequence[0].id !== plan.id) {
+      log(
+        `Merging ${sequence.length} plans in this order: ${sequence.map((entry) => entry.id).join(', ')}`
+      );
+    }
+
+    let baseDir = repoRoot;
+    let planFile = planPath ?? '';
+    let preparedWorkspace = false;
+
+    if (options.workspace !== undefined || options.autoWorkspace || options.newWorkspace) {
+      const workspaceResult = await setupWorkspace(
+        {
+          workspace: options.workspace,
+          autoWorkspace: options.autoWorkspace,
+          newWorkspace: options.newWorkspace,
+          createBranch: false,
+          planId: plan.id,
+          planUuid: plan.uuid,
+          checkoutBranch: await branchOf(sequence[0]),
+          allowPrimaryWorkspaceWhenLocked: true,
+        },
+        baseDir,
+        planFile || undefined,
+        config,
+        'tim merge'
+      );
+      baseDir = workspaceResult.baseDir;
+      planFile = workspaceResult.planFile;
+      preparedWorkspace = workspaceResult.workspaceTaskId !== undefined;
+      updateHeadlessSessionInfo({ workspacePath: baseDir });
+    }
+
+    const isJj = await getUsingJj(baseDir);
+    await ensureCleanCheckout(baseDir, isJj, preparedWorkspace);
+
+    // The heads of the branches that this run merged, as they were before the merge. A plan
+    // stacked on one of them still has its original commits.
+    const mergedHeads: string[] = [];
+    for (const entry of sequence) {
+      // Read the plan again, because the merge of a plan below it can change it.
+      const resolved = await resolvePlanByNumericId(entry.id, repoRoot);
+      const ctx: MergeContext = {
+        baseDir,
+        isJj,
+        branchName: await branchOf(entry),
+        trunkBranch,
+        trunkRef: isJj ? `${trunkBranch}@origin` : `origin/${trunkBranch}`,
+        plan: resolved.plan,
+        planFile: entry.id === plan.id ? planFile : (resolved.planPath ?? ''),
+        config,
+        options,
+      };
+      try {
+        mergedHeads.push(await mergePlan(ctx, repoRoot, mergedHeads));
+      } catch (err) {
+        if (mergedHeads.length > 0) {
+          const merged = sequence.slice(0, mergedHeads.length).map((done) => done.id);
+          warn(
+            `Plans ${merged.join(', ')} are merged to ${trunkBranch}. Plan ${entry.id} is not. Fix the problem and run "tim merge ${plan.id}" again to merge the rest.`
+          );
+        }
+        throw err;
+      }
+    }
+
+    if (sequence.length > 1) {
+      log(chalk.green(`✓ Merged ${sequence.length} plans to ${trunkBranch}.`));
+    }
+  }
 }
 
 /**

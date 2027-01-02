@@ -37,6 +37,8 @@ tim add "Plan title" --details "..." --planned --status queued  # Queue at once 
 tim add "Plan title" --edit    # Open in editor after creation
 ```
 
+When the user explicitly asks to queue a plan, mark it simple and set the status to `queued` at once. Do not generate it first: use `tim add "Plan title" --details "..." --simple --status queued` for a new plan, or `tim set 123 --simple --status queued` for an existing one.
+
 ### tim generate
 
 Generate the plan details (implementation guide and acceptance scenarios) interactively using Claude Code. On a planned plan, this re-plans it. See `generating-plans.md`.

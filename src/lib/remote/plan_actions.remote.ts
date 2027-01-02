@@ -12,13 +12,13 @@ import { getProjectSetting } from '$tim/db/project_settings.js';
 import { AUTO_RUN_SETTING_KEY, parseAutoRunSetting } from '$tim/auto_run/settings.js';
 import { launchAction } from '#lib/server/action_launch.js';
 import {
+  launchMerge,
   launchPlanAction,
   launchStandardAction,
   type ManagedCapableLaunchResult,
   type PlanDetail,
   type PlanDetailResult,
 } from '#lib/server/plan_launch.js';
-import { isPlanEligibleForMerge } from '#lib/utils/merge_eligibility.js';
 import {
   hasFixableProofFailures,
   isPlanEligibleForProofWithConfigured,
@@ -290,21 +290,7 @@ export const startRebase = command(planLaunchSchema, async ({ planUuid, hostId }
 );
 
 export const startMerge = command(planLaunchSchema, async ({ planUuid, hostId }) =>
-  launchPlanAction({
-    commandName: 'merge',
-    planUuid,
-    hostId,
-    action: { type: 'merge' },
-    needsConfig: true,
-    gate: (config) => {
-      if (config?.developmentWorkflow !== 'trunk-based') {
-        error(400, 'Merge to main is available only for trunk-based projects');
-      }
-    },
-    isEligible: (plan, config): plan is PlanDetailResult =>
-      isPlanEligibleForMerge(plan, config?.developmentWorkflow),
-    eligibilityError: 'Plan is not eligible for merge',
-  })
+  launchMerge(planUuid, { hostId })
 );
 
 export const startReview = command(managedLaunchSchema, async (request) =>

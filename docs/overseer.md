@@ -115,6 +115,7 @@ Some tim tool actions need your decision on a card in the conversation:
 - delete a plan or a project,
 - revoke or remove a runner host,
 - merge a PR or turn on its auto-merge,
+- merge plans to main with `tim merge` (trunk-based projects),
 - start more than three sessions, plan actions, or PR actions in one turn.
 
 A message in the chat does not approve a card. Each decision works one time. A card stays after a reload or a server restart.
@@ -122,6 +123,10 @@ A message in the chat does not approve a card. Each decision works one time. A c
 After **Reject**, nothing is done, and the agent gets the outcome. No action of this list runs without a new approval. In an automatic turn (an event, the reply to a delegated request, or a delegated request from such a turn), tim also refuses a new card for the same rejected action, for both roles. You can ask an agent to propose it again. Then you get a new card. See [rejected actions](agent-conversations.md#rejected-actions).
 
 The limit of three starts counts one turn of one conversation. It does not find a batch that an agent divides over turns, or sessions that it starts with shell commands.
+
+In a project with the trunk-based [development workflow](../README.md), you can ask an agent to merge completed plans. It finds the plans in `needs_review`, and starts the merge after you approve the card. It reports a refusal or a failure with its reason. In other projects, the agents use pull requests.
+
+When you ask an agent to queue a plan, it marks the plan simple and queued at once, without a generate step.
 
 ## Delegation
 

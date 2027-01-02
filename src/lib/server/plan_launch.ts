@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { Database } from 'bun:sqlite';
 
+import { isPlanEligibleForMerge, type DevelopmentWorkflow } from '#lib/utils/merge_eligibility.js';
 import { getPlanByUuid } from '$tim/db/plan.js';
 import type { ManagedPlanAction } from '$tim/db/managed_machine.js';
 import type { ActionConfig } from '$tim/launch/action_config.js';
@@ -118,6 +119,38 @@ export async function launchPlanAction(
   });
   if (result.status === 'queued') return { ...result, planId: row.plan_id };
   return result.status === 'started' ? { ...result, planId: plan!.planId } : result;
+}
+
+/** Why the plan cannot be merged to main, or null. */
+export function getPlanMergeRefusal(
+  plan: Parameters<typeof isPlanEligibleForMerge>[0],
+  developmentWorkflow: DevelopmentWorkflow | undefined
+): string | null {
+  if (developmentWorkflow !== 'trunk-based') {
+    return 'Merge to main is available only for trunk-based projects';
+  }
+  return isPlanEligibleForMerge(plan, developmentWorkflow)
+    ? null
+    : 'Plan is not eligible for merge';
+}
+
+/** Start `tim merge` for a plan of a trunk-based project. */
+export function launchMerge(
+  planUuid: string,
+  { hostId, requestId }: Pick<StandardLaunchOptions, 'hostId' | 'requestId'> = {}
+): Promise<LaunchResult> {
+  return launchPlanAction({
+    commandName: 'merge',
+    planUuid,
+    hostId,
+    requestId,
+    action: { type: 'merge' },
+    needsConfig: true,
+    gate: (config, plan) => {
+      const refusal = getPlanMergeRefusal(plan, config?.developmentWorkflow);
+      if (refusal !== null) error(400, refusal);
+    },
+  });
 }
 
 export interface StandardLaunchOptions {

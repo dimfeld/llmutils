@@ -17,7 +17,7 @@ vi.mock('../headless.js', async (importOriginal) => ({
   updateHeadlessSessionInfo: vi.fn(),
 }));
 
-import { closeDatabaseForTesting, getDatabase } from '../db/database.js';
+import { closeDatabaseForTesting, getDatabase, openDatabase } from '../db/database.js';
 import { setPlanBaseTracking } from '../db/plan.js';
 import { clearPlanSyncContext } from '../db/plan_sync.js';
 import { recordWorkspace } from '../db/workspace.js';
@@ -104,8 +104,9 @@ async function cloneRepo(vcs: Vcs, originDir: string, targetDir: string): Promis
 }
 
 /**
- * Create origin, the upstream clone, and the work clone in `root`. Process starts dominate the time
- * of these tests, so each test copies a template instead of running all these commands again.
+ * Create origin, the upstream clone, the work clone, and an empty tim database in `root`. Process
+ * starts and database migrations take much of the time of these tests, so each test copies a
+ * template instead of doing all of this again.
  */
 async function buildTemplate(root: string, vcs: Vcs, config: string): Promise<void> {
   const { originDir, upstreamDir, workDir } = repoPaths(root);
@@ -118,6 +119,8 @@ async function buildTemplate(root: string, vcs: Vcs, config: string): Promise<vo
   await run(upstreamDir, 'git', 'commit', '-qm', 'initial');
   await run(upstreamDir, 'git', 'push', '-q', 'origin', 'main');
   await cloneRepo(vcs, originDir, workDir);
+  // The tests use `xdg` as XDG_CONFIG_HOME, so they find this database without migrations.
+  openDatabase(path.join(root, 'xdg', 'tim', 'tim.db')).close(false);
   // The sample hooks are most of the files in a new repository, and make each copy slow.
   for (const gitDir of [originDir, path.join(upstreamDir, '.git'), path.join(workDir, '.git')]) {
     await fs.rm(path.join(gitDir, 'hooks'), { recursive: true, force: true });
@@ -306,8 +309,10 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
   describe.each<Vcs>(['git', 'jj'])('%s', (vcs) => {
     const vcsTest = test.skipIf(vcs === 'jj' && !jjAvailable);
     const slowVcsTest = vcs === 'jj' ? slowJjTest : slowTest;
+    // For cases where the Git run is enough by default, because jj starts slower processes.
+    const slowIfJjTest = vcs === 'jj' ? slowJjTest : test;
 
-    vcsTest('finalizes a completed plan without an agent or a status change', async () => {
+    slowIfJjTest('finalizes a completed plan without an agent or a status change', async () => {
       const repo = await createRepo(vcs);
       await seedPlan(repo);
       await createBranch(repo, BRANCH, 'main', [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]);
@@ -362,7 +367,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       expect(execute).not.toHaveBeenCalled();
     });
 
-    vcsTest('uses the plan executor to resolve finalization conflicts', async () => {
+    slowVcsTest('uses the plan executor to resolve finalization conflicts', async () => {
       const repo = await createRepo(vcs);
       await seedPlan(repo);
       await createBranch(repo, BRANCH, 'main', [{ 'shared.txt': 'feature\n' }]);
@@ -427,7 +432,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       ).toBe('main');
     });
 
-    vcsTest('merges the unmerged plans of the stack below the plan', async () => {
+    slowVcsTest('merges the unmerged plans of the stack below the plan', async () => {
       const repo = await createRepo(vcs);
       await createBranch(repo, 'feature/a', 'main', [
         { 'a.txt': 'draft\n' },

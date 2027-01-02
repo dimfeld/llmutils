@@ -503,6 +503,9 @@ export class SessionToolService {
   ): Promise<string> {
     const { db } = this.deps;
     const plans = this.planTools(caller);
+    if (args.action === 'merge' && args.provider) {
+      throw new Error('A managed machine cannot run merge. Do not give a provider.');
+    }
     // Each plan must exist in the scope of the agent before any of them starts.
     const planUuids = [...new Set(args.plans)].map((uuid) => plans.resolvePlan(uuid).uuid);
     const batch: PlanActionBatch = {
@@ -518,6 +521,16 @@ export class SessionToolService {
       (planUuid) => !isPlanLaunchKnown(this.deps, origin.conversationId, batch, planUuid)
     );
     if (fresh.length === 0) return (await startPlanActions(this.deps, batch, origin)).text;
+
+    // A merge to main is protected, so it always needs the user, also for one plan.
+    if (batch.action === 'merge') {
+      const payload: PlanActionBatch = { ...batch, planUuids: fresh };
+      return this.proposeAction(caller, 'merge_plan', payload, {
+        notDone: 'Nothing was merged. A merge to main needs the approval of the user.',
+        after: 'starts the merge',
+        instead: 'merge',
+      });
+    }
 
     const gate = this.gateStarts(
       caller,

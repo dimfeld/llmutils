@@ -18,6 +18,7 @@ const OPERATION_POLICIES: Record<ProtectedOperation, OperationPolicy> = {
   remove_host: { projectAgent: false, unapprovedTargets: 0 },
   revoke_host: { projectAgent: false, unapprovedTargets: 0 },
   merge_pr: { projectAgent: true, unapprovedTargets: 0 },
+  merge_plan: { projectAgent: true, unapprovedTargets: 0 },
   enable_auto_merge: { projectAgent: true, unapprovedTargets: 0 },
   start_sessions: { projectAgent: true, unapprovedTargets: MAX_UNAPPROVED_SESSIONS },
   start_plan_actions: { projectAgent: true, unapprovedTargets: MAX_UNAPPROVED_SESSIONS },

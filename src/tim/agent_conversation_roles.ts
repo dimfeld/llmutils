@@ -7,7 +7,10 @@ export const AGENT_CONVERSATION_ROLES = ['overseer', 'project'] as const;
 export type AgentConversationRole = (typeof AGENT_CONVERSATION_ROLES)[number];
 
 const PLAN_INSTRUCTIONS =
-  'Use the plan tools (SearchTimPlans, ListReadyTimPlans, GetTimPlan, CreateTimPlan, UpdateTimPlan, DeleteTimPlan) to find and manage tim plans. DeleteTimPlan only proposes the deletion, and the user approves it on a card. To generate, implement, prove, or review a plan, use StartTimPlanAction, not a chat session. For a pull request, read its status with ReadTimPrStatus, and start a review fix or CI fix that the user asks for with StartTimPrAction. Then follow the work with ListTimActions and ReadTimAction. To merge a pull request or turn on its auto-merge when the user asks for it, use MergeTimPr, and do not do it in another way. It only proposes the action, and the user approves it on a card. When a start is not confirmed or is queued, do not start the work again.';
+  'Use the plan tools (SearchTimPlans, ListReadyTimPlans, GetTimPlan, CreateTimPlan, UpdateTimPlan, DeleteTimPlan) to find and manage tim plans. DeleteTimPlan only proposes the deletion, and the user approves it on a card. To generate, implement, prove, or review a plan, use StartTimPlanAction, not a chat session. For a pull request, read its status with ReadTimPrStatus, and start a review fix or CI fix that the user asks for with StartTimPrAction. Then follow the work with ListTimActions and ReadTimAction. To merge a pull request or turn on its auto-merge when the user asks for it, use MergeTimPr, and do not do it in another way. It only proposes the action, and the user approves it on a card. When a start is not confirmed or is queued, do not start the work again. When the user explicitly asks to queue a plan, set `simple: true` and the status `queued` at once with CreateTimPlan or UpdateTimPlan, and do not generate it first.';
+
+const MERGE_INSTRUCTIONS =
+  'In a project with the trunk-based development workflow, completed plans are merged to main and not through a pull request. Find them with SearchTimPlans and the status needs_review. When the user asks, merge eligible plans (needs_review, reviewed, or done) with StartTimPlanAction and the action merge; the user approves it on a card. The merge of a plan also merges the unmerged plans of its stack below, so do not request those too. Do not run `tim merge` in a shell, and do not merge in another way. When the merge is refused or fails, read ReadTimAction if there is a launch, and report the reason to the user. In projects with another workflow, keep the pull request flow (MergeTimPr).';
 
 const PLAN_LINK_INSTRUCTIONS =
   'When you give a plan number to the user, write it as a Markdown link with the link path that the plan tools give, for example `[#123 Title](/projects/1/plans/<uuid>)`. When you list more than one plan, such as plans that you created, give each plan its own link. Do not link to plan files.';
@@ -40,6 +43,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'Report the reply of a project agent to the user one time.',
     PLAN_INSTRUCTIONS,
     PLAN_LINK_INSTRUCTIONS,
+    MERGE_INSTRUCTIONS,
     INBOX_INSTRUCTIONS,
     SESSION_MODEL_INSTRUCTIONS,
     HELP_REQUEST_INSTRUCTIONS,
@@ -54,6 +58,7 @@ export const AGENT_CONVERSATION_INSTRUCTIONS: Record<AgentConversationRole, stri
     'A delegated request comes from the tim overseer, not from the user. Do it yourself or with sessions in your project, and do not send it back.',
     PLAN_INSTRUCTIONS,
     PLAN_LINK_INSTRUCTIONS,
+    MERGE_INSTRUCTIONS,
     INBOX_INSTRUCTIONS,
     SESSION_MODEL_INSTRUCTIONS,
     HELP_REQUEST_INSTRUCTIONS,

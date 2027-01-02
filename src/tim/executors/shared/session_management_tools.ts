@@ -317,14 +317,14 @@ export const deletePlanArgumentsSchema = getPlanArgumentsSchema;
 
 const shortText = z.string().trim().min(1).max(500);
 
-export const PLAN_ACTIONS = ['generate', 'agent', 'proof', 'review'] as const;
+export const PLAN_ACTIONS = ['generate', 'agent', 'proof', 'review', 'merge'] as const;
 
 export const startPlanActionArgumentsSchema = z
   .object({
     action: z
       .enum(PLAN_ACTIONS)
       .describe(
-        'generate: write the guide of a plan. agent: implement it. proof: generate proof. review: review it'
+        'generate: write the guide of a plan. agent: implement it. proof: generate proof. review: review it. merge: merge the completed plan to main (trunk-based projects only)'
       ),
     plans: z
       .array(z.string().uuid())
@@ -337,7 +337,9 @@ export const startPlanActionArgumentsSchema = z
     provider: z
       .enum(MANAGED_MACHINE_PROVIDERS)
       .optional()
-      .describe('Run on a managed machine of this provider. Not together with `host`'),
+      .describe(
+        'Run on a managed machine of this provider. Not together with `host`, and not for merge'
+      ),
     requestId: shortText
       .optional()
       .describe('Your own ID for this request. A repeated call with it starts nothing again'),
@@ -600,7 +602,7 @@ const ACTION_TOOLS: readonly SessionManagementToolDefinition[] = [
   {
     name: 'StartTimPlanAction',
     description:
-      'Start generate, agent (implementation), proof, or review for one or more plans, as the actions of the plan page do. The host policy, the eligibility of each plan, and busy work apply, and each plan has its own result. A plan that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. You get no automatic message about the work: use ReadTimAction.',
+      'Start generate, agent (implementation), proof, review, or merge for one or more plans, as the actions of the plan page do. The host policy, the eligibility of each plan, and busy work apply, and each plan has its own result. A plan that already has this action in progress is not started again. More than three sessions in one turn need the approval of the user on a card. merge runs `tim merge` for a trunk-based project, and always needs the approval of the user on a card: it also merges the unmerged plans of the stack below, or the child plans of an epic. You get no automatic message about the work: use ReadTimAction.',
     schema: startPlanActionArgumentsSchema,
   },
   {

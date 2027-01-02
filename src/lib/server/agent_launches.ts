@@ -197,10 +197,13 @@ export function isHostOffline(deps: AgentLaunchDeps, row: AgentLaunchRow): boole
   return !hub.isOnline(row.host_id);
 }
 
-/** The result of the last turn, or else the end of the transcript. */
-function readOutput(session: Readonly<SessionData>): string | null {
+/**
+ * The result of the last turn, or else the end of the transcript. For a merge, the turns are only
+ * conflict resolution, and the log of the command has the reason of a failure.
+ */
+function readOutput(session: Readonly<SessionData>, action: string): string | null {
   const text =
-    readTurnHistory(session.messages).completed.at(-1)?.result ||
+    (action !== 'merge' && readTurnHistory(session.messages).completed.at(-1)?.result) ||
     session.messages.map((message) => formatMessageAsMarkdown(message)).join('\n\n');
   return text ? text.slice(-SESSION_TOOL_LIMITS.storedResultCharacters) : null;
 }
@@ -280,7 +283,7 @@ export function refreshAgentLaunch(deps: AgentLaunchDeps, row: AgentLaunchRow): 
   }
 
   if (session && (changes.state === 'finished' || changes.state === 'failed')) {
-    changes.result = readOutput(session) ?? undefined;
+    changes.result = readOutput(session, row.action) ?? undefined;
   }
   // A confirmed session replaces the reason of an unconfirmed start.
   if (changes.state === 'running' || changes.state === 'finished') changes.error = null;

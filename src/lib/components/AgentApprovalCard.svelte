@@ -27,6 +27,7 @@
     remove_host: { title: 'Remove hosts', one: 'host', many: 'hosts' },
     revoke_host: { title: 'Revoke hosts', one: 'host', many: 'hosts' },
     merge_pr: { title: 'Merge pull requests', one: 'pull request', many: 'pull requests' },
+    merge_plan: { title: 'Merge plans to main', one: 'plan', many: 'plans' },
     enable_auto_merge: {
       title: 'Enable auto-merge',
       one: 'pull request',

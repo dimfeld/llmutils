@@ -93,11 +93,12 @@ Some actions of an agent need a separate decision of the user on a card in the c
 | `delete_project`                | Yes          | No                             | Always                                                            |
 | `remove_host`, `revoke_host`    | Yes          | No                             | Always                                                            |
 | `merge_pr`, `enable_auto_merge` | Each project | Only its project               | Always                                                            |
+| `merge_plan`                    | Each project | Only its project               | Always                                                            |
 | `start_sessions`                | Yes          | Only its project, no directory | For [more than three in one turn](session-tools.md#start-a-batch) |
 | `start_plan_actions`            | Yes          | Only its project               | For [more than three in one turn](session-tools.md#plan-actions)  |
 | `start_pr_actions`              | Yes          | Only its project               | For [more than three in one turn](session-tools.md#plan-actions)  |
 
-`checkAgentAction()` (`src/lib/server/agent_action_policy.ts`) has this table. It refuses an action that the role cannot do before anything is stored. `start_sessions`, `start_plan_actions` (see [plan actions](session-tools.md#plan-actions)), `start_pr_actions` (see [PR actions](session-tools.md#pr-status-and-pr-actions)), `delete_plan` (see [plan tools](session-tools.md#plan-tools)), `merge_pr` and `enable_auto_merge` (see [PR merges](session-tools.md#pr-merges-and-auto-merge)), `delete_project`, `revoke_host`, and `remove_host` (see [project and host tools](session-tools.md#project-and-host-tools)) have tools.
+`checkAgentAction()` (`src/lib/server/agent_action_policy.ts`) has this table. It refuses an action that the role cannot do before anything is stored. `start_sessions`, `start_plan_actions` (see [plan actions](session-tools.md#plan-actions)), `start_pr_actions` (see [PR actions](session-tools.md#pr-status-and-pr-actions)), `delete_plan` (see [plan tools](session-tools.md#plan-tools)), `merge_pr` and `enable_auto_merge` (see [PR merges](session-tools.md#pr-merges-and-auto-merge)), `merge_plan` (see [plan merges](session-tools.md#plan-merges)), `delete_project`, `revoke_host`, and `remove_host` (see [project and host tools](session-tools.md#project-and-host-tools)) have tools.
 
 ### Card
 

@@ -36,7 +36,7 @@ These tools are not the `*TimAgent` tools, which control agents inside one sessi
 | `CreateTimPlan`                | Only for agents: create a plan                                                                                       |
 | `UpdateTimPlan`                | Only for agents: change fields of a plan                                                                             |
 | `DeleteTimPlan`                | Only for agents: propose to delete a plan                                                                            |
-| `StartTimPlanAction`           | Only for agents: start generate, agent, proof, or review for one or more plans                                       |
+| `StartTimPlanAction`           | Only for agents: start generate, agent, proof, review, or merge for one or more plans                                |
 | `ReadTimPrStatus`              | Only for agents: read the stored status of one pull request                                                          |
 | `StartTimPrAction`             | Only for agents: start a review fix or CI fix for one pull request                                                   |
 | `MergeTimPr`                   | Only for agents: propose to merge one pull request, or to turn on its auto-merge                                     |
@@ -102,7 +102,7 @@ The overseer uses the plans of all projects, and a project agent only the plans 
 
 - A plan is named by its UUID, or by its number. A number belongs to one project. When the overseer gives no `project` and more than one project has the number, the tool refuses and lists the plans.
 - A parent and dependencies must be in the project of the plan.
-- `CreateTimPlan` and `UpdateTimPlan` use the plan writes of the web interface. `UpdateTimPlan` needs the revision from `GetTimPlan`, and writes nothing when the plan changed after that.
+- `CreateTimPlan` and `UpdateTimPlan` use the plan writes of the web interface. `UpdateTimPlan` needs the revision from `GetTimPlan`, and writes nothing when the plan changed after that. `CreateTimPlan` accepts the status `queued` only together with `simple: true`, because a new plan has no generated guide.
 - The search, ready list, get, create, and update tools give the link path of each plan (`/projects/<projectId>/plans/<uuid>`). The role instructions of the overseer and project agents tell them to write Markdown links with this path when they report plan numbers, and not to link to plan files.
 - `DeleteTimPlan` creates an [approval card](agent-conversations.md#approvals). A change of the plan before the decision makes the approval stale.
 - Without `project`, the lists of the overseer have only the projects that the user added. They do not have archived projects, or projects that a command only found. The overseer can still use a plan of such a project by its UUID or number, or name the project.
@@ -116,10 +116,10 @@ The plan action tools start and follow the work of a plan. `src/lib/server/agent
 
 | Argument    | Use                                                                                                                                        |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `action`    | `generate`, `agent`, `proof`, or `review`                                                                                                  |
+| `action`    | `generate`, `agent`, `proof`, `review`, or `merge` ([merge](#plan-merges))                                                                 |
 | `plans`     | 1 to 20 plan UUIDs                                                                                                                         |
 | `host`      | Optional host ID or name. Without it, the saved host of each plan applies, then the [tag rules](runner.md#tag-rules), then the host policy |
-| `provider`  | Optional managed machine provider. Do not give it together with `host`                                                                     |
+| `provider`  | Optional managed machine provider. Do not give it together with `host`, or with `merge`                                                    |
 | `requestId` | Optional ID of the request. A repeated call with the same ID starts nothing                                                                |
 
 - The server resolves all plans in the scope of the agent first. When one plan is unknown, or is outside the project of a project agent, nothing starts.
@@ -127,6 +127,16 @@ The plan action tools start and follow the work of a plan. `src/lib/server/agent
 - Each plan has its own result. A refusal of one plan does not stop the others.
 - There is no workspace choice. The launch path has none: each action selects a workspace automatically.
 - The [limit of three](#start-a-batch) applies to plan actions, PR actions, and sessions together. With more than three, nothing starts, and the user decides on a card (`start_plan_actions`).
+
+#### Plan merges
+
+The action `merge` runs `tim merge` for plans of a project with `developmentWorkflow: trunk-based`, as **Merge to Main** of the plan page does. Both use `launchMerge()` (`src/lib/server/plan_launch.ts`).
+
+- A merge to main always needs the approval of the user on a card (`merge_plan`), also for one plan and also when the user asked for it in a message. One card can cover several plans. It shows the project, status, and branch of each plan, and says when the stack below a plan, or the child plans of an epic, are merged too.
+- tim refuses the request without a card when a project is not trunk-based or a plan is not eligible (`needs_review`, `reviewed`, or `done`; for an epic, all its child plans). After the approval tim checks again. When the server has no checkout of the project, it cannot read the workflow. Then the card appears, and the launch checks the workflow on the selected host.
+- `provider` is not permitted: a managed machine does not run a merge.
+- The launches of several plans start one at a time, in the given order. The merge processes can still run at the same time.
+- A merge that `tim merge` refuses or that fails gives the state `failed`, and the output of the launch has the reason. The plan becomes `done` only after a successful merge. When a stack or an epic fails in the middle, the plans that are already merged stay merged, and a new merge request continues with the rest.
 
 #### Tracking
 
@@ -151,7 +161,7 @@ tim does not start the same work again:
 - While a launch of the same plan or PR and action is `queued`, `unconfirmed`, or `running` in the conversation, a call returns that launch. The host and `stack` are not compared: a `pr-fix` of the stack returns the `pr-fix` of the single PR that is in progress.
 - An `unconfirmed` launch of a runner host keeps its reservation. It becomes `running` when its session appears. It becomes `failed` only when the host reports late that the start failed, or after the user clears the launch on the page of the plan or PR.
 
-`ReadTimAction` returns the state, the host, the session ID, and the job ID. For a finished or failed launch, it also returns the last result of the session, or the end of the transcript. The output limits are those of `ReadTimSession`.
+`ReadTimAction` returns the state, the host, the session ID, and the job ID. For a finished or failed launch, it also returns the last result of the session, or the end of the transcript. For `merge`, it always returns the end of the transcript, because the turns of a merge session are only conflict resolution. The output limits are those of `ReadTimSession`.
 
 `CancelTimAction` cancels only a launch that is in the managed launch queue.
 

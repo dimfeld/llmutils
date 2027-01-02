@@ -91,7 +91,10 @@ import { createSessionBatchAction } from '#lib/server/session_starts.js';
 import { SessionToolService } from '#lib/server/session_tools.js';
 import { createAdminApprovalActions } from '#lib/server/agent_admin_tools.js';
 import { createPlanDeleteAction } from '#lib/server/agent_plan_tools.js';
-import { createPlanActionBatchAction } from '#lib/server/agent_plan_actions.js';
+import {
+  createPlanActionBatchAction,
+  createPlanMergeAction,
+} from '#lib/server/agent_plan_actions.js';
 import { createPrActionApprovalAction } from '#lib/server/agent_pr_actions.js';
 import { createPrMergeApprovalActions } from '#lib/server/agent_pr_merge.js';
 import { RemoteSessionRelay } from '#lib/server/remote_sessions.js';
@@ -446,6 +449,11 @@ function ensureAgentConversationService(db: Database, config: TimConfig): boolea
         getSessionManager().emitHostUpdated(hostId)
       ),
       start_plan_actions: createPlanActionBatchAction({
+        db,
+        manager: getSessionManager(),
+        hub: getRunnerHub(),
+      }),
+      merge_plan: createPlanMergeAction({
         db,
         manager: getSessionManager(),
         hub: getRunnerHub(),

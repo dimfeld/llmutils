@@ -26,7 +26,7 @@ import { HOST_POLICY_SETTING_KEY } from '$tim/projects/host_policy.js';
 import { RunnerTestServer, waitUntil, type TestRunner } from '../test-utils/runner_connection.js';
 import { TestSession } from '../test-utils/test_session.js';
 import { AgentConversationService, type AgentOwner } from './agent_conversations.js';
-import { createPlanActionBatchAction } from './agent_plan_actions.js';
+import { createPlanActionBatchAction, createPlanMergeAction } from './agent_plan_actions.js';
 import { createPrActionApprovalAction } from './agent_pr_actions.js';
 import type { ManagedLaunchService } from './ephemeral/managed_launch_service.js';
 import { resetLaunchLockState, setLaunchLock } from './launch_lock.js';
@@ -99,6 +99,7 @@ describe('plan and PR actions of agents', () => {
       },
       approvalActions: {
         start_plan_actions: createPlanActionBatchAction(approvalDeps),
+        merge_plan: createPlanMergeAction(approvalDeps),
         start_pr_actions: createPrActionApprovalAction(approvalDeps),
       },
       pollMs: 5,
@@ -399,6 +400,133 @@ describe('plan and PR actions of agents', () => {
     expect((await agent.request('CancelTimAction', { launchId: id })).ok).toBe(false);
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  function useTrunkWorkflow(): void {
+    const directory = path.join(tempDir, 'app', '.tim', 'config');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'tim.yml'), 'developmentWorkflow: trunk-based\n');
+  }
+
+  test('refuses a merge in a project that is not trunk-based, without a card', async () => {
+    const plan = addPlan(app, 1, { status: 'needs_review' });
+    const { conversation, agent } = await working('project');
+
+    const result = await agent.request('StartTimPlanAction', { action: 'merge', plans: [plan] });
+
+    expect(result.ok).toBe(false);
+    expect(result.text).toContain('only for trunk-based projects');
+    expect(service.listApprovals(conversation.id)).toEqual([]);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  test('refuses a merge that cannot run, without a card', async () => {
+    useTrunkWorkflow();
+    const unfinished = addPlan(app, 1, { status: 'in_progress' });
+    const ready = addPlan(app, 2, { status: 'needs_review' });
+    const theirs = addPlan(other, 3, { status: 'needs_review' });
+    const { conversation, agent } = await working('project');
+    const merge = (plans: string[], extra: Record<string, string> = {}) =>
+      agent.request('StartTimPlanAction', { action: 'merge', plans, ...extra });
+
+    const notEligible = await merge([ready, unfinished]);
+    expect(notEligible.text).toContain('Plan is not eligible for merge');
+    expect(notEligible.text).toContain('Its status is "in_progress"');
+    expect((await merge([theirs])).text).toContain('not found');
+    expect((await merge([ready], { provider: 'sprites' })).text).toContain(
+      'A managed machine cannot run merge'
+    );
+    expect(service.listApprovals(conversation.id)).toEqual([]);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  test('leaves the workflow check to the launch without a checkout on the server', async () => {
+    db.prepare('DELETE FROM workspace WHERE project_id = ?').run(app.id);
+    const plan = addPlan(app, 1, { status: 'needs_review' });
+    const { conversation, agent } = await working('project');
+
+    await agent.request('StartTimPlanAction', { action: 'merge', plans: [plan] });
+
+    expect(service.listApprovals(conversation.id)).toHaveLength(1);
+  });
+
+  test.each([
+    { outcome: 'finished', job: 'completed' },
+    { outcome: 'failed', job: 'failed' },
+  ] as const)('merges after the approval, and reports $outcome', async ({ outcome, job }) => {
+    useTrunkWorkflow();
+    const plan = addPlan(app, 1, { status: 'needs_review', branch: 'plan-one' });
+    const { conversation, agent } = await working('project');
+    const args = { action: 'merge', plans: [plan] };
+
+    const proposal = await agent.request('StartTimPlanAction', args);
+    const [card] = service.listApprovals(conversation.id);
+    expect(proposal.text).toContain(`Approval ID: ${card.id}`);
+    expect(card.operation).toBe('merge_plan');
+    expect(card.targets[0].details).toEqual(
+      expect.arrayContaining([
+        { label: 'Status', value: 'needs_review' },
+        { label: 'Branch', value: 'plan-one' },
+      ])
+    );
+    expect(spawn).not.toHaveBeenCalled();
+    agent.endTurn('I wait.');
+
+    await service.decideApproval(conversation.id, card.id, 'approve');
+    await waitUntil(() => agent.inputs.length === 1);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn.mock.calls[0][0].args.slice(0, 2)).toEqual(['merge', '1']);
+
+    const id = launchId((agent.inputs[0] as { content: string }).content);
+    // A repeated request for the merge in progress needs no card.
+    const again = await agent.request('StartTimPlanAction', args);
+    expect(again.text).toContain('tim did not start it again');
+    expect(service.listApprovals(conversation.id)).toEqual([]);
+
+    const run = new TestSession(server.manager, 'merge-run', {
+      command: 'merge',
+      launchRequestId: id,
+    });
+    const jobId = recordJobStart(db, {
+      projectId: app.id,
+      jobType: 'merge',
+      planUuid: plan,
+      launchRequestId: id,
+    });
+    markJobFinished(db, jobId, job);
+    run.disconnect();
+
+    expect((await agent.request('ReadTimAction', { launchId: id })).text).toContain(
+      `State: ${outcome}`
+    );
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  test('queues a new simple plan and an unplanned plan without a generate step', async () => {
+    const stub = addPlan(app, 1, { simple: false });
+    const { agent } = await working('project');
+
+    const created = await agent.request('CreateTimPlan', {
+      title: 'Queued work',
+      simple: true,
+      status: 'queued',
+    });
+    expect(created.ok).toBe(true);
+    const revision = Number(
+      /Revision: (\d+)/.exec((await agent.request('GetTimPlan', { plan: stub })).text)![1]
+    );
+    const updated = await agent.request('UpdateTimPlan', {
+      plan: stub,
+      revision,
+      simple: true,
+      status: 'queued',
+    });
+    expect(updated.text).toContain('The plan was updated.');
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM plan WHERE status = 'queued' AND simple = 1").get()
+    ).toEqual({ n: 2 });
+    const notSimple = await agent.request('CreateTimPlan', { title: 'Big', status: 'queued' });
+    expect(notSimple.text).toContain('Only a simple plan can be queued');
   });
 
   /** An open PR of the configured user with a failing check and an unresolved review thread. */
