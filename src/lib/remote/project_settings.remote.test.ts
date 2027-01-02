@@ -917,7 +917,7 @@ describe('project settings remote actions', () => {
       expect(parseProjectAgentSetting(stored())).toMatchObject({
         enabled: false,
         provider: 'codex',
-        model: null,
+        model: 'gpt-6-luna:high',
       });
     });
   });

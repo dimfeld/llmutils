@@ -40,13 +40,13 @@ When you disable the agent, its processes stop, also during a turn, and it gets 
 
 ## Defaults
 
-| Item             | Default                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------- |
-| Provider         | Codex                                                                                       |
-| Model            | The default model of the provider: the one of the Codex configuration, or `opus` for Claude |
-| Project agent    | Enabled for a new project, disabled for a project without the setting                       |
-| Event categories | All selected                                                                                |
-| Idle stop        | 30 minutes after the last activity. You cannot change it                                    |
+| Item             | Default                                                               |
+| ---------------- | --------------------------------------------------------------------- |
+| Provider         | Codex                                                                 |
+| Model            | `gpt-6-luna:high` for Codex, or `opus` for Claude                     |
+| Project agent    | Enabled for a new project, disabled for a project without the setting |
+| Event categories | All selected                                                          |
+| Idle stop        | 30 minutes after the last activity. You cannot change it              |
 
 The button next to **New conversation** selects the agent and model of one new conversation, or saves them as the default. A conversation keeps its agent and model. See [providers and models](agent-conversations.md#providers-and-models).
 

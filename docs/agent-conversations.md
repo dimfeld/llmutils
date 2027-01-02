@@ -26,7 +26,7 @@ The project setting `projectAgent` (`src/tim/project_agent/settings.ts`) is the 
 { "enabled": true, "provider": "codex", "model": null, "events": { "sessions": false } }
 ```
 
-- A missing or invalid value means: disabled, Codex with its default model, and every event selected.
+- A missing or invalid value means: disabled, Codex with `gpt-6-luna:high`, and every event selected. A Codex project agent with no model also uses `gpt-6-luna:high`.
 - A project that becomes user-created gets a stored `{ "enabled": true }`, or `{ "enabled": false }` with an opt-out. This applies to a new row and to a promotion of a `discovered` row. A stored value stays. See [the project metadata rules](database.md#project-metadata).
 - A write through the web server checks the provider and model. A read does not, so a stored value stays readable.
 - `events` holds the selection of the user for each [event category](#routing). A category without a value is selected.
