@@ -730,9 +730,14 @@ export class SessionManager {
           message.workspacePath,
           session.hostId
         );
-        session.projectId = this.resolveProjectId(message.gitRemote, message.repositoryId);
         // The session can only claim a chat ID. The record of the launch gives the parent.
-        session.parentChatId = this.launchedChats.rowForSession(session)?.parent_chat_id ?? null;
+        const launchedChat = this.launchedChats.rowForSession(session);
+        session.parentChatId = launchedChat?.parent_chat_id ?? null;
+        // A project agent can run outside the checkouts of its project, so its launch record
+        // comes first.
+        session.projectId =
+          (message.agentConversation === 'project' ? launchedChat?.project_id : null) ??
+          this.resolveProjectId(message.gitRemote, message.repositoryId);
 
         this.syncSessionPlanIndex(session, previousPlanUuid);
         this.syncSessionPrIndex(session, previousPrUrl);

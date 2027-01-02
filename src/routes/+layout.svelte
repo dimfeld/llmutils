@@ -120,15 +120,19 @@
 
   function handleShortcuts(event: KeyboardEvent) {
     handleGlobalShortcuts(event, {
+      navigateSessions() {
+        void goto(projectUrl(projectId, 'sessions'));
+      },
+      navigateAgents() {
+        void goto(projectUrl(projectId, 'sessions/agents'));
+      },
       navigateOverseer() {
         void goto(findAgentUnread(null)?.href ?? '/overseer');
       },
       ...(agentEnabled && projectId !== 'all'
         ? {
             navigateProjectAgent() {
-              void goto(
-                findAgentUnread(Number(projectId))?.href ?? projectUrl(projectId, 'agent')
-              );
+              void goto(findAgentUnread(Number(projectId))?.href ?? projectUrl(projectId, 'agent'));
             },
           }
         : {}),

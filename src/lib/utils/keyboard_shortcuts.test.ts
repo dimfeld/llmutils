@@ -172,6 +172,24 @@ describe('handleGlobalShortcuts', () => {
     handleGlobalShortcuts(makeKeyEvent('KeyO', { ctrlKey: true }), { navigateOverseer });
     expect(navigateOverseer).toHaveBeenCalledOnce();
   });
+  test('opens the sessions and agents views with Alt+Shift+S and Alt+Shift+G', () => {
+    const navigateSessions = vi.fn();
+    const navigateAgents = vi.fn();
+    const callbacks = { navigateSessions, navigateAgents };
+    const modifiers = { altKey: true, shiftKey: true };
+    const sessions = makeKeyEvent('KeyS', modifiers, { tagName: 'TEXTAREA' });
+    handleGlobalShortcuts(sessions, callbacks);
+    expect(navigateSessions).toHaveBeenCalledOnce();
+    expect(sessions.preventDefault).toHaveBeenCalledOnce();
+    handleGlobalShortcuts(makeKeyEvent('KeyG', modifiers), callbacks);
+    expect(navigateAgents).toHaveBeenCalledOnce();
+
+    handleGlobalShortcuts(makeKeyEvent('KeyG', { altKey: true }), callbacks);
+    handleGlobalShortcuts(makeKeyEvent('KeyS', { ...modifiers, ctrlKey: true }), callbacks);
+    expect(navigateSessions).toHaveBeenCalledOnce();
+    expect(navigateAgents).toHaveBeenCalledOnce();
+  });
+
   test('Cmd+K calls openCommandBar with current-project scope', () => {
     const openCommandBar = vi.fn();
     const event = makeKeyEvent('KeyK', { metaKey: true });

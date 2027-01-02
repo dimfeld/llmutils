@@ -1,6 +1,6 @@
 # Overseer and Project Agents
 
-Press Alt+Shift+O to open the Overseer. The sessions list hides Overseer and project agent sessions by default. Select **Show Agents** to see them. Hidden agent sessions do not cause a dot on the Sessions tab or the app icon.
+Press Alt+Shift+O to open the Overseer. Press Alt+Shift+G, or select **Agents** at the top of the Sessions tab, to see the Overseer and all enabled project agents together. The list shows each agent, also without a live session, and you can talk to it on the same page. Alt+Up and Alt+Down go to the previous or next agent. Add Shift to go to an agent that needs attention. Press Alt+Shift+S to go to the sessions list. The sessions list hides Overseer and project agent sessions by default. Select **Show Agents** to see them. Hidden agent sessions do not cause a dot on the Sessions tab or the app icon.
 
 The tim web server can run long-lived Codex or Claude agents that manage your work. This guide tells you what they do and what their limits are. For the details of the implementation, see [agent conversations](agent-conversations.md) and [session tools](session-tools.md).
 

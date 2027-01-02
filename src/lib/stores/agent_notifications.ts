@@ -1,4 +1,5 @@
 import type { AgentUnreadReport, AgentUnreadState } from '#lib/types/agent_conversation.js';
+import { isAgentSubtabView } from '#lib/utils/agent_list.js';
 import { closeNotification, showBrowserNotification } from '#lib/utils/browser_notifications.js';
 import { agentUnread } from './agent_unread.svelte.js';
 import { takeSessionAlert } from './session_notifications.js';
@@ -38,7 +39,11 @@ function hasSessionAlert({ trigger }: AgentUnreadReport): boolean {
 }
 
 function isViewing(report: AgentUnreadReport): boolean {
-  return document.hasFocus() && `${location.pathname}${location.search}` === report.href;
+  if (!document.hasFocus()) return false;
+  return (
+    `${location.pathname}${location.search}` === report.href ||
+    isAgentSubtabView(location.pathname, location.search, report)
+  );
 }
 
 /**

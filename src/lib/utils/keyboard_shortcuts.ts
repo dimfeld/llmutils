@@ -7,7 +7,20 @@ export interface ShortcutCallbacks {
   navigateProject?: (projectIndex: number) => boolean | void;
   navigateOverseer?: () => void;
   navigateProjectAgent?: () => void;
+  navigateSessions?: () => void;
+  navigateAgents?: () => void;
 }
+
+/** The physical keys of the Alt+Shift shortcuts. */
+const ALT_SHIFT_SHORTCUTS: Record<
+  string,
+  'navigateOverseer' | 'navigateProjectAgent' | 'navigateSessions' | 'navigateAgents'
+> = {
+  KeyO: 'navigateOverseer',
+  KeyA: 'navigateProjectAgent',
+  KeyS: 'navigateSessions',
+  KeyG: 'navigateAgents',
+};
 
 /** Returns true if the event is Cmd+E (the End Session shortcut on the session detail page). */
 export function isEndSessionShortcut(event: KeyboardEvent): boolean {
@@ -173,35 +186,25 @@ const TAB_DIGIT_MAX = 9;
  * - Ctrl+Shift+1 → all projects, Ctrl+Shift+2..9 → project by index (always active)
  * - Alt+Shift+O → open the overseer
  * - Alt+Shift+A → open the enabled project agent
+ * - Alt+Shift+S → open the sessions of the current project
+ * - Alt+Shift+G → open the agents list of the sessions view
  */
 export function handleGlobalShortcuts(event: KeyboardEvent, callbacks: ShortcutCallbacks): void {
   if (
-    event.code === 'KeyO' &&
     event.altKey &&
     event.shiftKey &&
     !event.metaKey &&
     !event.ctrlKey &&
     !event.defaultPrevented &&
-    !event.repeat &&
-    callbacks.navigateOverseer
+    !event.repeat
   ) {
-    event.preventDefault();
-    callbacks.navigateOverseer();
-    return;
-  }
-  if (
-    event.code === 'KeyA' &&
-    event.altKey &&
-    event.shiftKey &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.defaultPrevented &&
-    !event.repeat &&
-    callbacks.navigateProjectAgent
-  ) {
-    event.preventDefault();
-    callbacks.navigateProjectAgent();
-    return;
+    const name = ALT_SHIFT_SHORTCUTS[event.code];
+    const navigate = name && callbacks[name];
+    if (navigate) {
+      event.preventDefault();
+      navigate();
+      return;
+    }
   }
   if (event.code === 'KeyK' && (event.metaKey || event.ctrlKey) && !event.altKey) {
     if (!callbacks.openCommandBar) return;

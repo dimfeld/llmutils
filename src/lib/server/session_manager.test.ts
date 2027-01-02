@@ -9,6 +9,7 @@ import type { HeadlessServerMessage } from '../../logging/headless_protocol.js';
 import type { StructuredMessage } from '../../logging/structured_messages.js';
 import type { TunnelMessage } from '../../logging/tunnel_protocol.js';
 import { DATABASE_FILENAME, openDatabase } from '$tim/db/database.js';
+import { insertLaunchedChat } from '$tim/db/launched_chat.js';
 import { getOrCreateProject } from '$tim/db/project.js';
 import type { ProcessId, SessionProcessNode } from '../../common/session_process.js';
 
@@ -647,6 +648,23 @@ describe('lib/server/session_manager', () => {
     expect(sessions.get('conn-local')?.sessionInfo.repositoryId).toBe('local__session-uuid');
     expect(sessions.get('conn-both')?.projectId).toBe(local.id);
     expect(sessions.get('conn-remote')?.projectId).toBe(remote.id);
+  });
+
+  test('uses the project of the launch record for a project agent session', () => {
+    const project = getOrCreateProject(db, 'agent-project', { origin: 'created' });
+    insertLaunchedChat(db, { chatId: 'agent-chat', hostId: null, projectId: project.id });
+
+    manager.handleWebSocketConnect('conn-agent', vi.fn());
+    manager.handleWebSocketMessage('conn-agent', {
+      type: 'session_info',
+      command: 'chat',
+      interactive: true,
+      projectChatId: 'agent-chat',
+      agentConversation: 'project',
+      workspacePath: '/home/user/agent-directory',
+    });
+
+    expect(manager.getSessionSnapshot().sessions[0]?.projectId).toBe(project.id);
   });
 
   test('tracks session lifecycle, emits events, and resolves project ids from git remote', () => {

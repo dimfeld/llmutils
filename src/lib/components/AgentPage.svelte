@@ -32,14 +32,19 @@
    * The conversations of one agent: of the overseer, or with `projectId` of a project. The parent
    * must key this component by project, so that no text or operation goes to another agent.
    */
-  let { projectId }: { projectId?: number } = $props();
+  let {
+    projectId,
+    basePath = projectId === undefined ? '/overseer' : `/projects/${projectId}/agent`,
+  }: {
+    projectId?: number;
+    /** The path of the page that shows the agent. Its conversation links stay on this path. */
+    basePath?: string;
+  } = $props();
 
   const MESSAGE_PAGE_SIZE = 100;
   // The component is keyed by project, so these cannot change.
   // svelte-ignore state_referenced_locally
   const target = projectId === undefined ? {} : { projectId };
-  // svelte-ignore state_referenced_locally
-  const basePath = projectId === undefined ? '/overseer' : `/projects/${projectId}/agent`;
 
   const sessionManager = useSessionManager();
   const uiState = useUIState();

@@ -204,6 +204,11 @@ describe('agent notifications', () => {
     await update(overseerReport);
     expect(titles()).toEqual([]);
 
+    // The Agents subtab of the sessions view shows the same conversation.
+    path = '/projects/1/sessions/agents/overseer';
+    await update({ ...overseerReport, seq: 5 });
+    expect(titles()).toEqual([]);
+
     // Without focus, the user does not view it.
     focused = false;
     await update({ ...overseerReport, seq: 6 });

@@ -131,7 +131,7 @@ env -i PATH="$PATH" HOME="$T" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cac
 
 `/overseer` is a global route. It has no project, so the root layout uses the all-projects view for it, and it does not change the last-project cookie. The header link is `OverseerLink.svelte`. See [agent conversations](agent-conversations.md#web-page).
 
-`/overseer` and `/projects/[projectId]/agent` both use `AgentPage.svelte`.
+`/overseer`, `/projects/[projectId]/agent`, and the [Agents subtab](#agents-subtab) of the Sessions tab all use `AgentPage.svelte`. Its `basePath` property keeps the conversation links on the page that shows it.
 
 `MessageBox.svelte` is the text box with the send button. `MessageInput.svelte` (session input) and `AgentConversation.svelte` use it.
 
@@ -1035,6 +1035,15 @@ Browser clients receive real-time updates via SSE and interact with sessions thr
 - **SvelteMap reactivity**: SvelteMap only tracks `.set()`/`.delete()`/`.clear()` — after mutating nested properties on stored objects, the entry must be re-set to trigger reactivity.
 - **Per-project session memory**: `lastSelectedSessionIds` tracks the last-viewed session per project route. When the user navigates away from a session detail and returns to the Sessions tab, the empty-state page (`sessions/+page.svelte`) redirects to the remembered session if it still exists. Uses `replace: true` to avoid back-button loops. On session dismissal or SSE reconnect, falls back to the most recently connected remaining session via `findMostRecentSessionId()`. Stale entries (sessions no longer in the sessions map) are pruned during fallback.
 
+### Agents Subtab
+
+`/projects/[projectId]/sessions/agents` lists the overseer and all enabled project agents. `agents/overseer` or `agents/<project ID>` shows one of them with `AgentPage.svelte`. The Sessions layout shows `AgentList.svelte` instead of `SessionList.svelte` for these routes. The list rules are in `src/lib/utils/agent_list.ts`.
+
+- The list is the same in each project. `[projectId]` is only the project context of the page, and the agent is the last segment of the URL.
+- A row is an agent, not a session. An agent without a live session also has a row and a page.
+- A row needs attention when the agent has an [unread report](agent-conversations.md#unread-reports), or when one of its sessions needs attention. With an unread report, the row opens the conversation of that report. The dot on the subtab uses the same rules for all agents. It does not depend on **Show Agents**, which applies to the sessions list and to the dot on the Sessions tab.
+- The session of a project agent gets its project from the launch record, because the agent can run outside the checkouts of its project.
+
 ### UI State Store
 
 `src/lib/stores/ui_state.svelte.ts` is a client-side store managing transient UI preferences that persist across route navigation but reset on page refresh. Initialized in root `+layout.svelte` alongside SessionManager, accessed via Svelte context (`setUIState()` / `useUIState()`).
@@ -1085,7 +1094,7 @@ Below the Tailwind `md` breakpoint (48rem), the app shell changes:
 
 ## Keyboard Navigation
 
-All three tabs (Sessions, Plans, Active Work) support **Alt+ArrowDown** / **Alt+ArrowUp** (Option+Down/Up on macOS) to navigate to the next/previous item in the list. The shortcut fires regardless of focus state, including when in text inputs.
+The Sessions, Agents, Plans, and Active Work lists support **Alt+ArrowDown** / **Alt+ArrowUp** (Option+Down/Up on macOS) to navigate to the next/previous item in the list. The shortcut fires regardless of focus state, including when in text inputs.
 
 ### Behavior
 
@@ -1096,10 +1105,11 @@ All three tabs (Sessions, Plans, Active Work) support **Alt+ArrowDown** / **Alt+
 - Events with Ctrl, Meta, or Shift modifiers are ignored to avoid shortcut conflicts
 - On the Sessions tab, Alt+Arrow skips inactive (offline or notification-only) sessions and goes to the next/previous session with `active` status
 - On the Sessions tab, **Alt+Shift+ArrowDown** / **Alt+Shift+ArrowUp** jump to the next/previous session that needs attention (blue dot), skipping other sessions
+- On the Agents subtab, Alt+Arrow does not skip agents without a live session. Alt+Shift+Arrow goes to agents that need attention
 
 ### Implementation
 
-Each list component (`SessionList.svelte`, `PlansList.svelte`, active work `+layout.svelte`) adds its own `<svelte:window onkeydown>` handler. Since only one tab is mounted at a time, there's no conflict. Shared logic lives in `src/lib/utils/keyboard_nav.ts`:
+Each list component (`SessionList.svelte`, `AgentList.svelte`, `PlansList.svelte`, active work `+layout.svelte`) adds its own `<svelte:window onkeydown>` handler. Since only one list is mounted at a time, there's no conflict. Shared logic lives in `src/lib/utils/keyboard_nav.ts`:
 
 - **`isListNavEvent(event)`** — Returns `'up'` or `'down'` for Alt+Arrow events, `null` otherwise
 - **`getAdjacentItem(items, currentId, direction)`** — Computes the adjacent item ID with boundary clamping
@@ -1113,26 +1123,30 @@ Row components (`SessionRow`, `PlanRow`, `ActivePlanRow`) have `data-list-item-i
 
 The root layout (`+layout.svelte`) registers a `<svelte:window onkeydown>` handler for global keyboard shortcuts:
 
-| Shortcut                       | Action                                           | Context                                                                                                                                                                                                       |
-| ------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Cmd+K / Ctrl+K**             | Open command bar scoped to current project       | Always active, even in text inputs                                                                                                                                                                            |
-| **Cmd+Shift+K / Ctrl+Shift+K** | Open command bar searching all projects          | Always active; when on "All Projects", behaves same as Cmd+K                                                                                                                                                  |
-| **Ctrl+/**                     | Focus the search input on the Plans tab          | Suppressed when focus is in a text input, textarea, select, or contenteditable element                                                                                                                        |
-| **Cmd+E**                      | Open the End Session confirmation                | Session detail page for an active session; Enter confirms, Escape cancels                                                                                                                                     |
-| **Alt/Option+D**               | Open or close the PR diff                        | Sessions with a PR, and the PR detail page (Overview / Diff tabs). See `shouldTogglePrDiff` for which view gets the key                                                                                       |
-| **Alt/Option+C**               | Clear inactive sessions                          | Sessions page, also in text fields (it never types "ç")                                                                                                                                                       |
-| **Alt/Option+T**               | Open the New Chat dialog                         | All views, also in text fields. Ignored in a terminal or when a modal dialog is open. See `shouldOpenTrunkChat`                                                                                               |
-| **Ctrl/Cmd+W**, **Ctrl/Cmd+M** | Close or minimize the focused floating window    | `FloatingWindow` keydown, so only the window with the focus. Ignored in a terminal or when a modal dialog is open. A browser tab keeps Ctrl+W; it works in the installed app. See `getFloatingWindowShortcut` |
-| `Ctrl+\`                       | Collapse or expand the item list                 | Sessions, Active Work, Plans, and Pull Requests; `CollapsibleItemSidebar`, wide screens                                                                                                                       |
-| **Ctrl+1**                     | Navigate to Sessions tab                         | Always active, even in text inputs                                                                                                                                                                            |
-| **Ctrl+2**                     | Navigate to Active Work tab                      | Always active                                                                                                                                                                                                 |
-| **Ctrl+3**                     | Navigate to Shepherd tab                         | Always active                                                                                                                                                                                                 |
-| **Ctrl+4**                     | Navigate to Triage tab (numeric projects)        | Inbox tab on All Projects                                                                                                                                                                                     |
-| **Ctrl+5**                     | Navigate to Inbox tab (numeric projects)         | Plans tab on All Projects                                                                                                                                                                                     |
-| **Ctrl+6**                     | Navigate to Plans tab (numeric projects)         | Pull Requests tab on All Projects                                                                                                                                                                             |
-| **Ctrl+7**                     | Navigate to Pull Requests tab (numeric projects) | Activity tab on All Projects                                                                                                                                                                                  |
-| **Ctrl+8**                     | Navigate to Activity tab                         | Numeric projects only; does nothing on All Projects                                                                                                                                                           |
-| **Ctrl+9**                     | Navigate to Settings tab                         | Numeric projects only; does nothing on All Projects                                                                                                                                                           |
+| Shortcut                       | Action                                                                          | Context                                                                                                                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Cmd+K / Ctrl+K**             | Open command bar scoped to current project                                      | Always active, even in text inputs                                                                                                                                                                            |
+| **Cmd+Shift+K / Ctrl+Shift+K** | Open command bar searching all projects                                         | Always active; when on "All Projects", behaves same as Cmd+K                                                                                                                                                  |
+| **Ctrl+/**                     | Focus the search input on the Plans tab                                         | Suppressed when focus is in a text input, textarea, select, or contenteditable element                                                                                                                        |
+| **Cmd+E**                      | Open the End Session confirmation                                               | Session detail page for an active session; Enter confirms, Escape cancels                                                                                                                                     |
+| **Alt/Option+D**               | Open or close the PR diff                                                       | Sessions with a PR, and the PR detail page (Overview / Diff tabs). See `shouldTogglePrDiff` for which view gets the key                                                                                       |
+| **Alt/Option+Shift+S**         | Open the sessions list of the current project                                   | All views, also in text fields                                                                                                                                                                                |
+| **Alt/Option+Shift+G**         | Open the [Agents subtab](#agents-subtab)                                        | All views, also in text fields                                                                                                                                                                                |
+| **Alt/Option+Shift+O**         | Open the overseer, at its unread conversation if it has one                     | All views, also in text fields                                                                                                                                                                                |
+| **Alt/Option+Shift+A**         | Open the agent of the current project, at its unread conversation if it has one | Only for a project with an enabled agent, also in text fields                                                                                                                                                 |
+| **Alt/Option+C**               | Clear inactive sessions                                                         | Sessions page, also in text fields (it never types "ç")                                                                                                                                                       |
+| **Alt/Option+T**               | Open the New Chat dialog                                                        | All views, also in text fields. Ignored in a terminal or when a modal dialog is open. See `shouldOpenTrunkChat`                                                                                               |
+| **Ctrl/Cmd+W**, **Ctrl/Cmd+M** | Close or minimize the focused floating window                                   | `FloatingWindow` keydown, so only the window with the focus. Ignored in a terminal or when a modal dialog is open. A browser tab keeps Ctrl+W; it works in the installed app. See `getFloatingWindowShortcut` |
+| `Ctrl+\`                       | Collapse or expand the item list                                                | Sessions, Active Work, Plans, and Pull Requests; `CollapsibleItemSidebar`, wide screens                                                                                                                       |
+| **Ctrl+1**                     | Navigate to Sessions tab                                                        | Always active, even in text inputs                                                                                                                                                                            |
+| **Ctrl+2**                     | Navigate to Active Work tab                                                     | Always active                                                                                                                                                                                                 |
+| **Ctrl+3**                     | Navigate to Shepherd tab                                                        | Always active                                                                                                                                                                                                 |
+| **Ctrl+4**                     | Navigate to Triage tab (numeric projects)                                       | Inbox tab on All Projects                                                                                                                                                                                     |
+| **Ctrl+5**                     | Navigate to Inbox tab (numeric projects)                                        | Plans tab on All Projects                                                                                                                                                                                     |
+| **Ctrl+6**                     | Navigate to Plans tab (numeric projects)                                        | Pull Requests tab on All Projects                                                                                                                                                                             |
+| **Ctrl+7**                     | Navigate to Pull Requests tab (numeric projects)                                | Activity tab on All Projects                                                                                                                                                                                  |
+| **Ctrl+8**                     | Navigate to Activity tab                                                        | Numeric projects only; does nothing on All Projects                                                                                                                                                           |
+| **Ctrl+9**                     | Navigate to Settings tab                                                        | Numeric projects only; does nothing on All Projects                                                                                                                                                           |
 
 Tab navigation uses `goto()` with `projectUrl()` to build the correct route for the current project context.
 
