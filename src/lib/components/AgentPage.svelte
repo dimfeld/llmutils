@@ -98,6 +98,15 @@
 
   let pageVisible = $state(true);
 
+  // A session notification is read when the user sees its conversation.
+  $effect(() => {
+    if (!pageVisible || unavailable || disabled || !view?.connectionId) return;
+    const session = sessionManager.sessions.get(view.connectionId);
+    if (session && sessionManager.hasSessionAttention(session)) {
+      untrack(() => sessionManager.acknowledgeSessionAttention(session.connectionId));
+    }
+  });
+
   // The user reads a report when its history shows on a visible page. The server must know that,
   // and the data and the visibility change without an action of the user.
   $effect(() => {

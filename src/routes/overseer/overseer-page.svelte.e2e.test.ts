@@ -9,6 +9,9 @@ import { agentUnread } from '#lib/stores/agent_unread.svelte.js';
 
 const listeners = new Set<(eventName: string, payload?: unknown) => void>();
 const drafts = new Map<string, { messageDraft: string }>();
+const sessions = new SvelteMap<string, { connectionId: string; activePrompts: never[] }>();
+const acknowledgeSessionAttention = vi.fn();
+const hasSessionAttention = vi.fn(() => true);
 
 vi.mock('$app/state', async () => {
   const { SvelteURL } = await import('svelte/reactivity');
@@ -30,7 +33,9 @@ vi.mock('#lib/remote/agent_conversations.remote.js', () => ({
 }));
 vi.mock('#lib/stores/session_state.svelte.js', () => ({
   useSessionManager: () => ({
-    sessions: new Map(),
+    sessions,
+    acknowledgeSessionAttention,
+    hasSessionAttention,
     onEvent: (listener: (eventName: string, payload?: unknown) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -144,6 +149,7 @@ beforeEach(() => {
   agentUnread.reports = [];
   vi.clearAllMocks();
   drafts.clear();
+  sessions.clear();
   loaded.clear();
   loaded.set('', view);
   loadedWork.clear();
@@ -485,5 +491,17 @@ test('marks unread conversations and reads the one whose history shows', async (
       conversationId: 'conversation-1',
       seq: 2,
     })
+  );
+});
+
+test('acknowledges the session of the conversation that is shown', async () => {
+  sessions.set('session-1', { connectionId: 'session-1', activePrompts: [] });
+  sessions.set('session-2', { connectionId: 'session-2', activePrompts: [] });
+  loaded.set('', { ...view, connectionId: 'session-1' });
+  render(Page);
+
+  await expect.element(page.getByText('history')).toBeVisible();
+  await vi.waitFor(() =>
+    expect(acknowledgeSessionAttention).toHaveBeenCalledExactlyOnceWith('session-1')
   );
 });

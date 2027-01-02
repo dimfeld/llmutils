@@ -1041,7 +1041,7 @@ Browser clients receive real-time updates via SSE and interact with sessions thr
 
 - The list is the same in each project. `[projectId]` is only the project context of the page, and the agent is the last segment of the URL.
 - A row is an agent, not a session. An agent without a live session also has a row and a page.
-- A row needs attention when the agent has an [unread report](agent-conversations.md#unread-reports), or when one of its sessions needs attention. With an unread report, the row opens the conversation of that report. The dot on the subtab uses the same rules for all agents. It does not depend on **Show Agents**, which applies to the sessions list and to the dot on the Sessions tab.
+- A row needs attention when the agent has an [unread report](agent-conversations.md#unread-reports), or when one of its sessions needs attention. With an unread report, the row opens the conversation of that report. Showing a conversation on a visible page clears its session notification; an active prompt still needs attention. The dot on the subtab uses the same rules for all agents. It does not depend on **Show Agents**, which applies to the sessions list and to the dot on the Sessions tab.
 - The session of a project agent gets its project from the launch record, because the agent can run outside the checkouts of its project.
 
 ### UI State Store
