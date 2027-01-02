@@ -213,7 +213,7 @@ The turn that the report starts has the limits of an [event turn](session-tools.
 
 ### Escalation
 
-A project agent can give an event that it got to the overseer with `EscalateTimEvent`. Project events, sessions of the user, and failed queued launches have an `Event ID` line in the notice to a project agent. Reports of work that the agent started do not have it. The overseer gets the report with the key `<event ID>:escalated`, the source link, and the status, and it is then responsible to tell the user. A repeated call does nothing. The escalation closes and acknowledges nothing, so a Boardflow question stays open. An escalation is always delivered, also when the overseer does not select the category, because the project agent chose it. The delivery and its retry are the same as for other reports.
+A project agent can give an event that it got to the overseer with `EscalateTimEvent`. Project events, sessions of the user, failed queued launches, and [plan action notices](#plan-action-notices) have an `Event ID` line in the notice to a project agent. Reports of work that the agent started do not have it. The overseer gets the report with the key `<event ID>:escalated`, the source link, and the status, and it is then responsible to tell the user. A repeated call does nothing. The escalation closes and acknowledges nothing, so a Boardflow question stays open. An escalation is always delivered, also when the overseer does not select the category, because the project agent chose it. The delivery and its retry are the same as for other reports.
 
 In a turn that an event started, the agent can start at most one action. See [automatic actions](#automatic-actions).
 
@@ -413,10 +413,6 @@ A call for a conversation that is archived already returns the current main conv
 
 ## Web page
 
-### Current status
-
-A project agent describes its current work with the session tool `SetTimProjectAgentStatus`, at most 300 characters. The page of the agent shows it as **Current work**. An empty text removes it. It is in the server database (`project_agent_status`), not in a project setting, and it is not synced. The agent cannot name a project: tim uses the project of the agent. The [instructions](#instructions) of the role ask the agent to keep the status current, and to check the present state with its tools instead of relying on the notices that it remembers.
-
 `/overseer` shows the main conversation of the overseer, its state, its agent and model, and a message box. It needs no project. `/projects/<id>/agent` shows the same for the agent of a project. The [Agents subtab](web-interface.md#agents-subtab) of the Sessions tab shows the same pages next to a list of all agents. All of them use `AgentPage.svelte`, keyed by project. The **Agent** tab shows only for a project with an enabled agent. For a disabled agent, the page shows only a link to the project settings: the history and the instructions editor are not available until the user enables the agent again. The page of the overseer or an enabled agent also shows the open prompt of the live session and a link to its session page. The cards of the [approvals](#approvals) show between the history and the message box, and the selector marks each conversation with a pending one. After a failure it shows the error, a selector for the agent and model (preset to those of the failed conversation), and **Start new conversation**.
 
 A selector is always visible. It has the main conversation, the open tasks (newest first), and the archived conversations. **New conversation** creates a task, opens it (`?conversation=<id>`), and puts the focus in the message box. It uses the defaults. The button next to it opens a panel that shows the default, where the user selects an agent and model and then creates a conversation with them or saves them as the default. The choices come from the `chat` setting of the config: the global config for the overseer, and the effective config of the project for a project agent. Each agent is always offered with its default model. An archived conversation is read-only. While the selected conversation loads, the page shows no history and no message box, so that no input goes to the earlier conversation.
@@ -426,6 +422,10 @@ The same panel has the editor of the [instructions](#instructions) (`AgentInstru
 The page uses the remote functions in `src/lib/remote/agent_conversations.remote.ts`, with a `projectId` for a project agent. It loads them again on `agent-conversation:updated`, and after each new connection of the event stream (`session:list`). `AgentConversation.svelte` shows the selector and one conversation. It is not specific to one agent: it gets its data and operations as properties. It stays mounted when the user selects a different conversation, and it keeps the pending send and the errors of each conversation apart. The unsent text of each conversation is kept in the UI state of the browser tab.
 
 A report of tim about a session has its links in `agent_message.attribution`. `AgentConversation.svelte` shows such a message as `tim:` with the kind of the report, a link to the session page, and a link to the plan or PR when tim knows it. The text shows as plain text. An open prompt is answered on the session page.
+
+### Current status
+
+A project agent describes its current work with the session tool `SetTimProjectAgentStatus`, at most 300 characters. The page of the agent shows it as **Current work**. An empty text removes it. It is in the server database (`project_agent_status`), not in a project setting, and it is not synced. The agent cannot name a project: tim uses the project of the agent. The [instructions](#instructions) of the role ask the agent to keep the status current, and to check the present state with its tools instead of relying on the notices that it remembers.
 
 ### Unread reports
 
