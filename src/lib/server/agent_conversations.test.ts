@@ -1607,7 +1607,7 @@ describe('AgentConversationService', () => {
       expect(service.getOrCreateMain(ownerOf(app))).toMatchObject({
         id: main.id,
         provider: 'codex',
-        model: null,
+        model: 'gpt-6-luna:high',
       });
       expect(getAgentDefaults(db, main.agent_id)).toEqual({ provider: 'claude', model: 'haiku' });
     });
