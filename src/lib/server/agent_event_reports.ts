@@ -358,14 +358,16 @@ export class AgentEventReports {
       failed ? 'failed' : 'finished',
       'end',
       failed ? 'The session failed.' : 'The session finished.',
-      () =>
-        turn?.result
+      () => [
+        'Use this notice to handle the event. Look up the session only if you need more information for a specific follow-up. If the session is unavailable, use the information in this notice.',
+        ...(turn?.result
           ? [
               OTHER_AGENT_TEXT_NOTE,
               '',
               cutTextStart(turn.result, SESSION_TOOL_LIMITS.noticeResultCharacters),
             ]
-          : []
+          : ['This notice has no result from a completed turn.']),
+      ]
     );
   }
 
@@ -379,7 +381,24 @@ export class AgentEventReports {
   ): void {
     const target = this.targetOf(session);
     const { hostId, sessionInfo } = session;
-    const { linkedPrUrl } = sessionInfo;
+    const { command, chatKind, linkedPrUrl, linkedPrNumber, linkedPrTitle } = sessionInfo;
+    const planId = sessionInfo.planId ?? sessionInfo.linkedPlanId;
+    const planUuid = sessionInfo.planUuid ?? sessionInfo.linkedPlanUuid;
+    const planTitle = sessionInfo.planTitle ?? sessionInfo.linkedPlanTitle;
+    const plan = [
+      planId === undefined ? null : `#${planId}`,
+      planTitle ? JSON.stringify(planTitle) : null,
+      planUuid ? `(UUID: ${planUuid})` : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const pr = [
+      linkedPrNumber === undefined ? null : `#${linkedPrNumber}`,
+      linkedPrTitle ? JSON.stringify(linkedPrTitle) : null,
+      linkedPrUrl,
+    ]
+      .filter(Boolean)
+      .join(' ');
     this.reportToOwner(
       `session:${hostId ?? 'server'}:${sessionInfo.sessionId}:${key}`,
       target.row?.project_id ?? session.projectId,
@@ -388,7 +407,11 @@ export class AgentEventReports {
         const automation = linkedPrUrl ? automationLine(this.deps, linkedPrUrl) : null;
         return {
           content: formatSessionNotice(this.deps.db, target, 'the user', event, [
-            // Before the other details, which can end with the text of the other agent.
+            `Command: tim ${command}`,
+            ...(command === 'chat' && chatKind ? [`Chat kind: ${chatKind}`] : []),
+            ...(plan ? [`Plan: ${plan}`] : []),
+            ...(pr ? [`Pull request: ${pr}`] : []),
+            // Keep metadata before the details, which can end with the output of another agent.
             ...(automation ? [automation] : []),
             ...details(),
           ]),

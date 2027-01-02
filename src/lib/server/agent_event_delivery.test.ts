@@ -341,6 +341,42 @@ describe('AgentEventDelivery', () => {
     expect(reports(overseerMain())).toEqual([]);
   });
 
+  test('a project agent gets context for a run with no chat record or completed turn', async () => {
+    enableProjectAgent();
+    const id = 'review-connection';
+    session(id, { command: 'review', repositoryId: project.repository_id });
+    manager.handleWebSocketMessage(id, {
+      type: 'session_info',
+      sessionId: id,
+      repositoryId: project.repository_id,
+      command: 'review',
+      linkedPlanId: 42,
+      linkedPlanUuid: '85950bcb-95d8-463d-b3bb-b5bdb436ab81',
+      linkedPlanTitle: 'Show current work',
+      linkedPrNumber: 17,
+      linkedPrTitle: 'Show agent status',
+      linkedPrUrl: 'https://github.com/acme/app/pull/17',
+    });
+    manager.handleWebSocketDisconnect(id);
+    await waitUntil(() => agentReports().length === 1);
+
+    expect(reports(projectMain())).toHaveLength(1);
+    const { agent, prompt } = launches[0];
+    const listed = await agent.request('ListTimSessions', { scope: 'all' });
+    expect(listed.ok).toBe(true);
+    expect(listed.text).not.toContain(id);
+    expect(prompt).toContain('Event: The session finished.');
+    expect(prompt).toContain('Command: tim review');
+    expect(prompt).toContain(
+      'Plan: #42 "Show current work" (UUID: 85950bcb-95d8-463d-b3bb-b5bdb436ab81)'
+    );
+    expect(prompt).toContain(
+      'Pull request: #17 "Show agent status" https://github.com/acme/app/pull/17'
+    );
+    expect(prompt).toContain('Look up the session only if you need more information');
+    expect(prompt).toContain('This notice has no result from a completed turn.');
+  });
+
   test('a project agent that does not get session events leaves them to nobody', async () => {
     enableProjectAgent({ sessions: false });
     const user = userSession();

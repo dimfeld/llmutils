@@ -133,6 +133,8 @@ The agents get reports about sessions, PRs, the inbox, Boardflow, and scheduled 
 
 In the conversation, an event starts as one line. Select the line to show the full event and its links. Select it again to hide the details.
 
+Reports about sessions you start show the tim command and available plan and pull request details. Completion reports also show the last completed turn's result when available.
+
 From an event, an agent can start at most one PR fix or CI fix, or delegate one request. It starts no fix when the shepherd bot, draft preparation, or other work already owns the PR. A report never answers a prompt, except a [help request](#help-requests). See [automatic actions](agent-conversations.md#automatic-actions).
 
 ## Help requests

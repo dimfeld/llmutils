@@ -181,6 +181,7 @@ Producers store each transition in the table `project_event` (`src/tim/db/projec
 - The sessions of the overseer and of project agents give no report. A child of an ordinary chat is reported only to that chat.
 - An offline host and an `unconfirmed` launch are not failures. tim reports the state after it knows it.
 - A session counts as ended when it stays disconnected for ten seconds while the runner of its host is online.
+- A report about a session that the user started includes the tim command and available plan and PR details. A completion report includes the last completed turn's result when available. The agent uses the report first because the session can be unavailable through the session tools.
 - **Owner.** The owner of an event is the enabled agent of its project, or else the overseer. An event without a project goes to the overseer. The report goes to the main conversation of the owner, never to a task conversation.
 - **Categories.** Each agent has a selection of [event categories](../src/tim/agent_events.ts). All are selected by default. The selection of a project agent is in the `events` of its project setting. The selection of the overseer is on the Overseer page, behind the button next to **New conversation**. It is stored in the server database. When the owner does not select a category, nobody gets the report, and the other agent does not get it. The item stays in its source, such as the inbox.
 - The selections do not apply to work that an agent started: it always gets those reports.
