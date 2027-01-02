@@ -1104,7 +1104,7 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
     }
   });
 
-  test('recreates a stale local-only bookmark from base (Jujutsu)', async () => {
+  test('recreates a stale local-only bookmark from origin when the local base conflicts (Jujutsu)', async () => {
     if (!hasJj) {
       console.log('Skipping Jujutsu test - jj not installed');
       return;
@@ -1135,8 +1135,22 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
         (await runJj(workspaceDir, ['bookmark', 'set', '-r', '@-', 'stale-bookmark'])).exitCode
       ).toBe(0);
       const staleRevision = await getJjRevision(workspaceDir, 'stale-bookmark');
-      const mainRevision = await getJjRevision(workspaceDir, 'main');
-      expect(staleRevision).not.toBe(mainRevision);
+
+      expect(
+        (await runJj(workspaceDir, ['bookmark', 'track', 'main', '--remote', 'origin'])).exitCode
+      ).toBe(0);
+      expect(
+        (await runJj(workspaceDir, ['bookmark', 'set', '-r', 'stale-bookmark', 'main'])).exitCode
+      ).toBe(0);
+      expect((await runJj(tempDir, ['new', 'main'])).exitCode).toBe(0);
+      await fs.writeFile(path.join(tempDir, 'remote.txt'), 'remote trunk work');
+      expect((await runJj(tempDir, ['commit', '-m', 'Advance remote trunk'])).exitCode).toBe(0);
+      expect((await runJj(tempDir, ['bookmark', 'set', '-r', '@-', 'main'])).exitCode).toBe(0);
+      expect(
+        (await runJj(tempDir, ['git', 'push', '--remote', 'origin', '--bookmark', 'main'])).exitCode
+      ).toBe(0);
+      expect((await runJj(workspaceDir, ['git', 'fetch'])).exitCode).toBe(0);
+      expect((await runJj(workspaceDir, ['log', '-r', 'main'])).stderr).toContain('is conflicted');
 
       const result = await prepareExistingWorkspace(workspaceDir, {
         baseBranch: 'main',
@@ -1151,7 +1165,9 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
         await getJjRevision(workspaceDir)
       );
       expect(await getJjRevision(workspaceDir, 'stale-bookmark')).not.toBe(staleRevision);
-      expect(await getJjRevision(workspaceDir, '@-')).toBe(mainRevision);
+      expect(await getJjRevision(workspaceDir, '@-')).toBe(
+        await getJjRevision(workspaceDir, 'main@origin')
+      );
 
       const staleFileExists = await fs
         .access(path.join(workspaceDir, 'stale.txt'))
@@ -1162,7 +1178,7 @@ describe.skipIf(!process.env.SLOW_TESTS)('prepareExistingWorkspace with Jujutsu'
       await fs.rm(remoteDir, { recursive: true, force: true });
       await fs.rm(workspaceDir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   describe('resetToRemote', () => {
     let remoteDir: string;

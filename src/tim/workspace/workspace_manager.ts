@@ -1773,11 +1773,14 @@ export async function deleteLocalBranch(
   }
 
   if (isJj) {
-    const restoreResult = await switchJjRevision(workspacePath, trunkBranch, true);
+    const restoreRevision = (await remoteBranchExists(workspacePath, trunkBranch, true))
+      ? `${trunkBranch}@origin`
+      : trunkBranch;
+    const restoreResult = await switchJjRevision(workspacePath, restoreRevision);
     if (restoreResult.exitCode !== 0) {
       return {
         success: false,
-        error: `Failed to restore jj workspace to "${trunkBranch}": ${restoreResult.stderr}`,
+        error: `Failed to restore jj workspace to "${restoreRevision}": ${restoreResult.stderr}`,
       };
     }
 
