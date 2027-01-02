@@ -412,6 +412,7 @@ export async function timAgent(
   let collaborativeAgentSession: CollaborativeAgentSession | undefined;
   let agentMessagingShutdownError: Error | undefined;
   let planSaveError: Error | undefined;
+  let finalizationNote: string | undefined;
 
   try {
     // Enable deferred signal exit so lifecycle shutdown can run asynchronously
@@ -834,7 +835,7 @@ export async function timAgent(
         if (!planExecutor) {
           throw new Error('Completed plan has no executor for branch finalization.');
         }
-        await finalizePlanBranch({
+        const finalization = await finalizePlanBranch({
           executor: planExecutor,
           plan: lastKnownPlan,
           planFile: currentPlanFile,
@@ -843,6 +844,11 @@ export async function timAgent(
           isJj: await getUsingJj(currentBaseDir),
           config,
         });
+        if (!finalization.merged) {
+          finalizationNote = finalization.note;
+          log(finalizationNote);
+          if (summaryEnabled) summaryCollector.addNote(finalizationNote);
+        }
       } catch (err) {
         const finalizationError = err instanceof Error ? err : new Error(String(err));
         executionError = finalizationError;
@@ -996,6 +1002,9 @@ export async function timAgent(
     }
     if (executionError?.message) {
       message += ` (${executionError.message})`;
+    }
+    if (finalizationNote) {
+      message += `. ${finalizationNote}`;
     }
 
     try {

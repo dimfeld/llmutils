@@ -176,6 +176,17 @@
       : `Completed plan ${summary.planId}`}
   </div>
 
+  {#if summary.notes?.length}
+    <div class="space-y-2">
+      <div class="font-medium text-yellow-700 dark:text-yellow-400">Notes</div>
+      <div class="space-y-1 pl-2">
+        {#each summary.notes as note, index (note + index)}
+          <div class="text-yellow-700 dark:text-yellow-300">• {note}</div>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
   {#if summary.errors.length > 0}
     <div class="space-y-2">
       <div class="font-medium text-red-700 dark:text-red-400">Errors</div>

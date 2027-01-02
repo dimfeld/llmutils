@@ -77,4 +77,10 @@ After a failed run, tim sets the plan to `needs_attention`. It uses the status i
 ## Squash-rebase
 
 With `developmentWorkflow: squash-rebase`, the branch is squashed and rebased only when the plan ends in `done` or `needs_review` and has no open follow-up items.
-Tim fetches trunk, squashes the branch, rebases it, and pushes it to trunk. It starts the executor only if the rebase has conflicts. If trunk moves during the push, tim fetches it and retries. After the push, tim removes the plan branch. The plan status does not change.
+If the plan is stacked on a base branch that is not merged yet (the branch is still on `origin`), tim does not merge the plan. It does not rewrite, push, or delete a branch, the work stays on the plan branch, and the run succeeds. The execution summary and the notification say that the plan was not merged.
+
+Tim does not merge a skipped plan automatically when its base branch merges later. `tim merge` is also not available, because it requires `developmentWorkflow: trunk-based`. Merge the plan branch manually after the base branch is merged.
+
+If the plan has no unmerged base branch, tim fetches trunk, squashes the branch, rebases it, and pushes it to trunk. It starts the executor only if the rebase has conflicts. If trunk moves during the push, tim fetches it and retries. After the push, tim removes the plan branch. The plan status does not change.
+
+In both cases, a Git error that tim cannot resolve makes the run fail.

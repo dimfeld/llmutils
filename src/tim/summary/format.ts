@@ -214,6 +214,15 @@ export function formatExecutionSummaryToLines(summary: ExecutionSummary): string
   }
   lines.push('');
 
+  if (summary.notes?.length) {
+    lines.push(sectionHeader('Notes', chalk.yellow));
+    lines.push(divider());
+    for (const note of summary.notes) {
+      lines.push(`${chalk.yellow('•')} ${note}`);
+    }
+    lines.push('');
+  }
+
   if (summary.errors.length > 0) {
     lines.push(sectionHeader('Errors', chalk.red));
     lines.push(divider());

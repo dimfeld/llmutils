@@ -31,6 +31,7 @@ export class SummaryCollector {
   private steps: StepResult[] = [];
   private changedFiles = new Set<string>();
   private errors: string[] = [];
+  private notes: string[] = [];
   private startedAt: string = new Date().toISOString();
   private endedAt?: string;
   private batchIterations?: number;
@@ -114,6 +115,10 @@ export class SummaryCollector {
     }
   }
 
+  addNote(note: string): void {
+    this.notes.push(note);
+  }
+
   /**
    * Detects changed files against the base branch and merges into the collector's set.
    * Errors are captured but do not throw.
@@ -163,6 +168,7 @@ export class SummaryCollector {
       steps: this.steps.slice(),
       changedFiles: Array.from(this.changedFiles),
       errors: this.errors.slice(),
+      notes: this.notes.slice(),
       metadata: {
         totalSteps: this.steps.length,
         failedSteps,

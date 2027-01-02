@@ -314,7 +314,7 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
       const upstream = await pushUpstream(repo, { 'upstream.txt': 'upstream\n' });
       const plan = (await resolvePlanByNumericId(10, repo.workDir)).plan;
       const execute = vi.fn();
-      await finalizePlanBranch({
+      const result = await finalizePlanBranch({
         baseDir: repo.workDir,
         isJj: vcs === 'jj',
         branchName: BRANCH,
@@ -323,10 +323,42 @@ describe('handleMergeCommand', { timeout: 30_000 }, () => {
         config: {},
         executor: { execute } as unknown as Executor,
       });
+      expect(result).toEqual({ merged: true });
       expect(await originSubjects(repo, `${upstream}..main`)).toEqual(['Add the feature']);
       expect(await originFile(repo, 'one.txt')).toBe('one');
       expect(await originBranch(repo, BRANCH)).toBe('');
       expect(await planStatus(repo)).toBe('needs_review');
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    vcsTest('skips finalization when the base branch is not merged', async () => {
+      const repo = await createRepo(vcs);
+      await createBranch(repo, 'feature/base', 'main', [{ 'base.txt': 'base\n' }]);
+      await createBranch(repo, BRANCH, 'feature/base', [{ 'one.txt': 'one\n' }]);
+      await seedPlan(repo, { baseBranch: 'feature/base' });
+      const trunk = await originBranch(repo, 'main');
+      const planHead = await originBranch(repo, BRANCH);
+      const localHead = await localBranch(repo, BRANCH);
+      const plan = (await resolvePlanByNumericId(10, repo.workDir)).plan;
+      const execute = vi.fn();
+
+      const result = await finalizePlanBranch({
+        baseDir: repo.workDir,
+        isJj: vcs === 'jj',
+        branchName: BRANCH,
+        plan,
+        planFile: '',
+        config: {},
+        executor: { execute } as unknown as Executor,
+      });
+
+      expect(result).toEqual({
+        merged: false,
+        note: 'Plan 10 was not merged because its base branch "feature/base" is unmerged.',
+      });
+      expect(await originBranch(repo, 'main')).toBe(trunk);
+      expect(await originBranch(repo, BRANCH)).toBe(planHead);
+      expect(await localBranch(repo, BRANCH)).toBe(localHead);
       expect(execute).not.toHaveBeenCalled();
     });
 

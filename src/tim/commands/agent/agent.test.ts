@@ -152,6 +152,7 @@ vi.mock('../../summary/collector.js', () => ({
   SummaryCollector: class {
     recordExecutionStart = vi.fn(() => {});
     addError = vi.fn(() => {});
+    addNote = vi.fn(() => {});
     addStepResult = vi.fn(() => {});
     setBatchIterations = vi.fn(() => {});
     recordExecutionEnd = vi.fn(() => {});
@@ -1802,7 +1803,9 @@ describe('timAgent - whole-plan execution', () => {
 
     test('runs after a completed taskless plan', async () => {
       const mergeModule = await import('../merge.js');
-      const finalize = vi.spyOn(mergeModule, 'finalizePlanBranch').mockResolvedValueOnce(undefined);
+      const finalize = vi
+        .spyOn(mergeModule, 'finalizePlanBranch')
+        .mockResolvedValueOnce({ merged: true });
       const execute = vi
         .spyOn(testBatchExecutor!, 'execute')
         .mockImplementation(async (_prompt, planInfo) => {
@@ -1821,6 +1824,48 @@ describe('timAgent - whole-plan execution', () => {
       expect(execute).toHaveBeenCalledTimes(1);
       expect(finalize).toHaveBeenCalledWith(
         expect.objectContaining({ branchName: 'feature/batch-test' })
+      );
+      finalize.mockRestore();
+    });
+
+    function completePlanOnExecute(): void {
+      vi.spyOn(testBatchExecutor!, 'execute').mockImplementation(async (_prompt, planInfo) => {
+        const current = await readPlanFile(planInfo.planFilePath);
+        current.status = 'needs_review';
+        await writePlanFile(planInfo.planFilePath, current);
+        return { success: true, content: 'Plan complete' };
+      });
+    }
+
+    test('succeeds and reports the note when the plan is not merged', async () => {
+      const mergeModule = await import('../merge.js');
+      const note = 'Plan 200 was not merged because its base branch "feature/base" is unmerged.';
+      const finalize = vi
+        .spyOn(mergeModule, 'finalizePlanBranch')
+        .mockResolvedValueOnce({ merged: false, note });
+      completePlanOnExecute();
+
+      const { timAgent } = await import('./agent.js');
+      await timAgent(200, runOptions, { config: {} });
+
+      const { sendNotification } = await import('../../notifications.js');
+      expect(sendNotification).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ status: 'success', message: expect.stringContaining(note) })
+      );
+      finalize.mockRestore();
+    });
+
+    test('fails when finalization fails', async () => {
+      const mergeModule = await import('../merge.js');
+      const finalize = vi
+        .spyOn(mergeModule, 'finalizePlanBranch')
+        .mockRejectedValueOnce(new Error('Failed to push to main'));
+      completePlanOnExecute();
+
+      const { timAgent } = await import('./agent.js');
+      await expect(timAgent(200, runOptions, { config: {} })).rejects.toThrow(
+        'Failed to push to main'
       );
       finalize.mockRestore();
     });

@@ -64,7 +64,12 @@ interface MergeContext {
   executor?: Executor;
 }
 
-/** Finalize an already checked-out completed plan without changing its status. */
+export type FinalizePlanBranchResult = { merged: true } | { merged: false; note: string };
+
+/**
+ * Finalize an already checked-out completed plan without changing its status. A plan with an
+ * unmerged base is not merged, and its work stays on the plan branch.
+ */
 export async function finalizePlanBranch(options: {
   baseDir: string;
   isJj: boolean;
@@ -73,7 +78,7 @@ export async function finalizePlanBranch(options: {
   planFile: string;
   config: TimConfig;
   executor: Executor;
-}): Promise<void> {
+}): Promise<FinalizePlanBranchResult> {
   const trunkBranch = await getTrunkBranch(options.baseDir);
   if (options.branchName === trunkBranch) {
     throw new Error(`The plan branch is the trunk branch "${trunkBranch}".`);
@@ -89,7 +94,13 @@ export async function finalizePlanBranch(options: {
     throw new Error(`Could not fetch ${trunkBranch} from origin.`);
   }
   await alignLocalTrunk(ctx);
-  await ensureBaseIsMerged(ctx);
+  const unmergedBase = await findUnmergedBase(ctx);
+  if (unmergedBase !== undefined) {
+    return {
+      merged: false,
+      note: `Plan ${ctx.plan.id} was not merged because its base branch "${unmergedBase}" is unmerged.`,
+    };
+  }
   const restoreBranch = await captureBranchState(ctx);
   try {
     await mergeBranchIntoTrunk(ctx, []);
@@ -98,6 +109,7 @@ export async function finalizePlanBranch(options: {
     throw err;
   }
   await deleteBranchAndCheckOutTrunk(ctx);
+  return { merged: true };
 }
 
 export async function handleMergeCommand(
@@ -250,7 +262,13 @@ async function mergePlan(
     throw new Error(`Branch "${branchName}" does not exist locally or on origin.`);
   }
   await alignLocalTrunk(ctx);
-  await ensureBaseIsMerged(ctx);
+  // The merge would also push the commits of an unmerged base branch.
+  const unmergedBase = await findUnmergedBase(ctx);
+  if (unmergedBase !== undefined) {
+    throw new Error(
+      `Plan ${plan.id} is stacked on branch "${unmergedBase}", which is not merged yet. Merge the base branch first.`
+    );
+  }
 
   const headBefore = await getCommitId(ctx, branchName);
   const restoreBranch = await captureBranchState(ctx);
@@ -364,8 +382,8 @@ async function alignLocalTrunk(ctx: MergeContext): Promise<void> {
   }
 }
 
-/** Stop if the plan is stacked on a live branch, because the merge would push that branch too. */
-async function ensureBaseIsMerged(ctx: MergeContext): Promise<void> {
+/** Return the live branch that the plan is stacked on, if there is one. */
+async function findUnmergedBase(ctx: MergeContext): Promise<string | undefined> {
   const baseBranch = await resolveEffectivePlanBase({
     plan: ctx.plan,
     config: ctx.config,
@@ -373,13 +391,9 @@ async function ensureBaseIsMerged(ctx: MergeContext): Promise<void> {
     trunkBranch: ctx.trunkBranch,
   });
   if (baseBranch === ctx.trunkBranch || baseBranch === ctx.branchName) {
-    return;
+    return undefined;
   }
-  if (await remoteBranchExists(ctx.baseDir, baseBranch)) {
-    throw new Error(
-      `Plan ${ctx.plan.id} is stacked on branch "${baseBranch}", which is not merged yet. Merge the base branch first.`
-    );
-  }
+  return (await remoteBranchExists(ctx.baseDir, baseBranch)) ? baseBranch : undefined;
 }
 
 /** Record the state of the plan branch, and return a function that restores it. */

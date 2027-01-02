@@ -86,6 +86,9 @@ export interface ExecutionSummary {
   /** Collected execution errors not tied to a specific step */
   errors: string[];
 
+  /** Information about the result of the run that is not an error */
+  notes?: string[];
+
   /** Aggregate statistics */
   metadata: ExecutionMetadata;
   /** Original plan info for reference if available */
